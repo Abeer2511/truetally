@@ -1,0 +1,97 @@
+@import "tailwindcss";
+
+@theme {
+  --color-ink: #15130F;
+  --color-ink-subtle: #1C1914;
+  --color-ink-elevated: #221E18;
+  --color-ink-card: #181612;
+  --color-ink-hover: #26221B;
+  
+  --color-parchment: #ECE4D3;
+  --color-parchment-muted: rgba(236, 228, 211, 0.65);
+  --color-parchment-faint: rgba(236, 228, 211, 0.35);
+  --color-parchment-hairline: rgba(236, 228, 211, 0.09);
+
+  --color-brass: #C2A468;
+  --color-brass-hover: #D4BA7B;
+  --color-brass-active: #AB8F54;
+  --color-brass-glow: rgba(194, 164, 104, 0.12);
+  --color-brass-hairline: rgba(194, 164, 104, 0.28);
+
+  --color-moss: #5E7A5E;
+  --color-moss-light: #7A9B7A;
+  --color-moss-bg: rgba(94, 122, 94, 0.12);
+
+  --color-rust: #9C5B44;
+  --color-rust-light: #B87258;
+  --color-rust-bg: rgba(156, 91, 68, 0.12);
+
+  --color-slate: #6E7A86;
+  --color-slate-light: #8E9BA8;
+  --color-slate-bg: rgba(110, 122, 134, 0.12);
+
+  --font-serif: "Fraunces", Georgia, serif;
+  --font-sans: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+}
+
+:root {
+  color-scheme: dark;
+}
+
+body {
+  background-color: #15130F;
+  color: #ECE4D3;
+  font-family: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  margin: 0;
+  padding: 0;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+/* Tabular figures for strict ledger alignment */
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Hairline border utilities */
+.border-hairline {
+  border-color: rgba(236, 228, 211, 0.08);
+}
+
+.border-hairline-b {
+  border-bottom: 1px solid rgba(236, 228, 211, 0.08);
+}
+
+.border-hairline-t {
+  border-top: 1px solid rgba(236, 228, 211, 0.08);
+}
+
+.border-hairline-r {
+  border-right: 1px solid rgba(236, 228, 211, 0.08);
+}
+
+.border-hairline-l {
+  border-left: 1px solid rgba(236, 228, 211, 0.08);
+}
+
+/* Subtle custom scrollbar */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: #15130F;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(236, 228, 211, 0.15);
+  border-radius: 3px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(194, 164, 104, 0.35);
+}
+
+/* Keyboard focus rings */
+*:focus-visible {
+  outline: 1px solid #C2A468;
+  outline-offset: 2px;
+}
