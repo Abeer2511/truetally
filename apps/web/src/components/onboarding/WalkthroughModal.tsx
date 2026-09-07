@@ -242,9 +242,9 @@ export const WalkthroughModal: React.FC<WalkthroughModalProps> = ({ isOpen, onCl
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
               <div className="p-4 rounded bg-[#14120E] border border-[rgba(236,228,211,0.08)] space-y-1.5">
                 <Coins className="w-5 h-5 text-[#C2A468]" />
-                <span className="font-medium text-[#ECE4D3] block">Currency Switching</span>
+                <span className="font-medium text-[#ECE4D3] block">Currency Configuration</span>
                 <p className="text-[11px] text-[rgba(236,228,211,0.5)] leading-relaxed">
-                  Use the currency switcher in the top navigation bar or Settings to switch between ₹ INR, $ USD, € EUR, or £ GBP at any time.
+                  Configure your primary currency anytime within <strong>Settings</strong> to switch between ₹ INR, $ USD, € EUR, or £ GBP.
                 </p>
               </div>
 

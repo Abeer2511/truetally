@@ -3,7 +3,6 @@ import { Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { Sidebar } from './Sidebar';
 import { Menu, X, Plus, HelpCircle } from 'lucide-react';
 import { Button } from '../ui/Button';
-import { useCurrency, CurrencyCode } from '../../hooks/useCurrency';
 import { WalkthroughModal } from '../onboarding/WalkthroughModal';
 
 interface AppLayoutProps {
@@ -15,7 +14,6 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ onOpenAddTransaction }) =>
   const [walkthroughOpen, setWalkthroughOpen] = useState(false);
   const location = useLocation();
   const navigate = useNavigate();
-  const { currency, setCurrency, currencies } = useCurrency();
 
   useEffect(() => {
     // Automatically open for first-time sign up / login
@@ -90,24 +88,6 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ onOpenAddTransaction }) =>
           </div>
 
           <div className="flex items-center gap-2.5 sm:gap-3">
-            {/* Quick Currency Switcher */}
-            <div className="flex items-center gap-1.5 bg-[#181612] border border-[rgba(236,228,211,0.12)] rounded px-2.5 py-1.5 text-xs text-[#ECE4D3] hover:border-[rgba(194,164,104,0.4)] transition-colors">
-              <span className="font-serif text-xs text-[#C2A468] font-semibold select-none">
-                {currencies[currency].symbol}
-              </span>
-              <select
-                value={currency}
-                onChange={(e) => setCurrency(e.target.value as CurrencyCode)}
-                className="bg-transparent text-xs text-[rgba(236,228,211,0.85)] focus:outline-none cursor-pointer font-sans"
-                aria-label="Default Currency Selector"
-              >
-                <option value="INR" className="bg-[#181612] text-[#ECE4D3]">INR (₹)</option>
-                <option value="USD" className="bg-[#181612] text-[#ECE4D3]">USD ($)</option>
-                <option value="EUR" className="bg-[#181612] text-[#ECE4D3]">EUR (€)</option>
-                <option value="GBP" className="bg-[#181612] text-[#ECE4D3]">GBP (£)</option>
-              </select>
-            </div>
-
             {/* Walkthrough Button */}
             <button
               onClick={() => setWalkthroughOpen(true)}
