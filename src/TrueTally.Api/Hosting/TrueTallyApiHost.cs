@@ -53,8 +53,7 @@ public static class TrueTallyApiHost
     {
         ArgumentNullException.ThrowIfNull(args);
 
-        var contentRoot = hostOptions?.ContentRootPath
-            ?? (WindowsServiceHelpers.IsWindowsService() ? AppContext.BaseDirectory : null);
+        var contentRoot = ResolveWebContentRoot(hostOptions?.ContentRootPath, args);
 
         var webOptions = new WebApplicationOptions
         {
@@ -176,6 +175,7 @@ public static class TrueTallyApiHost
             services.TryAddSingleton<ISqlBackupOperations, SqlBackupOperations>();
             services.TryAddSingleton<BackupService>();
             services.TryAddSingleton<SchemaGuardService>();
+            services.TryAddSingleton<ISchemaReadiness>(static sp => sp.GetRequiredService<SchemaGuardService>());
             services.AddHostedService<SchemaGuardStartupHostedService>();
             services.TryAddEnumerable(ServiceDescriptor.Singleton<IJobHandler, BackupJobHandler>());
             services.TryAddSingleton<JobRunner>();
@@ -189,6 +189,7 @@ public static class TrueTallyApiHost
         else
         {
             services.TryAddSingleton<SchemaGuardService>();
+            services.TryAddSingleton<ISchemaReadiness>(static sp => sp.GetRequiredService<SchemaGuardService>());
         }
 
         services.TryAddSingleton<DatabaseIdleTimeoutProvider>();
@@ -213,14 +214,14 @@ public static class TrueTallyApiHost
         TrueTallyHostOptions? hostOptions,
         CancellationToken cancellationToken)
     {
-        var contentRoot = hostOptions?.ContentRootPath
-            ?? (WindowsServiceHelpers.IsWindowsService() ? AppContext.BaseDirectory : null);
+        var contentRoot = ResolveTaskContentRoot(hostOptions?.ContentRootPath, parsedTask.HostArguments);
+        var environmentName = ResolveTaskEnvironmentName(hostOptions?.EnvironmentName, parsedTask.HostArguments);
 
         var settings = new HostApplicationBuilderSettings
         {
             Args = parsedTask.HostArguments,
             ApplicationName = typeof(TrueTallyApiHost).Assembly.GetName().Name,
-            EnvironmentName = hostOptions?.EnvironmentName,
+            EnvironmentName = environmentName,
             ContentRootPath = contentRoot,
         };
 
@@ -424,4 +425,84 @@ public static class TrueTallyApiHost
 
     private static bool IsApiPath(PathString path) =>
         path.StartsWithSegments("/api", StringComparison.OrdinalIgnoreCase);
+
+    public static string? ResolveWebContentRoot(string? explicitContentRoot, IReadOnlyList<string> args)
+    {
+        if (!string.IsNullOrWhiteSpace(explicitContentRoot))
+        {
+            return explicitContentRoot;
+        }
+
+        if (HasHostFlag(args, "--contentRoot"))
+        {
+            return null;
+        }
+
+        if (WindowsServiceHelpers.IsWindowsService())
+        {
+            return AppContext.BaseDirectory;
+        }
+
+        if (!File.Exists(Path.Combine(Directory.GetCurrentDirectory(), "appsettings.json"))
+            && File.Exists(Path.Combine(AppContext.BaseDirectory, "appsettings.json")))
+        {
+            return AppContext.BaseDirectory;
+        }
+
+        return null;
+    }
+
+    public static string? ResolveTaskContentRoot(string? explicitContentRoot, IReadOnlyList<string> hostArguments)
+    {
+        if (!string.IsNullOrWhiteSpace(explicitContentRoot))
+        {
+            return explicitContentRoot;
+        }
+
+        return HasHostFlag(hostArguments, "--contentRoot")
+            ? null
+            : AppContext.BaseDirectory;
+    }
+
+    public static string? ResolveTaskEnvironmentName(string? explicitEnvironmentName, IReadOnlyList<string> hostArguments)
+    {
+        if (!string.IsNullOrWhiteSpace(explicitEnvironmentName))
+        {
+            return explicitEnvironmentName;
+        }
+
+        if (HasHostFlag(hostArguments, "--environment"))
+        {
+            return null;
+        }
+
+        var dotnetEnv = Environment.GetEnvironmentVariable("DOTNET_ENVIRONMENT");
+        if (!string.IsNullOrWhiteSpace(dotnetEnv))
+        {
+            return dotnetEnv;
+        }
+
+        var aspNetEnv = Environment.GetEnvironmentVariable("ASPNETCORE_ENVIRONMENT");
+        if (!string.IsNullOrWhiteSpace(aspNetEnv))
+        {
+            return aspNetEnv;
+        }
+
+        return Environments.Production;
+    }
+
+    private static bool HasHostFlag(IReadOnlyList<string> args, string flagName)
+    {
+        var prefix = flagName + "=";
+        foreach (var arg in args)
+        {
+            if (arg.Equals(flagName, StringComparison.OrdinalIgnoreCase)
+                || arg.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
 }

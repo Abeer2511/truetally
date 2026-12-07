@@ -51,6 +51,26 @@ public sealed class TemporaryLocalDbDatabase : IAsyncDisposable, IAsyncLifetime
         }
     }
 
+    public async Task InitializeEmptyDatabaseWithoutMigrationsAsync()
+    {
+        LocalDbGuard.EnsureLocalDb(ConnectionString);
+        var csb = new SqlConnectionStringBuilder(ConnectionString);
+        var masterCsb = new SqlConnectionStringBuilder(ConnectionString) { InitialCatalog = "master" };
+
+        await using var masterConn = new SqlConnection(masterCsb.ConnectionString);
+        await masterConn.OpenAsync();
+        await using var cmd = masterConn.CreateCommand();
+        var quoted = $"[{csb.InitialCatalog.Replace("]", "]]", StringComparison.Ordinal)}]";
+        cmd.CommandText = $"""
+            IF DB_ID(@name) IS NULL
+            BEGIN
+                CREATE DATABASE {quoted};
+            END
+            """;
+        cmd.Parameters.AddWithValue("@name", csb.InitialCatalog);
+        await cmd.ExecuteNonQueryAsync();
+    }
+
     public async Task DisposeAsync()
     {
         LocalDbGuard.EnsureLocalDb(ConnectionString);

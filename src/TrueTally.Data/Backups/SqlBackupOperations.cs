@@ -20,9 +20,27 @@ public interface ISqlBackupOperations
         CancellationToken cancellationToken = default);
 }
 
-public sealed class SqlBackupOperations(
-    IDbContextFactory<TrueTallyDbContext> dbFactory) : ISqlBackupOperations
+public sealed class SqlBackupOperations : ISqlBackupOperations
 {
+    private readonly IDbContextFactory<TrueTallyDbContext> _dbFactory;
+    private readonly Func<SqlConnection, string, Task> _dropScratchAsync;
+
+    public SqlBackupOperations(IDbContextFactory<TrueTallyDbContext> dbFactory)
+        : this(dbFactory, DropScratchDatabaseCoreAsync)
+    {
+    }
+
+    internal SqlBackupOperations(
+        IDbContextFactory<TrueTallyDbContext> dbFactory,
+        Func<SqlConnection, string, Task> dropScratchAsync)
+    {
+        ArgumentNullException.ThrowIfNull(dbFactory);
+        ArgumentNullException.ThrowIfNull(dropScratchAsync);
+
+        _dbFactory = dbFactory;
+        _dropScratchAsync = dropScratchAsync;
+    }
+
     public async Task BackupToDiskAsync(string backupFilePath, CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(backupFilePath))
@@ -33,7 +51,7 @@ public sealed class SqlBackupOperations(
         var fullPath = Path.GetFullPath(backupFilePath);
         Directory.CreateDirectory(Path.GetDirectoryName(fullPath)!);
 
-        await using var db = await dbFactory.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
+        await using var db = await _dbFactory.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
         var connString = db.Database.GetConnectionString()
             ?? throw new InvalidOperationException("Database connection string is not configured.");
 
@@ -73,7 +91,7 @@ public sealed class SqlBackupOperations(
         var fullBakPath = Path.GetFullPath(backupFilePath);
         var bakDir = Path.GetDirectoryName(fullBakPath)!;
 
-        await using var db = await dbFactory.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
+        await using var db = await _dbFactory.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
         var liveConnString = db.Database.GetConnectionString()
             ?? throw new InvalidOperationException("Database connection string is not configured.");
 
@@ -107,6 +125,8 @@ public sealed class SqlBackupOperations(
             return new RestoreVerificationResult(false, "empty_filelist", liveCounts, liveSums);
         }
 
+        Exception? primaryException = null;
+        RestoreVerificationResult? verificationResult;
         try
         {
             await using (var restoreCmd = masterConn.CreateCommand())
@@ -139,17 +159,44 @@ public sealed class SqlBackupOperations(
                 .ConfigureAwait(false);
 
             var mismatch = CompareSnapshots(liveCounts, scratchCounts, liveSums, scratchSums);
-            return new RestoreVerificationResult(
+            verificationResult = new RestoreVerificationResult(
                 Matched: mismatch is null,
                 MismatchReason: mismatch,
                 TableRowCounts: scratchCounts,
                 AccountPostingSums: scratchSums);
         }
+        catch (Exception ex)
+        {
+            primaryException = ex;
+            throw;
+        }
         finally
         {
             SqlConnection.ClearAllPools();
-            await DropScratchDatabaseAsync(masterConn, scratchDatabaseName).ConfigureAwait(false);
+            try
+            {
+                if (masterConn.State != ConnectionState.Open)
+                {
+                    await masterConn.OpenAsync(CancellationToken.None).ConfigureAwait(false);
+                }
+
+                await _dropScratchAsync(masterConn, scratchDatabaseName).ConfigureAwait(false);
+            }
+            catch (Exception cleanupEx)
+            {
+                if (primaryException is not null)
+                {
+                    throw new AggregateException(
+                        "Restore verification failed and scratch database cleanup also failed.",
+                        primaryException,
+                        cleanupEx);
+                }
+
+                throw;
+            }
         }
+
+        return verificationResult;
     }
 
     private static string? CompareSnapshots(
@@ -187,27 +234,20 @@ public sealed class SqlBackupOperations(
         return null;
     }
 
-    private static async Task DropScratchDatabaseAsync(SqlConnection masterConn, string scratchDatabaseName)
+    internal static async Task DropScratchDatabaseCoreAsync(SqlConnection masterConn, string scratchDatabaseName)
     {
-        try
-        {
-            var quoted = QuoteIdentifier(scratchDatabaseName);
-            await using var cmd = masterConn.CreateCommand();
-            cmd.CommandTimeout = 60;
-            cmd.Parameters.Add(new SqlParameter("@name", SqlDbType.NVarChar, 128) { Value = scratchDatabaseName });
-            cmd.CommandText = $"""
-                IF DB_ID(@name) IS NOT NULL
-                BEGIN
-                    ALTER DATABASE {quoted} SET SINGLE_USER WITH ROLLBACK IMMEDIATE;
-                    DROP DATABASE {quoted};
-                END
-                """;
-            await cmd.ExecuteNonQueryAsync(CancellationToken.None).ConfigureAwait(false);
-        }
-        catch (SqlException)
-        {
-            // Best-effort scratch cleanup
-        }
+        var quoted = QuoteIdentifier(scratchDatabaseName);
+        await using var cmd = masterConn.CreateCommand();
+        cmd.CommandTimeout = 60;
+        cmd.Parameters.Add(new SqlParameter("@name", SqlDbType.NVarChar, 128) { Value = scratchDatabaseName });
+        cmd.CommandText = $"""
+            IF DB_ID(@name) IS NOT NULL
+            BEGIN
+                ALTER DATABASE {quoted} SET SINGLE_USER WITH ROLLBACK IMMEDIATE;
+                DROP DATABASE {quoted};
+            END
+            """;
+        await cmd.ExecuteNonQueryAsync(CancellationToken.None).ConfigureAwait(false);
     }
 
     private static async Task<Dictionary<string, long>> ReadTableRowCountsAsync(

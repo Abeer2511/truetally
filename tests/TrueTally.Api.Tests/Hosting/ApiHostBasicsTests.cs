@@ -367,6 +367,160 @@ public sealed class ApiHostBasicsTests : IDisposable
         LogScan.AssertClean(lines);
     }
 
+    [Fact]
+    public void Task_resolution_defaults_to_app_base_directory_and_production_when_unset()
+    {
+        TrueTallyApiHost.ResolveTaskContentRoot(null, []).ShouldBe(AppContext.BaseDirectory);
+        TrueTallyApiHost.ResolveTaskContentRoot(null, ["--contentRoot", @"C:\Custom"]).ShouldBeNull();
+        TrueTallyApiHost.ResolveTaskContentRoot(@"C:\Forced", []).ShouldBe(@"C:\Forced");
+
+        var prevDotnet = Environment.GetEnvironmentVariable("DOTNET_ENVIRONMENT");
+        var prevAsp = Environment.GetEnvironmentVariable("ASPNETCORE_ENVIRONMENT");
+        try
+        {
+            Environment.SetEnvironmentVariable("DOTNET_ENVIRONMENT", null);
+            Environment.SetEnvironmentVariable("ASPNETCORE_ENVIRONMENT", null);
+            TrueTallyApiHost.ResolveTaskEnvironmentName(null, []).ShouldBe(Environments.Production);
+            TrueTallyApiHost.ResolveTaskEnvironmentName(null, ["--environment", Environments.Staging]).ShouldBeNull();
+
+            Environment.SetEnvironmentVariable("ASPNETCORE_ENVIRONMENT", Environments.Development);
+            TrueTallyApiHost.ResolveTaskEnvironmentName(null, []).ShouldBe(Environments.Development);
+            TrueTallyApiHost.ResolveTaskEnvironmentName(Environments.Production, []).ShouldBe(Environments.Production);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("DOTNET_ENVIRONMENT", prevDotnet);
+            Environment.SetEnvironmentVariable("ASPNETCORE_ENVIRONMENT", prevAsp);
+        }
+    }
+
+    [Fact]
+    public async Task Admin_task_launched_outside_app_folder_loads_production_config_and_data_directory()
+    {
+        var apiAssemblyPath = LocateBuiltApiAssemblyPath();
+        var sourceAppDir = Path.GetDirectoryName(apiAssemblyPath)!;
+
+        var fakeAppDir = Path.Combine(_tempRoot, "fake_app");
+        var outsideCwd = Path.Combine(_tempRoot, "outside_cwd");
+        var prodDataDir = Path.Combine(_tempRoot, "prod_data");
+        var prodLogDir = Path.Combine(_tempRoot, "prod_logs");
+        Directory.CreateDirectory(fakeAppDir);
+        Directory.CreateDirectory(outsideCwd);
+
+        foreach (var file in Directory.EnumerateFiles(sourceAppDir, "*", SearchOption.AllDirectories))
+        {
+            var relative = Path.GetRelativePath(sourceAppDir, file);
+            if (relative.StartsWith("dev-data" + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)
+                || relative.StartsWith("logs" + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            var targetPath = Path.Combine(fakeAppDir, relative);
+            Directory.CreateDirectory(Path.GetDirectoryName(targetPath)!);
+            File.Copy(file, targetPath, overwrite: true);
+        }
+
+        // Write Production config in the fake app directory (never pointing at C:\TrueTally).
+        var prodConfigJson = JsonSerializer.Serialize(new
+        {
+            TrueTally = new
+            {
+                Port = 7410,
+                DataDirectory = prodDataDir,
+                LogDirectory = prodLogDir,
+            },
+        });
+        await File.WriteAllTextAsync(Path.Combine(fakeAppDir, "appsettings.Production.json"), prodConfigJson);
+
+        var startInfo = new ProcessStartInfo("dotnet")
+        {
+            WorkingDirectory = outsideCwd,
+            RedirectStandardInput = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+        };
+        startInfo.ArgumentList.Add(Path.Combine(fakeAppDir, "TrueTally.Api.dll"));
+        startInfo.ArgumentList.Add("--task");
+        startInfo.ArgumentList.Add("set-passphrase");
+        startInfo.Environment.Remove("ASPNETCORE_ENVIRONMENT");
+        startInfo.Environment.Remove("DOTNET_ENVIRONMENT");
+
+        using var process = Process.Start(startInfo);
+        process.ShouldNotBeNull();
+
+        await process.StandardInput.WriteLineAsync("amber river cedar mountain lamp");
+        await process.StandardInput.WriteLineAsync("amber river cedar mountain lamp");
+        process.StandardInput.Close();
+
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        await process.WaitForExitAsync(cts.Token);
+
+        var stderr = await process.StandardError.ReadToEndAsync(cts.Token);
+        process.ExitCode.ShouldBe(0, stderr);
+
+        var expectedUnlockFile = Path.Combine(prodDataDir, "keys", "unlock.json");
+        File.Exists(expectedUnlockFile).ShouldBeTrue();
+        Directory.Exists(Path.Combine(outsideCwd, "dev-data")).ShouldBeFalse();
+        Directory.Exists(Path.Combine(fakeAppDir, "dev-data")).ShouldBeFalse();
+
+        var logFiles = Directory.GetFiles(prodLogDir, "truetally-*.jsonl");
+        logFiles.Length.ShouldBeGreaterThan(0);
+        var lines = await File.ReadAllLinesAsync(logFiles[0], cts.Token);
+        LogScan.AssertClean(lines, ["amber river cedar mountain lamp"]);
+    }
+
+    [Fact]
+    public async Task Logger_omits_all_decimal_activity_span_id_so_logs_remain_scan_clean()
+    {
+        var sink = new CapturingLogSink();
+        var logDir = Path.Combine(_tempRoot, "span_test_logs");
+        using var logger = TrueTally.Api.Logging.TrueTallyLogging.CreateLogger(logDir, sink);
+
+        // 1) Deterministically feed a LogEvent carrying an all-decimal 16-digit ActivitySpanId.
+        var traceId = ActivityTraceId.CreateFromString("01234567890123456789012345678901".AsSpan());
+        var spanId = ActivitySpanId.CreateFromString("1234567890123456".AsSpan());
+        var template = new Serilog.Parsing.MessageTemplateParser().Parse("Event {EventCode}");
+        var syntheticEvent = new Serilog.Events.LogEvent(
+            DateTimeOffset.UtcNow,
+            Serilog.Events.LogEventLevel.Information,
+            exception: null,
+            template,
+            [new Serilog.Events.LogEventProperty("EventCode", new Serilog.Events.ScalarValue(LogEvents.AuthUnlocked))],
+            traceId,
+            spanId);
+        sink.Emit(syntheticEvent);
+
+        // 2) Also log under a live W3C Activity.
+        using var activity = new Activity("span-id-regression-test");
+        activity.SetIdFormat(ActivityIdFormat.W3C);
+        activity.Start();
+        logger.Information("Event {EventCode}", LogEvents.AuthUnlocked);
+        logger.Dispose();
+
+        sink.Entries.Count.ShouldBe(2);
+        foreach (var entry in sink.Entries)
+        {
+            entry.JsonLine.ShouldNotContain("@sp");
+            entry.JsonLine.ShouldNotContain("@tr");
+        }
+
+        LogScan.AssertClean(sink);
+
+        var logFiles = Directory.GetFiles(logDir, "truetally-*.jsonl");
+        logFiles.Length.ShouldBeGreaterThan(0);
+        var lines = await File.ReadAllLinesAsync(logFiles[0]);
+        foreach (var line in lines)
+        {
+            line.ShouldNotContain("@sp");
+            line.ShouldNotContain("@tr");
+        }
+
+        LogScan.AssertClean(lines);
+    }
+
     private static string LocateBuiltApiAssemblyPath()
     {
         var tfmDir = new DirectoryInfo(Path.GetDirectoryName(typeof(ApiHostBasicsTests).Assembly.Location)!);

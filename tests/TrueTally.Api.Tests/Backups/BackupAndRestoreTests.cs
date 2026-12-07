@@ -4,6 +4,7 @@ using System.Security.Cryptography;
 using System.Text;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Shouldly;
@@ -14,6 +15,7 @@ using TrueTally.Api.Tests.Logging;
 using TrueTally.Api.Tests.TestSupport;
 using TrueTally.Core;
 using TrueTally.Data;
+using TrueTally.Data.Backups;
 using TrueTally.Jobs;
 using TrueTally.Security;
 
@@ -226,6 +228,51 @@ public sealed class BackupAndRestoreTests
             var run = await db.BackupRuns.SingleAsync();
             run.Reason.ShouldBe(BackupReasons.Scheduled);
             run.Status.ShouldBe(BackupStatuses.Done);
+        }
+
+        LogScan.AssertClean(harness.LogSink);
+    }
+
+    [Fact]
+    public async Task RestoreAndVerifyAsync_surfaces_scratch_cleanup_failure_without_marking_restore_verified()
+    {
+        await using var dbOwner = new TemporaryLocalDbDatabase();
+        await dbOwner.InitializeAsync();
+
+        var clock = new FakeTimeProvider(new DateTimeOffset(2026, 12, 7, 10, 0, 0, TimeSpan.Zero));
+        await using var harness = await ApiTestHostHarness.StartAsync(
+            connectionString: dbOwner.ConnectionString,
+            timeProvider: clock);
+
+        var originalBackupService = harness.Services.GetRequiredService<BackupService>();
+        await originalBackupService.RunBackupAsync(BackupReasons.Manual);
+
+        var dbFactory = harness.Services.GetRequiredService<IDbContextFactory<TrueTallyDbContext>>();
+        var scratchName = $"tt_cleanup_fail_{Guid.NewGuid():N}";
+        var failingDropOps = new SqlBackupOperations(
+            dbFactory,
+            dropScratchAsync: async (masterConn, name) =>
+            {
+                await SqlBackupOperations.DropScratchDatabaseCoreAsync(masterConn, name);
+                throw new InvalidOperationException("Simulated scratch drop failure");
+            });
+
+        var failingBackupService = new BackupService(
+            dbFactory,
+            failingDropOps,
+            harness.Services.GetRequiredService<DataKeyStore>(),
+            harness.Services.GetRequiredService<EncryptedDocumentStore>(),
+            harness.Services.GetRequiredService<IConfiguration>(),
+            clock,
+            harness.Services.GetRequiredService<Serilog.ILogger>());
+
+        await Should.ThrowAsync<InvalidOperationException>(() =>
+            failingBackupService.RunRestoreTestAsync(scratchName));
+
+        await using (var db = dbOwner.CreateContext())
+        {
+            var run = await db.BackupRuns.SingleAsync();
+            run.RestoreVerifiedAt.ShouldBeNull();
         }
 
         LogScan.AssertClean(harness.LogSink);

@@ -73,12 +73,17 @@ try {
     $newestMigration = $migrationIds[-1]
 
     $lastAppliedFile = Join-Path $repoRoot 'artifacts\last-applied-migration.txt'
-    if (-not (Test-Path $lastAppliedFile)) {
+    if (Test-Path $lastAppliedFile) {
+        $lastApplied = (Get-Content -Path $lastAppliedFile -Raw).Trim()
+        if ($lastApplied -ne $newestMigration) {
+            throw "Database migration state '$lastApplied' does not match newest migration '$newestMigration'. Run section 10 first."
+        }
+    }
+    elseif (-not $FirstInstall) {
         throw "Missing '$lastAppliedFile'. Apply migrations first per runbooks section 10 (newest build migration: $newestMigration)."
     }
-    $lastApplied = (Get-Content -Path $lastAppliedFile -Raw).Trim()
-    if ($lastApplied -ne $newestMigration) {
-        throw "Database migration state '$lastApplied' does not match newest migration '$newestMigration'. Run section 10 first."
+    else {
+        Write-Output "First install: apply initial migration ($newestMigration) per runbooks section 10 before starting TrueTally."
     }
 
     $existingService = Get-Service -Name 'TrueTally' -ErrorAction SilentlyContinue

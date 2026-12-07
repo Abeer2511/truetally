@@ -183,23 +183,29 @@ Why this works:
 
 ## 6. Install the service
 
-Do this once, after the first successful `scripts/deploy.ps1 -FirstInstall` (section 9) has put a build in `C:\TrueTally\app`.
+Do this once:
 
-Elevated window:
-```powershell
-$cred = Get-Credential "$env:COMPUTERNAME\truetally-svc"
-New-Service -Name "TrueTally" -DisplayName "TrueTally" `
-  -BinaryPathName '"C:\TrueTally\app\TrueTally.Api.exe" --environment Production' `
-  -Credential $cred -StartupType Automatic
-sc.exe config TrueTally start= delayed-auto
-sc.exe failure TrueTally reset= 86400 actions= restart/60000/restart/60000//
-```
+1. Deploy the initial build into `C:\TrueTally\app` using section 9 (elevated window, repo root):
+   ```powershell
+   .\scripts\deploy.ps1 -FirstInstall
+   ```
+   `-FirstInstall` places the files without starting the service and without requiring `artifacts\last-applied-migration.txt` beforehand.
 
-Granting the "Log on as a service" right: `New-Service` with a credential usually grants it. If the service fails with error 1069, open `services.msc` → TrueTally → Log On, type the password again and press OK. That grants the right.
+2. Register the Windows service (elevated window):
+   ```powershell
+   $cred = Get-Credential "$env:COMPUTERNAME\truetally-svc"
+   New-Service -Name "TrueTally" -DisplayName "TrueTally" `
+     -BinaryPathName '"C:\TrueTally\app\TrueTally.Api.exe" --environment Production' `
+     -Credential $cred -StartupType Automatic
+   sc.exe config TrueTally start= delayed-auto
+   sc.exe failure TrueTally reset= 86400 actions= restart/60000/restart/60000//
+   ```
 
-Do **not** start the service yet. Do section 7 first.
+   Granting the "Log on as a service" right: `New-Service` with a credential usually grants it. If the service fails with error 1069, open `services.msc` → TrueTally → Log On, type the password again and press OK. That grants the right.
 
-**Check:** `Get-Service TrueTally` shows `Stopped`, with StartType `Automatic`.
+3. Do **not** start the service yet. Apply the initial database schema migration first using section 10 (**first-install** path: generate and review the script, run it via `sqlcmd` against `TrueTally`, and write `artifacts\last-applied-migration.txt` — skip the section 10 backup and `Stop-Service` steps since `TrueTally` has no tables yet and the service is still stopped).
+
+**Check:** `Get-Service TrueTally` shows `Stopped` with StartType `Automatic`, and `sqlcmd -S .\TRUETALLY -U tt_admin -d TrueTally -Q "SELECT MAX(MigrationId) FROM __EFMigrationsHistory"` prints the newest migration.
 
 ---
 
@@ -211,13 +217,28 @@ The app's admin tasks are subcommands of the same executable. They must run **as
 
 Normal window:
 ```powershell
-runas /user:truetally-svc /profile "C:\TrueTally\app\TrueTally.Api.exe --task set-passphrase"
+runas /user:truetally-svc /profile "C:\TrueTally\app\TrueTally.Api.exe --environment Production --task set-passphrase"
 ```
 A console window opens. It asks for the passphrase twice and writes `C:\TrueTally\data\keys\unlock.json`, which holds a PBKDF2 hash, never the passphrase. Run the same command any time you want to change it.
 
 Then start the service (elevated): `Start-Service TrueTally`.
 
-**Check:** open `http://127.0.0.1:7410`. The unlock screen appears. A wrong passphrase is rejected; the right one opens the dashboard. In a normal window, `curl.exe -s http://127.0.0.1:7410/api/accounts` returns a 401 with `"code":"locked"`.
+**Check** (normal window):
+```powershell
+curl.exe -s http://127.0.0.1:7410/api/health/live                  # {"status":"ok"}
+curl.exe -s -i http://127.0.0.1:7410/api/accounts                 # HTTP/1.1 401 ... "code":"locked"
+
+$base = 'http://127.0.0.1:7410'
+# Wrong passphrase fails with 401 ("code":"wrong_passphrase"):
+try { Invoke-RestMethod -Method Post "$base/api/session/unlock" -ContentType 'application/json' -Body '{"passphrase":"wrong"}' } catch { $_.Exception.Response.StatusCode.value__ }
+# Right passphrase unlocks and lets /api/health succeed:
+$pw = Read-Host -AsSecureString "Unlock passphrase"
+$plain = [Runtime.InteropServices.Marshal]::PtrToStringAuto([Runtime.InteropServices.Marshal]::SecureStringToBSTR($pw))
+$body = @{ passphrase = $plain } | ConvertTo-Json
+$null = Invoke-WebRequest -Method Post "$base/api/session/unlock" -ContentType 'application/json' -Body $body -SessionVariable ttSession
+Invoke-RestMethod "$base/api/health" -WebSession $ttSession | ConvertTo-Json -Depth 4
+```
+`GET /api/health` returns component `"database"` with `"status":"ok"` (and `"restore_test"` / `"backups"` `"warn"` until section 8 and 11 run). *(The browser unlock and Health screens are built later in stage 1 task S1-18.)*
 
 ---
 
@@ -233,15 +254,20 @@ Without this, a Windows reinstall makes every backup unreadable (D-035).
    ```
 3. Create the recovery key. Choose a **recovery passphrase**, different from the unlock passphrase, and store it in your password manager as "TrueTally recovery passphrase".
    ```powershell
-   runas /user:truetally-svc /profile "C:\TrueTally\app\TrueTally.Api.exe --task create-recovery-key --out E:\TrueTally\recovery-key.json"
+   runas /user:truetally-svc /profile "C:\TrueTally\app\TrueTally.Api.exe --environment Production --task create-recovery-key --out E:\TrueTally\recovery-key.json"
    ```
    The file holds the data key wrapped with the recovery passphrase (Argon2id/PBKDF2 → AES-GCM). It is useless without the passphrase.
-4. Unlock the app → Settings → set the **External backup path** to `E:\TrueTally`.
-5. Health → **Back up now**.
+4. Configure the **External backup path** (`E:\TrueTally`) and run an on-demand backup using your unlocked `$ttSession` from section 7 (or from the UI once the Stage 1 screens are deployed):
+   ```powershell
+   Invoke-RestMethod -Method Patch "$base/api/settings" -ContentType 'application/json' -Body '{"externalBackupPath":"E:\\TrueTally"}' -WebSession $ttSession
+   $job = Invoke-RestMethod -Method Post "$base/api/backups" -WebSession $ttSession
+   do { Start-Sleep -Seconds 2; $state = Invoke-RestMethod "$base/api/jobs/$($job.jobId)" -WebSession $ttSession } while ($state.status -in 'pending','running')
+   $state.status
+   ```
 
 The `runas` account needs write access to `E:\TrueTally`. If step 3 fails with *Access denied*, run this in an elevated window: `icacls E:\TrueTally /grant "$env:COMPUTERNAME\truetally-svc:(OI)(CI)M"`.
 
-**Check:** the Health page shows "Last copy to external drive: just now". `E:\TrueTally` contains `recovery-key.json` and one `truetally-*.bak.enc`.
+**Check:** `Invoke-RestMethod "$base/api/backups" -WebSession $ttSession` shows the newest run with `status: "done"` and `copiedToExternal: true`, `GET /api/health` shows `external_drive` `"ok"` and `lastExternalCopyAt` set (and the Health UI shows `"Last copy to external drive"` once S1-18 is deployed), and `E:\TrueTally` contains `recovery-key.json` and one `truetally-*.bak.enc`.
 
 ---
 
@@ -252,19 +278,19 @@ The agent builds and tests; you deploy (D-033). Only deploy a commit whose tests
 Elevated window, from the repository root:
 ```powershell
 .\scripts\deploy.ps1              # normal deploy
-.\scripts\deploy.ps1 -FirstInstall  # first time only: no service to stop yet
+.\scripts\deploy.ps1 -FirstInstall  # first time only: no service exists yet
 ```
 
 What `deploy.ps1` does, in order:
 1. Refuses to run unless elevated, and unless `git status --porcelain` is empty. It prints the commit it is deploying.
 2. `dotnet publish src/TrueTally.Api -c Release -r win-x64 --self-contained false -o artifacts\publish`. It also runs `npm --prefix web ci` and `npm --prefix web run build`; the built UI goes into the publish folder's `wwwroot`.
-3. Checks whether the build contains migrations the real database does not have yet. It compares the newest migration in the build with the file `artifacts\last-applied-migration.txt`, which section 10 updates. If the database is behind, it stops and tells you to do section 10 first.
-4. Stops the service (unless `-FirstInstall`), copies files with `robocopy artifacts\publish C:\TrueTally\app /MIR /XD logs`, and starts the service again.
-5. Polls `http://127.0.0.1:7410/api/health/live` for up to 30 seconds and prints "Deployed <commit>", or the failure.
+3. For a normal upgrade, checks `artifacts\last-applied-migration.txt` (updated in section 10) and stops if the database is behind the newest migration in the build. On `-FirstInstall`, if `artifacts\last-applied-migration.txt` does not exist yet, it deploys the binaries without starting the service and reminds you to apply the initial migration (section 10) before starting `TrueTally`.
+4. Stops the service (unless `-FirstInstall`), copies files with `robocopy artifacts\publish C:\TrueTally\app /MIR /XD logs`, and restarts the service (unless `-FirstInstall`).
+5. On normal deploys, polls `http://127.0.0.1:7410/api/health/live` for up to 30 seconds and prints "Deployed <commit>", or the failure.
 
-The service also refuses to serve data when the database schema does not match its migrations. In that case Health shows "Database schema behind: run migration <name>".
+The service also pauses background workers and refuses data routes (`503 schema_behind`) whenever the database schema does not match its migrations. In that case Health reports "Database schema behind: run migration <name>".
 
-**Check:** the browser shows the new version in Health → App version.
+**Check:** `GET /api/health` (and Health → App version in the browser once S1-18 is deployed) shows the new `appVersion`.
 
 ---
 
@@ -272,14 +298,14 @@ The service also refuses to serve data when the database schema does not match i
 
 The app never runs `Database.Migrate()` against real data (D-061). You apply a reviewed script.
 
-1. **Back up first:** unlock the app → Health → **Back up now**. Wait until it reports done.
+1. **Back up first** *(skip on first install when the database has no tables/data yet and the service is not running)*: unlock the app and run an on-demand backup (`POST /api/backups` or Health → **Back up now** once deployed). Wait until it reports `done`.
 2. Generate the script (normal window, repo root):
    ```powershell
    .\scripts\migrate.ps1
    ```
    This runs `dotnet ef migrations script --idempotent --project src/TrueTally.Data --startup-project src/TrueTally.Api -o artifacts\migrate-<timestamp>.sql`. It prints the list of migrations in the build and the path of the script.
 3. **Read the script.** Stop and ask the agent to explain any `DROP`, `DELETE`, `UPDATE` without `WHERE`, or column type change. Per AGENTS.md, nothing destructive should be there without a decision you approved.
-4. Stop the service (elevated): `Stop-Service TrueTally`.
+4. *(Skip on first install if the service has not been started yet.)* Stop the service (elevated): `Stop-Service TrueTally`.
 5. Apply it as `tt_admin`:
    ```powershell
    sqlcmd -S .\TRUETALLY -U tt_admin -d TrueTally -b -i artifacts\migrate-<timestamp>.sql
@@ -289,11 +315,11 @@ The app never runs `Database.Migrate()` against real data (D-061). You apply a r
    ```powershell
    Set-Content artifacts\last-applied-migration.txt "<newest migration name printed in step 2>"
    ```
-7. Deploy (section 9). The deploy starts the service again.
+7. On **first install**, continue with section 7 (unlock passphrase, then start the service). On an **upgrade**, deploy (section 9), which puts the updated build in place and starts the service again.
 
-If step 5 fails partway, do **not** start the service. Restore the backup from step 1 (section 15, "Restore a backup") and ask the agent for a fix.
+If step 5 fails partway on an upgrade, do **not** start the service. Restore the backup from step 1 (section 15, "Restore a backup") and ask the agent for a fix.
 
-**Check:** Health shows no "schema behind" warning, and the account balances match those before the migration.
+**Check:** `/api/health` shows `"database"` `"ok"` (no "schema behind" warning), and account balances match those before the migration.
 
 ---
 
@@ -302,7 +328,7 @@ If step 5 fails partway, do **not** start the service. Restore the backup from s
 Automatic backups (architecture §6):
 - daily at 21:00 if the machine is on;
 - before every import commit;
-- on demand from Health.
+- on demand via Health / `POST /api/backups`.
 
 Fourteen local copies are kept. The newest is copied to the external drive whenever it is plugged in. Health turns amber after 7 days without an external copy.
 
@@ -310,14 +336,14 @@ Fourteen local copies are kept. The newest is copied to the external drive whene
 ```powershell
 .\scripts\restore-test.ps1
 ```
-The script runs `TrueTally.Api.exe --task restore-test` as the service account through `runas`, so it asks for that account's password. The task:
+The script prompts for `truetally-svc`'s password via `Get-Credential` and launches `TrueTally.Api.exe --environment Production --task restore-test` directly under `truetally-svc` with its user profile loaded, failing cleanly if the task exits non-zero or does not report confirmation. The task:
 1. decrypts the newest backup;
 2. restores it as `TrueTally_RestoreTest`;
 3. compares row counts per table and the posting sum per account with the live database;
-4. drops the scratch database;
+4. drops the scratch database (failing the restore test if cleanup fails);
 5. records `restore_verified_at`.
 
-**Check:** the script prints `Restore test passed`, and Health shows "Restore verified: today".
+**Check:** the script prints `Restore test passed`, and `/api/health` (or Health once deployed) shows `restore_test` `"ok"` with `lastRestoreVerifiedAt` set.
 
 ---
 
@@ -411,7 +437,7 @@ Then delete `C:\Scratch\tt`.
 1. Stop the service (elevated): `Stop-Service TrueTally`.
 2. Decrypt the chosen backup:
    ```powershell
-   runas /user:truetally-svc /profile "C:\TrueTally\app\TrueTally.Api.exe --task decrypt-backup --in C:\TrueTally\data\backups\truetally-<utc>.bak.enc --out C:\TrueTally\data\backups\restore.bak"
+   runas /user:truetally-svc /profile "C:\TrueTally\app\TrueTally.Api.exe --environment Production --task decrypt-backup --in C:\TrueTally\data\backups\truetally-<utc>.bak.enc --out C:\TrueTally\data\backups\restore.bak"
    ```
 3. As `tt_admin`, restore over the live database:
    ```powershell
@@ -425,7 +451,7 @@ The DPAPI keys are gone, so you need the **recovery key file** and the **recover
 2. Copy the newest `truetally-*.bak.enc`, the encrypted document store (`E:\TrueTally\documents\`) and `recovery-key.json` to `C:\TrueTally\data\` (elevated).
 3. Re-wrap the data key under the new account's DPAPI:
    ```powershell
-   runas /user:truetally-svc /profile "C:\TrueTally\app\TrueTally.Api.exe --task recover --recovery-key C:\TrueTally\data\recovery-key.json"
+   runas /user:truetally-svc /profile "C:\TrueTally\app\TrueTally.Api.exe --environment Production --task recover --recovery-key C:\TrueTally\data\recovery-key.json"
    ```
    It asks for the recovery passphrase.
 4. Restore the database as in the previous procedure, from step 2.

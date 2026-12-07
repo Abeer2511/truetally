@@ -3,7 +3,8 @@ using System.Globalization;
 using System.Text;
 using Serilog.Core;
 using Serilog.Events;
-using Serilog.Formatting.Compact;
+using Serilog.Formatting;
+using TrueTally.Api.Logging;
 
 namespace TrueTally.Api.Tests.Logging;
 
@@ -14,7 +15,7 @@ public sealed record CapturedLogEntry(
 
 public sealed class CapturingLogSink : ILogEventSink
 {
-    private readonly CompactJsonFormatter _formatter = new();
+    private readonly ITextFormatter _formatter = TrueTallyLogging.CreateCompactFormatter();
     private readonly ConcurrentQueue<CapturedLogEntry> _entries = new();
 
     public IReadOnlyList<CapturedLogEntry> Entries => _entries.ToArray();

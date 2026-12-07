@@ -55,7 +55,8 @@ public sealed class DatabaseIdleTimeoutProvider(
         }
 
         var dbFactory = serviceProvider.GetService<IDbContextFactory<TrueTallyDbContext>>();
-        if (dbFactory is null)
+        if (dbFactory is null
+            || serviceProvider.GetService<ISchemaReadiness>() is { IsReady: false })
         {
             return DefaultIdleMinutes;
         }

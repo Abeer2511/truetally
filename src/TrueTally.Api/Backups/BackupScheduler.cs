@@ -10,7 +10,8 @@ namespace TrueTally.Api.Backups;
 public sealed class BackupScheduler(
     IDbContextFactory<TrueTallyDbContext> dbFactory,
     IJobStore jobStore,
-    TimeProvider timeProvider) : BackgroundService
+    TimeProvider timeProvider,
+    ISchemaReadiness? schemaReadiness = null) : BackgroundService
 {
     public static readonly TimeSpan ScheduledTimeOfDay = new(21, 0, 0);
     public static readonly TimeSpan CheckInterval = TimeSpan.FromMinutes(1);
@@ -76,7 +77,11 @@ public sealed class BackupScheduler(
         {
             try
             {
-                await TryEnqueueDailyBackupAsync(stoppingToken).ConfigureAwait(false);
+                if (schemaReadiness is null
+                    || await schemaReadiness.EnsureReadyAsync(stoppingToken).ConfigureAwait(false))
+                {
+                    await TryEnqueueDailyBackupAsync(stoppingToken).ConfigureAwait(false);
+                }
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
             {

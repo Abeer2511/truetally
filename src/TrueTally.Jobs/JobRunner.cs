@@ -16,12 +16,14 @@ public sealed partial class JobRunner : BackgroundService
     private readonly Dictionary<string, IJobHandler> _handlers;
     private readonly TimeProvider _timeProvider;
     private readonly ILogger<JobRunner> _logger;
+    private readonly ISchemaReadiness? _schemaReadiness;
 
     public JobRunner(
         IJobStore jobStore,
         IEnumerable<IJobHandler> handlers,
         TimeProvider timeProvider,
-        ILogger<JobRunner> logger)
+        ILogger<JobRunner> logger,
+        ISchemaReadiness? schemaReadiness = null)
     {
         ArgumentNullException.ThrowIfNull(jobStore);
         ArgumentNullException.ThrowIfNull(handlers);
@@ -31,6 +33,7 @@ public sealed partial class JobRunner : BackgroundService
         _jobStore = jobStore;
         _timeProvider = timeProvider;
         _logger = logger;
+        _schemaReadiness = schemaReadiness;
         _handlers = new Dictionary<string, IJobHandler>(StringComparer.Ordinal);
         foreach (var handler in handlers)
         {
@@ -125,16 +128,36 @@ public sealed partial class JobRunner : BackgroundService
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        await ResetStaleRunningJobsAsync(stoppingToken).ConfigureAwait(false);
-
+        var staleResetDone = false;
+        var pausedLogged = false;
         using var timer = new PeriodicTimer(PollInterval, _timeProvider);
+
         while (!stoppingToken.IsCancellationRequested)
         {
             try
             {
-                while (!stoppingToken.IsCancellationRequested
-                    && await ProcessNextPendingJobAsync(stoppingToken).ConfigureAwait(false))
+                if (_schemaReadiness is not null
+                    && !await _schemaReadiness.EnsureReadyAsync(stoppingToken).ConfigureAwait(false))
                 {
+                    if (!pausedLogged)
+                    {
+                        LogWorkerPaused(_logger, LogEvents.HostSchemaBehind);
+                        pausedLogged = true;
+                    }
+                }
+                else
+                {
+                    pausedLogged = false;
+                    if (!staleResetDone)
+                    {
+                        await ResetStaleRunningJobsAsync(stoppingToken).ConfigureAwait(false);
+                        staleResetDone = true;
+                    }
+
+                    while (!stoppingToken.IsCancellationRequested
+                        && await ProcessNextPendingJobAsync(stoppingToken).ConfigureAwait(false))
+                    {
+                    }
                 }
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
@@ -196,4 +219,7 @@ public sealed partial class JobRunner : BackgroundService
 
     [LoggerMessage(EventId = 5, Level = LogLevel.Error, Message = "Event {EventCode} error {ErrorType}")]
     private static partial void LogPollError(ILogger logger, string eventCode, string errorType);
+
+    [LoggerMessage(EventId = 6, Level = LogLevel.Information, Message = "Event {EventCode} worker job_runner paused")]
+    private static partial void LogWorkerPaused(ILogger logger, string eventCode);
 }

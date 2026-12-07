@@ -73,9 +73,9 @@ public static class SettingsEndpoints
                 if (root.TryGetProperty("split503020", out var splitEl))
                 {
                     if (splitEl.ValueKind != JsonValueKind.Object
-                        || !splitEl.TryGetProperty("need", out var needEl) || !needEl.TryGetInt32(out var need)
-                        || !splitEl.TryGetProperty("want", out var wantEl) || !wantEl.TryGetInt32(out var want)
-                        || !splitEl.TryGetProperty("savings", out var savEl) || !savEl.TryGetInt32(out var savings)
+                        || !TryGetInt32Property(splitEl, "need", out var need)
+                        || !TryGetInt32Property(splitEl, "want", out var want)
+                        || !TryGetInt32Property(splitEl, "savings", out var savings)
                         || need is < 0 or > 100
                         || want is < 0 or > 100
                         || savings is < 0 or > 100
@@ -94,8 +94,7 @@ public static class SettingsEndpoints
 
                 if (root.TryGetProperty("sessionIdleMinutes", out var idleEl))
                 {
-                    if (idleEl.ValueKind != JsonValueKind.Number
-                        || !idleEl.TryGetInt32(out var idleMinutes)
+                    if (!TryGetInt32Value(idleEl, out var idleMinutes)
                         || idleMinutes is < DatabaseIdleTimeoutProvider.MinIdleMinutes or > DatabaseIdleTimeoutProvider.MaxIdleMinutes)
                     {
                         return TrueTallyProblem.Result(
@@ -216,5 +215,27 @@ public static class SettingsEndpoints
             existing.ValueJson = valueJson;
             existing.UpdatedAt = now;
         }
+    }
+
+    private static bool TryGetInt32Property(JsonElement obj, string propertyName, out int value)
+    {
+        if (obj.TryGetProperty(propertyName, out var el) && TryGetInt32Value(el, out value))
+        {
+            return true;
+        }
+
+        value = 0;
+        return false;
+    }
+
+    private static bool TryGetInt32Value(JsonElement element, out int value)
+    {
+        if (element.ValueKind == JsonValueKind.Number && element.TryGetInt32(out value))
+        {
+            return true;
+        }
+
+        value = 0;
+        return false;
     }
 }

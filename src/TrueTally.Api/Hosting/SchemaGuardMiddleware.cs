@@ -6,15 +6,32 @@ using TrueTally.Data.SchemaGuard;
 
 namespace TrueTally.Api.Hosting;
 
-public sealed class SchemaGuardService(IServiceProvider serviceProvider, Serilog.ILogger logger)
+public sealed class SchemaGuardService(IServiceProvider serviceProvider, Serilog.ILogger logger) : ISchemaReadiness
 {
+    private readonly Lock _logSync = new();
+    private bool _loggedBehind;
     private volatile SchemaGuardStatus _current = new(
-        DatabaseReachable: true,
+        DatabaseReachable: false,
         IsBehind: false,
         LatestCompiledMigration: null,
         AppliedNewestMigration: null);
 
     public SchemaGuardStatus Current => _current;
+
+    public bool IsReady =>
+        serviceProvider.GetService<IDbContextFactory<TrueTallyDbContext>>() is null
+        || (_current.DatabaseReachable && !_current.IsBehind);
+
+    public async Task<bool> EnsureReadyAsync(CancellationToken cancellationToken = default)
+    {
+        if (IsReady)
+        {
+            return true;
+        }
+
+        await RefreshAsync(cancellationToken).ConfigureAwait(false);
+        return IsReady;
+    }
 
     public async Task<SchemaGuardStatus> RefreshAsync(CancellationToken cancellationToken = default)
     {
@@ -27,7 +44,24 @@ public sealed class SchemaGuardService(IServiceProvider serviceProvider, Serilog
         var status = await DatabaseSchemaInspector.InspectAsync(dbFactory, cancellationToken).ConfigureAwait(false);
         _current = status;
 
-        if (status.IsBehind && !string.IsNullOrEmpty(status.LatestCompiledMigration))
+        var shouldLogBehind = false;
+        lock (_logSync)
+        {
+            if (status.IsBehind && !string.IsNullOrEmpty(status.LatestCompiledMigration))
+            {
+                if (!_loggedBehind)
+                {
+                    _loggedBehind = true;
+                    shouldLogBehind = true;
+                }
+            }
+            else if (status.DatabaseReachable)
+            {
+                _loggedBehind = false;
+            }
+        }
+
+        if (shouldLogBehind && !string.IsNullOrEmpty(status.LatestCompiledMigration))
         {
             logger.Warning(
                 "Event {EventCode} expected {Migration}",

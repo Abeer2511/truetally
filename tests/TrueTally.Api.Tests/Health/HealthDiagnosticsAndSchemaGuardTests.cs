@@ -153,4 +153,42 @@ public sealed class HealthDiagnosticsAndSchemaGuardTests
         harness.LogSink.Entries.ShouldContain(e => e.EventCode == LogEvents.HostSchemaBehind);
         LogScan.AssertClean(harness.LogSink);
     }
+
+    [Fact]
+    public async Task Schema_guard_pauses_background_workers_when_jobs_table_is_missing_and_keeps_health_available()
+    {
+        await using var dbOwner = new TemporaryLocalDbDatabase();
+        await dbOwner.InitializeEmptyDatabaseWithoutMigrationsAsync();
+
+        var clock = new FakeTimeProvider(new DateTimeOffset(2026, 12, 7, 21, 5, 0, TimeSpan.Zero));
+        await using var harness = await ApiTestHostHarness.StartAsync(
+            connectionString: dbOwner.ConnectionString,
+            timeProvider: clock,
+            runBackgroundWorkers: true);
+
+        // Let JobRunner and BackupScheduler tick while the jobs/backup_runs tables do not exist.
+        await Task.Delay(150);
+        clock.Advance(TimeSpan.FromMinutes(2));
+        await Task.Delay(150);
+
+        using var live = await harness.Client.GetAsync("/api/health/live");
+        live.StatusCode.ShouldBe(HttpStatusCode.OK);
+
+        await harness.UnlockAsync();
+
+        var health = await harness.Client.GetFromJsonAsync<HealthDto>("/api/health");
+        health.ShouldNotBeNull();
+        health.Components.Single(c => c.Name == "database").Status.ShouldBe("down");
+        health.Components.Single(c => c.Name == "database").Message.ShouldContain("Database schema behind: run migration");
+        health.Components.Single(c => c.Name == "jobs").Status.ShouldBe("warn");
+        health.Components.Single(c => c.Name == "backups").Status.ShouldBe("warn");
+
+        using var accounts = await harness.Client.GetAsync("/api/accounts");
+        accounts.StatusCode.ShouldBe(HttpStatusCode.ServiceUnavailable);
+
+        harness.LogSink.Entries.ShouldContain(e => e.EventCode == LogEvents.HostSchemaBehind);
+        harness.LogSink.Entries.ShouldNotContain(e => e.EventCode == LogEvents.JobFailed);
+        harness.LogSink.Entries.ShouldNotContain(e => e.EventCode == LogEvents.HttpUnhandledError);
+        LogScan.AssertClean(harness.LogSink);
+    }
 }

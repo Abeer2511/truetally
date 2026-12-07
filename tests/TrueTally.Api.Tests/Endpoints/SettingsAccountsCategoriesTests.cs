@@ -65,6 +65,44 @@ public sealed class SettingsAccountsCategoriesTests
     }
 
     [Fact]
+    public async Task Settings_patch_returns_400_for_non_integer_types_in_split503020_and_idle_minutes()
+    {
+        await using var dbOwner = new TemporaryLocalDbDatabase();
+        await dbOwner.InitializeAsync();
+        await using var harness = await ApiTestHostHarness.StartAsync(connectionString: dbOwner.ConnectionString);
+        await harness.UnlockAsync();
+
+        string[] invalidPayloads =
+        [
+            """{"split503020":{"need":"50","want":30,"savings":20}}""",
+            """{"split503020":{"need":null,"want":50,"savings":50}}""",
+            """{"split503020":{"need":50,"want":true,"savings":50}}""",
+            """{"split503020":{"need":50,"want":30,"savings":[20]}}""",
+            """{"split503020":{"need":50.5,"want":29.5,"savings":20}}""",
+            """{"sessionIdleMinutes":"30"}""",
+            """{"sessionIdleMinutes":null}""",
+        ];
+
+        foreach (var json in invalidPayloads)
+        {
+            using var resp = await harness.Client.PatchAsync(
+                "/api/settings",
+                new StringContent(json, Encoding.UTF8, "application/json"));
+
+            resp.StatusCode.ShouldBe(HttpStatusCode.BadRequest, json);
+            resp.Content.Headers.ContentType?.MediaType.ShouldBe("application/problem+json");
+            using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync());
+            doc.RootElement.GetProperty("code").GetString().ShouldBe("validation_failed");
+        }
+
+        var current = await harness.Client.GetFromJsonAsync<SettingsDto>("/api/settings");
+        current!.Split503020.ShouldBe(new Split503020Dto(50, 30, 20));
+        current.SessionIdleMinutes.ShouldBe(30);
+
+        LogScan.AssertClean(harness.LogSink);
+    }
+
+    [Fact]
     public async Task Creating_and_patching_account_opening_balance_posts_entries_without_editing_existing_postings()
     {
         await using var dbOwner = new TemporaryLocalDbDatabase();
