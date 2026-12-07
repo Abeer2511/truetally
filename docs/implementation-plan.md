@@ -46,13 +46,13 @@ Goal: an empty but real app. It runs as the service, is locked by the passphrase
 
   Done when `dotnet build`, `dotnet test` (zero tests is fine), `npm --prefix web run build` and `npm --prefix web run gen:api` all succeed.
 
-- [ ] **S1-02 LocalDB-only test base.** Owner: agent. Depends: S1-01.
+- [x] **S1-02 LocalDB-only test base.** Owner: agent. Depends: S1-01.
   - A shared test fixture in `TrueTally.Data.Tests` creates `tt_test_<guid>` on `(localdb)\MSSQLLocalDB`, applies migrations and drops the database afterwards.
   - A guard parses every connection string the tests use and throws unless the data source starts with `(localdb)\`.
 
   Done when a test proves the guard throws for `.\TRUETALLY`, `localhost` and `127.0.0.1`, and an empty migration round-trip works.
 
-- [ ] **S1-03 Core ledger primitives.** Owner: agent. Depends: S1-01.
+- [x] **S1-03 Core ledger primitives.** Owner: agent. Depends: S1-01.
   - In `TrueTally.Core`:
     - a `Money` value type (`decimal`, two places, parse and format as the API's decimal string);
     - the sign conventions from schema.md and D-052;
@@ -62,7 +62,7 @@ Goal: an empty but real app. It runs as the service, is locked by the passphrase
 
   Done when Core tests cover each rule, including occurrence on repeated identical rows.
 
-- [ ] **S1-04 Stage 1 schema migration.** Owner: agent. Depends: S1-02.
+- [x] **S1-04 Stage 1 schema migration.** Owner: agent. Depends: S1-02.
   - EF Core model and the first migration for the stage-1 tables in `docs/schema.md`, with every constraint, index and unique key the doc lists, and the seeds: system categories, clearing accounts and the seed categories.
   - No stage-3 or stage-4 tables yet.
 

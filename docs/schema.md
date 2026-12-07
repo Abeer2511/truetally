@@ -1,6 +1,6 @@
 # TrueTally schema v1
 
-**Status:** draft by the planning model, for the author's review (RFC B1, D-050).
+**Status:** Stage 1 implemented in `Stage1Schema` (seed categories and Stage 1 adjustments confirmed 2026-12-07); later stages draft for review (RFC B1, D-050).
 **Engine:** SQL Server Express for real data, LocalDB for development and tests (D-014).
 **Applies:** decisions D-050 to D-063 in `docs/decisions.md`.
 
@@ -146,7 +146,7 @@ Ledger events (D-051).
 |---|---|---|
 | id | bigint identity PK | |
 | entry_date | date not null | |
-| kind | varchar(14) not null | `spend`, `income`, `transfer`, `card_payment`, `investment`, `refund`, `opening_balance`, `adjustment`, `unclassified` |
+| kind | varchar(20) not null | `spend`, `income`, `transfer`, `card_payment`, `investment`, `refund`, `opening_balance`, `adjustment`, `unclassified` |
 | origin | varchar(8) not null | `derived` (from a statement line or document, replaceable as a whole, D-055) or `manual` |
 | description | nvarchar(200) not null | shown on screen |
 | statement_line_id | bigint null FK statement_lines | for entries derived from one line; unique when not null |
@@ -155,7 +155,7 @@ Ledger events (D-051).
 | posted | bit not null default 0 | see trigger |
 | posted_at | datetimeoffset(3) null | |
 
-**Triggers** (written as raw SQL in the first migration):
+**Triggers** (written as raw SQL in the S1-05 migration):
 1. `trg_entries_post` (AFTER UPDATE): for any row whose `posted` changes 0 → 1, `THROW` unless its postings number at least 2 and `SUM(amount) = 0`. Also `THROW` if `posted` changes 1 → 0.
 2. `trg_postings_lock` (AFTER INSERT, UPDATE, DELETE on `postings`): `THROW` if the parent entry has `posted = 1`, unless the session context key `tt.replace_derived` equals the entry id being deleted (set only by the deriver when replacing a derived entry as a whole, D-055).
 3. `trg_entries_delete` (INSTEAD OF DELETE): allow only `origin = 'derived'` rows, and only with the same session-context key; delete postings first.
@@ -210,7 +210,7 @@ Patterns that map lines to counterparties (RFC Major B, D-060).
 |---|---|---|
 | id | int identity PK | |
 | counterparty_id | int not null FK counterparties | |
-| match_field | varchar(16) not null | `vpa_prefix`, `vpa_exact`, `name_prefix`, `name_contains`, `descriptor_contains`, `reference_exact`, `channel` |
+| match_field | varchar(24) not null | `vpa_prefix`, `vpa_exact`, `name_prefix`, `name_contains`, `descriptor_contains`, `reference_exact`, `channel` |
 | pattern | nvarchar(100) not null | compared case-insensitively, whitespace normalised |
 | account_id | int null FK accounts | limit to one account |
 | direction | char(1) null | limit to `D` or `C` |
@@ -229,7 +229,7 @@ Layer 3 (D-053): his own decisions about a line, keyed by line key so they survi
 | id | int identity PK | |
 | account_id | int not null | with `line_key`, identifies the line; no FK, so the label outlives an undone import |
 | line_key | char(64) not null | |
-| entry_kind | varchar(14) null | |
+| entry_kind | varchar(20) null | |
 | counterparty_id | int null FK counterparties | |
 | category_id | int null FK categories | ignored when `label_splits` exist |
 | bucket | varchar(8) null | |
@@ -522,5 +522,5 @@ What the code checks removed: recommendation_id, check (`number_mismatch`, `cita
 
 ## Questions for the author
 
-1. **Seed categories:** check the list above against how you think about your spending.
+1. **Seed categories:** confirmed as written on 2026-12-07 (S1-04).
 2. **Bank date field:** the SBI and Axis samples print one date per row (`Date`, `Tran Date`). The parsers use that as `posting_date`.
