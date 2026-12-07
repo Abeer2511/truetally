@@ -108,7 +108,7 @@ Goal: an empty but real app. It runs as the service, is locked by the passphrase
 
   Done when the test passes with all but the S1-07/S1-08 operations pending, and fails if a response gains an undeclared property or loses a required one.
 
-- [ ] **S1-10 Settings, accounts and categories endpoints.** Owner: agent. Depends: S1-05, S1-08, S1-09.
+- [x] **S1-10 Settings, accounts and categories endpoints.** Owner: agent. Depends: S1-05, S1-08, S1-09.
   - The `settings`, `accounts` and `categories` operations from openapi.yaml.
   - Creating an account posts its `opening_balance` entry.
   - Changing the opening balance posts a correcting entry.

@@ -15,17 +15,6 @@ public static class ContractPending
         "listBackups",
         "startBackup",
 
-        // S1-10: accounts, categories, settings
-        "listAccounts",
-        "createAccount",
-        "getAccount",
-        "updateAccount",
-        "listCategories",
-        "createCategory",
-        "updateCategory",
-        "getSettings",
-        "updateSettings",
-
         // S1-11: jobs
         "listJobs",
         "getJob",

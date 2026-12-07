@@ -108,26 +108,174 @@ public sealed class OpenApiContractTests
     }
 
     private static Dictionary<string, IReadOnlyList<Func<Task<HttpResponseMessage>>>> BuildOperationSamples(
-        ApiTestHostHarness harness) => new(StringComparer.Ordinal)
+        ApiTestHostHarness harness)
     {
-        ["getLiveness"] =
-        [
-            () => harness.Client.GetAsync("/api/health/live"),
-        ],
-        ["getSession"] =
-        [
-            () => harness.Client.GetAsync("/api/session"),
-        ],
-        ["unlock"] =
-        [
-            () => harness.Client.PostAsJsonAsync("/api/session/unlock", new { passphrase = "wrong-passphrase-for-contract" }),
-            () => harness.Client.PostAsJsonAsync("/api/session/unlock", new { passphrase = "dev" }),
-        ],
-        ["lock"] =
-        [
-            () => harness.Client.PostAsync("/api/session/lock", content: null),
-        ],
-    };
+        int? createdAccountId = null;
+        int? createdCategoryId = null;
+
+        return new(StringComparer.Ordinal)
+        {
+            ["getLiveness"] =
+            [
+                () => harness.Client.GetAsync("/api/health/live"),
+            ],
+            ["getSession"] =
+            [
+                () => harness.Client.GetAsync("/api/session"),
+            ],
+            ["unlock"] =
+            [
+                () => harness.Client.PostAsJsonAsync("/api/session/unlock", new { passphrase = "wrong-passphrase-for-contract" }),
+                () => harness.Client.PostAsJsonAsync("/api/session/unlock", new { passphrase = "dev" }),
+            ],
+            ["getSettings"] =
+            [
+                async () =>
+                {
+                    await harness.UnlockAsync();
+                    return await harness.Client.GetAsync("/api/settings");
+                },
+            ],
+            ["updateSettings"] =
+            [
+                async () =>
+                {
+                    await harness.UnlockAsync();
+                    return await harness.Client.PatchAsJsonAsync("/api/settings", new
+                    {
+                        split503020 = new { need = 50, want = 30, savings = 20 },
+                        sessionIdleMinutes = 30,
+                    });
+                },
+            ],
+            ["createAccount"] =
+            [
+                async () =>
+                {
+                    await harness.UnlockAsync();
+                    var response = await harness.Client.PostAsJsonAsync("/api/accounts", new
+                    {
+                        kind = "savings",
+                        name = "Contract Test Bank",
+                        institution = "sbi",
+                        maskedIdentifier = "1234",
+                        openingDate = "2026-01-01",
+                        openingBalance = "1000.00",
+                    });
+                    if (response.StatusCode == HttpStatusCode.Created)
+                    {
+                        using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+                        createdAccountId = doc.RootElement.GetProperty("id").GetInt32();
+                    }
+
+                    return response;
+                },
+            ],
+            ["listAccounts"] =
+            [
+                async () =>
+                {
+                    await harness.UnlockAsync();
+                    return await harness.Client.GetAsync("/api/accounts");
+                },
+            ],
+            ["getAccount"] =
+            [
+                async () =>
+                {
+                    await harness.UnlockAsync();
+                    if (createdAccountId is null)
+                    {
+                        using var create = await harness.Client.PostAsJsonAsync("/api/accounts", new
+                        {
+                            kind = "cash",
+                            name = "Contract Lookup Wallet",
+                            institution = "self",
+                            openingDate = "2026-01-01",
+                            openingBalance = "100.00",
+                        });
+                        using var doc = JsonDocument.Parse(await create.Content.ReadAsStringAsync());
+                        createdAccountId = doc.RootElement.GetProperty("id").GetInt32();
+                    }
+
+                    return await harness.Client.GetAsync($"/api/accounts/{createdAccountId}");
+                },
+                async () =>
+                {
+                    await harness.UnlockAsync();
+                    return await harness.Client.GetAsync("/api/accounts/999999");
+                },
+            ],
+            ["updateAccount"] =
+            [
+                async () =>
+                {
+                    await harness.UnlockAsync();
+                    createdAccountId.ShouldNotBeNull();
+                    return await harness.Client.PatchAsJsonAsync($"/api/accounts/{createdAccountId}", new
+                    {
+                        openingBalance = "1500.00",
+                    });
+                },
+            ],
+            ["listCategories"] =
+            [
+                async () =>
+                {
+                    await harness.UnlockAsync();
+                    return await harness.Client.GetAsync("/api/categories");
+                },
+            ],
+            ["createCategory"] =
+            [
+                async () =>
+                {
+                    await harness.UnlockAsync();
+                    var response = await harness.Client.PostAsJsonAsync("/api/categories", new
+                    {
+                        kind = "expense",
+                        name = "Contract Category",
+                        defaultBucket = "need",
+                    });
+                    if (response.StatusCode == HttpStatusCode.Created)
+                    {
+                        using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+                        createdCategoryId = doc.RootElement.GetProperty("id").GetInt32();
+                    }
+
+                    return response;
+                },
+            ],
+            ["updateCategory"] =
+            [
+                async () =>
+                {
+                    await harness.UnlockAsync();
+                    if (createdCategoryId is null)
+                    {
+                        using var create = await harness.Client.PostAsJsonAsync("/api/categories", new
+                        {
+                            kind = "expense",
+                            name = "Contract Patch Category",
+                            defaultBucket = "need",
+                        });
+                        using var doc = JsonDocument.Parse(await create.Content.ReadAsStringAsync());
+                        createdCategoryId = doc.RootElement.GetProperty("id").GetInt32();
+                    }
+
+                    return await harness.Client.PatchAsJsonAsync($"/api/categories/{createdCategoryId}", new
+                    {
+                        defaultBucket = "want",
+                        appliesFrom = (string?)null,
+                    });
+                },
+            ],
+            ["lock"] =
+            [
+                () => harness.Client.PostAsync("/api/session/lock", content: null),
+            ],
+        };
+    }
 
     private static IOpenApiResponse ResolveResponse(IOpenApiResponse response) =>
         response is OpenApiResponseReference reference && reference.Target is not null

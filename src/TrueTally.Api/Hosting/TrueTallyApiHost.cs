@@ -7,6 +7,7 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting.WindowsServices;
 using Serilog;
 using TrueTally.Api.Auth;
+using TrueTally.Api.Endpoints;
 using TrueTally.Api.Http;
 using TrueTally.Api.Logging;
 using TrueTally.Api.Tasks;
@@ -364,6 +365,9 @@ public static class TrueTallyApiHost
             });
 
         app.MapSessionEndpoints();
+        app.MapSettingsEndpoints();
+        app.MapAccountEndpoints();
+        app.MapCategoryEndpoints();
         app.MapGet("/api/health/live", static () => Results.Ok(new LivenessResponse("ok")));
 
         hostOptions?.ConfigureAdditionalEndpoints?.Invoke(app);
