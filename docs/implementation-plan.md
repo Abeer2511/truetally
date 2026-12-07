@@ -139,7 +139,7 @@ Goal: an empty but real app. It runs as the service, is locked by the passphrase
 
   Done when a test backs up a LocalDB database, restore-tests it, reports matching counts and posting sums, and cleans up the scratch database.
 
-- [ ] **S1-14 Health, diagnostics and the schema guard.** Owner: agent. Depends: S1-11, S1-13.
+- [x] **S1-14 Health, diagnostics and the schema guard.** Owner: agent. Depends: S1-11, S1-13.
   - `getHealth`, with each component's message and fix text as in openapi.yaml.
   - `getDiagnosticBundle` (D-064). The last 200 log lines are already safe by S1-06.
   - The schema guard from architecture §6: a 503 `schema_behind` when migrations differ.

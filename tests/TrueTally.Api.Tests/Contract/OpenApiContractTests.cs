@@ -122,6 +122,22 @@ public sealed class OpenApiContractTests
             [
                 () => harness.Client.GetAsync("/api/health/live"),
             ],
+            ["getHealth"] =
+            [
+                async () =>
+                {
+                    await harness.UnlockAsync();
+                    return await harness.Client.GetAsync("/api/health");
+                },
+            ],
+            ["getDiagnosticBundle"] =
+            [
+                async () =>
+                {
+                    await harness.UnlockAsync();
+                    return await harness.Client.GetAsync("/api/diagnostics/bundle");
+                },
+            ],
             ["getSession"] =
             [
                 () => harness.Client.GetAsync("/api/session"),

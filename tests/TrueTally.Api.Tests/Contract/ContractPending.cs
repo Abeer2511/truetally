@@ -7,10 +7,6 @@ public static class ContractPending
 {
     public static readonly IReadOnlySet<string> PendingOperationIds = new HashSet<string>(StringComparer.Ordinal)
     {
-        // S1-14: health & diagnostics
-        "getHealth",
-        "getDiagnosticBundle",
-
         // Stage 2+: documents, document passwords, lines, labels, entries, counterparties, transfers, months, analytics
         "listDocuments",
         "uploadDocuments",

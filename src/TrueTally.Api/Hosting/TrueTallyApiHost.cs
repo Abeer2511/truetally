@@ -175,6 +175,8 @@ public static class TrueTallyApiHost
             services.TryAddSingleton<IJobStore, EfJobStore>();
             services.TryAddSingleton<ISqlBackupOperations, SqlBackupOperations>();
             services.TryAddSingleton<BackupService>();
+            services.TryAddSingleton<SchemaGuardService>();
+            services.AddHostedService<SchemaGuardStartupHostedService>();
             services.TryAddEnumerable(ServiceDescriptor.Singleton<IJobHandler, BackupJobHandler>());
             services.TryAddSingleton<JobRunner>();
             services.TryAddSingleton<BackupScheduler>();
@@ -183,6 +185,10 @@ public static class TrueTallyApiHost
                 services.AddHostedService(static sp => sp.GetRequiredService<JobRunner>());
                 services.AddHostedService(static sp => sp.GetRequiredService<BackupScheduler>());
             }
+        }
+        else
+        {
+            services.TryAddSingleton<SchemaGuardService>();
         }
 
         services.TryAddSingleton<DatabaseIdleTimeoutProvider>();
@@ -345,6 +351,7 @@ public static class TrueTallyApiHost
 
         app.UseMiddleware<HostHeaderFilterMiddleware>();
         app.UseMiddleware<SessionUnlockMiddleware>();
+        app.UseMiddleware<SchemaGuardMiddleware>();
 
         app.UseStatusCodePages(async (StatusCodeContext statusContext) =>
         {
@@ -399,6 +406,8 @@ public static class TrueTallyApiHost
             });
 
         app.MapSessionEndpoints();
+        app.MapHealthEndpoints();
+        app.MapDiagnosticsEndpoints();
         app.MapSettingsEndpoints();
         app.MapAccountEndpoints();
         app.MapCategoryEndpoints();

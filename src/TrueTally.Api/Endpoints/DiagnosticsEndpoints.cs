@@ -3,7 +3,6 @@ using System.Text.Json.Serialization;
 using Microsoft.EntityFrameworkCore;
 using TrueTally.Api.Logging;
 using TrueTally.Data;
-using TrueTally.Data.Entities;
 
 namespace TrueTally.Api.Endpoints;
 

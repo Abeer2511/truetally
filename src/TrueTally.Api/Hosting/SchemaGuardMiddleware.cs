@@ -72,3 +72,13 @@ public sealed class SchemaGuardMiddleware(RequestDelegate next)
         path.StartsWithSegments("/api/session", StringComparison.OrdinalIgnoreCase)
         || path.StartsWithSegments("/api/health", StringComparison.OrdinalIgnoreCase);
 }
+
+internal sealed class SchemaGuardStartupHostedService(SchemaGuardService schemaGuard) : IHostedService
+{
+    public async Task StartAsync(CancellationToken cancellationToken)
+    {
+        await schemaGuard.RefreshAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+}
