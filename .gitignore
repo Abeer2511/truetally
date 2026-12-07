@@ -11,3 +11,4 @@ dist/
 *.xlsx
 *.bak*
 !tests/**/Fixtures/**/*.words.json
+src/TrueTally.Api/Properties/launchSettings.json
