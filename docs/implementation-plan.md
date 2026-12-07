@@ -102,7 +102,7 @@ Goal: an empty but real app. It runs as the service, is locked by the passphrase
 
   Done when API tests cover unlock, lock, idle expiry (with a fake clock), lockout, and 401 on a protected path.
 
-- [ ] **S1-09 Contract test.** Owner: agent. Depends: S1-07.
+- [x] **S1-09 Contract test.** Owner: agent. Depends: S1-07.
   - A test in `TrueTally.Api.Tests` loads `docs/api/openapi.yaml`, lists every path and method, and checks each implemented one: its status codes and the JSON shape of a sample response, including required properties and `nullable` types.
   - Unimplemented operations are listed by `operationId` in `ContractPending.cs`. The list must only shrink.
 
