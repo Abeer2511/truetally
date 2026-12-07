@@ -77,7 +77,7 @@ Goal: an empty but real app. It runs as the service, is locked by the passphrase
 
   Done when the Data tests listed in architecture §9 pass, including the negative case for each trigger.
 
-- [ ] **S1-06 Logging and the log scan test.** Owner: agent. Depends: S1-01.
+- [x] **S1-06 Logging and the log scan test.** Owner: agent. Depends: S1-01.
   - Serilog, compact JSON, file sink only (D-022). An event-code catalogue lives in one static class.
   - EF Core sensitive data logging stays off.
   - A capturing sink for tests, plus a `LogScan` helper that fails on PAN, phone, account/card number, email and VPA patterns, and on any string from a supplied list (fixture descriptions).
