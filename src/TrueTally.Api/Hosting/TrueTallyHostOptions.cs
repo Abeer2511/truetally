@@ -1,4 +1,5 @@
 using Serilog.Core;
+using TrueTally.Security;
 
 namespace TrueTally.Api.Hosting;
 
@@ -16,6 +17,10 @@ public sealed class TrueTallyHostOptions
     public string? ContentRootPath { get; init; }
 
     public string? WebRootPathOverride { get; init; }
+
+    public TimeProvider? TimeProvider { get; init; }
+
+    public IConsolePrompt? ConsolePrompt { get; init; }
 
     public Action<IServiceCollection, IConfiguration>? ConfigureServices { get; init; }
 

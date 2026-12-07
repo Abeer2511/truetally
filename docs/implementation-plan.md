@@ -93,7 +93,7 @@ Goal: an empty but real app. It runs as the service, is locked by the passphrase
 
   Done when API tests show: a wrong Host gets 400, every API response has `no-store`, unknown paths under `/api` get problem+json 404, and `--task unknown` exits non-zero.
 
-- [ ] **S1-08 Unlock passphrase.** Owner: agent. Depends: S1-07.
+- [x] **S1-08 Unlock passphrase.** Owner: agent. Depends: S1-07.
   - `--task set-passphrase`: reads the passphrase twice from the console without echo and writes the PBKDF2-SHA256 hash (600,000 iterations, random salt) to `keys/unlock.json`.
   - `/api/session`, `/api/session/unlock` and `/api/session/lock` as in openapi.yaml. Cookie `tt_session`: HttpOnly, SameSite=Strict, no Expires, sliding idle timeout from settings.
   - Five wrong attempts lock unlocking for 5 minutes (429 `too_many_attempts`).

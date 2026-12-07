@@ -2,8 +2,6 @@ using System.Diagnostics;
 using System.Net;
 using System.Text.Json;
 using Microsoft.AspNetCore.Builder;
-using Microsoft.AspNetCore.Hosting.Server;
-using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.FileProviders;
@@ -12,6 +10,7 @@ using Shouldly;
 using TrueTally.Api.Hosting;
 using TrueTally.Api.Http;
 using TrueTally.Api.Tests.Logging;
+using TrueTally.Api.Tests.TestSupport;
 using TrueTally.Core;
 
 namespace TrueTally.Api.Tests.Hosting;
@@ -42,7 +41,7 @@ public sealed class ApiHostBasicsTests : IDisposable
     [Fact]
     public void Configuration_resolves_port_5080_in_development_and_7410_in_production()
     {
-        var apiProjectDir = LocateApiProjectDirectory();
+        var apiProjectDir = ApiTestHostHarness.LocateApiProjectDirectory();
 
         var devConfig = new ConfigurationBuilder()
             .SetBasePath(apiProjectDir)
@@ -70,8 +69,7 @@ public sealed class ApiHostBasicsTests : IDisposable
     [Fact]
     public async Task Host_binds_to_loopback_only_and_liveness_returns_ok_with_no_store()
     {
-        var sink = new CapturingLogSink();
-        await using var harness = await StartHostAsync(sink);
+        await using var harness = await ApiTestHostHarness.StartAsync();
 
         harness.Address.Host.ShouldBe("127.0.0.1");
 
@@ -87,7 +85,7 @@ public sealed class ApiHostBasicsTests : IDisposable
         doc.RootElement.EnumerateObject().Select(p => p.Name).ShouldBe(["status"]);
         doc.RootElement.GetProperty("status").GetString().ShouldBe("ok");
 
-        LogScan.AssertClean(sink);
+        LogScan.AssertClean(harness.LogSink);
     }
 
     [Theory]
@@ -119,8 +117,7 @@ public sealed class ApiHostBasicsTests : IDisposable
     [InlineData("[::1]:5080")]
     public async Task Wrong_host_header_gets_400_problem_json_and_api_still_gets_no_store(string badHost)
     {
-        var sink = new CapturingLogSink();
-        await using var harness = await StartHostAsync(sink);
+        await using var harness = await ApiTestHostHarness.StartAsync();
 
         using var apiRequest = new HttpRequestMessage(HttpMethod.Get, "/api/health/live");
         apiRequest.Headers.Host = badHost;
@@ -137,15 +134,14 @@ public sealed class ApiHostBasicsTests : IDisposable
         pageResponse.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
         using var pageProblem = await ReadAndAssertProblemJsonAsync(pageResponse, 400, "invalid_host");
 
-        sink.Entries.ShouldContain(e => e.EventCode == LogEvents.HttpHostRejected);
-        LogScan.AssertClean(sink, [badHost]);
+        harness.LogSink.Entries.ShouldContain(e => e.EventCode == LogEvents.HttpHostRejected);
+        LogScan.AssertClean(harness.LogSink, [badHost]);
     }
 
     [Fact]
     public async Task Localhost_host_header_is_accepted()
     {
-        var sink = new CapturingLogSink();
-        await using var harness = await StartHostAsync(sink);
+        await using var harness = await ApiTestHostHarness.StartAsync();
 
         using var request = new HttpRequestMessage(HttpMethod.Get, "/api/health/live");
         request.Headers.Host = $"localhost:{harness.Address.Port}";
@@ -154,48 +150,45 @@ public sealed class ApiHostBasicsTests : IDisposable
         response.StatusCode.ShouldBe(HttpStatusCode.OK);
         AssertHasNoStore(response);
 
-        LogScan.AssertClean(sink);
+        LogScan.AssertClean(harness.LogSink);
     }
 
     [Theory]
     [InlineData("/api")]
     [InlineData("/api/does-not-exist")]
     [InlineData("/api/accounts/999/unknown")]
-    public async Task Unknown_api_paths_return_404_problem_json_with_no_store(string path)
+    public async Task Unknown_api_paths_return_404_problem_json_with_no_store_when_unlocked(string path)
     {
-        var sink = new CapturingLogSink();
-        await using var harness = await StartHostAsync(sink);
+        await using var harness = await ApiTestHostHarness.StartAsync();
+        await harness.UnlockAsync();
 
         using var response = await harness.Client.GetAsync(path);
         response.StatusCode.ShouldBe(HttpStatusCode.NotFound);
         AssertHasNoStore(response);
         using var _ = await ReadAndAssertProblemJsonAsync(response, 404, "not_found");
 
-        LogScan.AssertClean(sink);
+        LogScan.AssertClean(harness.LogSink);
     }
 
     [Fact]
     public async Task Wrong_method_on_api_endpoint_returns_405_problem_json_with_no_store()
     {
-        var sink = new CapturingLogSink();
-        await using var harness = await StartHostAsync(sink);
+        await using var harness = await ApiTestHostHarness.StartAsync();
 
         using var response = await harness.Client.PostAsync("/api/health/live", content: null);
         response.StatusCode.ShouldBe(HttpStatusCode.MethodNotAllowed);
         AssertHasNoStore(response);
         using var _ = await ReadAndAssertProblemJsonAsync(response, 405, "method_not_allowed");
 
-        LogScan.AssertClean(sink);
+        LogScan.AssertClean(harness.LogSink);
     }
 
     [Fact]
     public async Task Unhandled_api_exception_returns_500_problem_json_with_no_store_and_logs_no_pii()
     {
-        var sink = new CapturingLogSink();
         const string secretMessageLeak = "alice.leak@okaxis";
 
-        await using var harness = await StartHostAsync(
-            sink,
+        await using var harness = await ApiTestHostHarness.StartAsync(
             configureEndpoints: endpoints =>
             {
                 endpoints.MapGet("/api/test-boom", () =>
@@ -203,6 +196,7 @@ public sealed class ApiHostBasicsTests : IDisposable
                     throw new InvalidOperationException(secretMessageLeak);
                 });
             });
+        await harness.UnlockAsync();
 
         using var response = await harness.Client.GetAsync("/api/test-boom");
         response.StatusCode.ShouldBe(HttpStatusCode.InternalServerError);
@@ -215,8 +209,8 @@ public sealed class ApiHostBasicsTests : IDisposable
         using var doc = JsonDocument.Parse(body);
         AssertProblemShape(doc.RootElement, 500, "internal_error");
 
-        sink.Entries.ShouldContain(e => e.EventCode == LogEvents.HttpUnhandledError);
-        LogScan.AssertClean(sink, [secretMessageLeak]);
+        harness.LogSink.Entries.ShouldContain(e => e.EventCode == LogEvents.HttpUnhandledError);
+        LogScan.AssertClean(harness.LogSink, [secretMessageLeak]);
     }
 
     [Fact]
@@ -231,8 +225,7 @@ public sealed class ApiHostBasicsTests : IDisposable
             Path.Combine(wwwroot, "assets", "app.js"),
             "console.log('truetally');");
 
-        var sink = new CapturingLogSink();
-        await using var harness = await StartHostAsync(sink, webRootPath: wwwroot);
+        await using var harness = await ApiTestHostHarness.StartAsync(webRootPath: wwwroot);
 
         using var rootResponse = await harness.Client.GetAsync("/");
         rootResponse.StatusCode.ShouldBe(HttpStatusCode.OK);
@@ -252,20 +245,20 @@ public sealed class ApiHostBasicsTests : IDisposable
         using var missingAssetResponse = await harness.Client.GetAsync("/assets/missing.js");
         missingAssetResponse.StatusCode.ShouldBe(HttpStatusCode.NotFound);
 
+        await harness.UnlockAsync();
         using var unknownApiResponse = await harness.Client.GetAsync("/api/not-found-here");
         unknownApiResponse.StatusCode.ShouldBe(HttpStatusCode.NotFound);
         AssertHasNoStore(unknownApiResponse);
         using var _ = await ReadAndAssertProblemJsonAsync(unknownApiResponse, 404, "not_found");
 
-        LogScan.AssertClean(sink);
+        LogScan.AssertClean(harness.LogSink);
     }
 
     [Fact]
     public async Task Missing_wwwroot_does_not_fail_api_or_root_requests()
     {
-        var sink = new CapturingLogSink();
         var nonexistentWwwRoot = Path.Combine(_tempRoot, "no_wwwroot");
-        await using var harness = await StartHostAsync(sink, webRootPath: nonexistentWwwRoot);
+        await using var harness = await ApiTestHostHarness.StartAsync(webRootPath: nonexistentWwwRoot);
 
         using var liveResponse = await harness.Client.GetAsync("/api/health/live");
         liveResponse.StatusCode.ShouldBe(HttpStatusCode.OK);
@@ -273,7 +266,7 @@ public sealed class ApiHostBasicsTests : IDisposable
         using var rootResponse = await harness.Client.GetAsync("/");
         rootResponse.StatusCode.ShouldBe(HttpStatusCode.NotFound);
 
-        LogScan.AssertClean(sink);
+        LogScan.AssertClean(harness.LogSink);
     }
 
     [Fact]
@@ -374,63 +367,12 @@ public sealed class ApiHostBasicsTests : IDisposable
         LogScan.AssertClean(lines);
     }
 
-    private async Task<TestHostHarness> StartHostAsync(
-        CapturingLogSink sink,
-        string? webRootPath = null,
-        Action<Microsoft.AspNetCore.Routing.IEndpointRouteBuilder>? configureEndpoints = null)
-    {
-        var options = new TrueTallyHostOptions
-        {
-            AdditionalLogSink = sink,
-            PortOverride = 0,
-            EnvironmentName = Environments.Development,
-            ContentRootPath = _tempRoot,
-            WebRootPathOverride = webRootPath,
-            ConfigureAdditionalEndpoints = configureEndpoints,
-        };
-
-        var app = TrueTallyApiHost.BuildWebApplication(
-            [$"--TrueTally:LogDirectory={_logDir}"],
-            options);
-
-        await app.StartAsync();
-
-        var addresses = app.Services.GetRequiredService<IServer>()
-            .Features
-            .Get<IServerAddressesFeature>()?
-            .Addresses;
-
-        addresses.ShouldNotBeNull();
-        addresses.Count.ShouldBe(1);
-
-        var address = new Uri(addresses.Single(), UriKind.Absolute);
-        var client = new HttpClient { BaseAddress = address };
-        return new TestHostHarness(app, client, address);
-    }
-
     private static string LocateBuiltApiAssemblyPath()
     {
         var tfmDir = new DirectoryInfo(Path.GetDirectoryName(typeof(ApiHostBasicsTests).Assembly.Location)!);
         var configName = tfmDir.Parent!.Name;
-        var apiProjectDir = LocateApiProjectDirectory();
+        var apiProjectDir = ApiTestHostHarness.LocateApiProjectDirectory();
         return Path.Combine(apiProjectDir, "bin", configName, tfmDir.Name, "TrueTally.Api.dll");
-    }
-
-    private static string LocateApiProjectDirectory()
-    {
-        var current = new DirectoryInfo(AppContext.BaseDirectory);
-        while (current is not null)
-        {
-            var candidate = Path.Combine(current.FullName, "src", "TrueTally.Api");
-            if (File.Exists(Path.Combine(candidate, "TrueTally.Api.csproj")))
-            {
-                return candidate;
-            }
-
-            current = current.Parent;
-        }
-
-        throw new DirectoryNotFoundException("Could not locate src/TrueTally.Api from test output directory.");
     }
 
     private static void AssertHasNoStore(HttpResponseMessage response)
@@ -478,20 +420,6 @@ public sealed class ApiHostBasicsTests : IDisposable
         root.GetProperty("title").GetString().ShouldNotBeNullOrWhiteSpace();
         root.GetProperty("status").GetInt32().ShouldBe(expectedStatus);
         root.GetProperty("code").GetString().ShouldBe(expectedCode);
-    }
-
-    private sealed class TestHostHarness(WebApplication app, HttpClient client, Uri address) : IAsyncDisposable
-    {
-        public HttpClient Client { get; } = client;
-
-        public Uri Address { get; } = address;
-
-        public async ValueTask DisposeAsync()
-        {
-            Client.Dispose();
-            await app.StopAsync();
-            await app.DisposeAsync();
-        }
     }
 
     private sealed class RecordingTask(string name) : ITrueTallyTask

@@ -2,12 +2,17 @@ using System.Globalization;
 using System.Net;
 using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.Diagnostics;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting.WindowsServices;
 using Serilog;
+using TrueTally.Api.Auth;
 using TrueTally.Api.Http;
 using TrueTally.Api.Logging;
+using TrueTally.Api.Tasks;
 using TrueTally.Core;
+using TrueTally.Data;
+using TrueTally.Security;
 
 namespace TrueTally.Api.Hosting;
 
@@ -62,9 +67,10 @@ public static class TrueTallyApiHost
         });
 
         var logDirectory = TrueTallyLogging.ResolveLogDirectory(builder.Configuration);
+        var serilogLogger = TrueTallyLogging.CreateLogger(logDirectory, hostOptions?.AdditionalLogSink);
         builder.Logging.ClearProviders();
-        builder.Host.UseSerilog((_, configuration) =>
-            TrueTallyLogging.Configure(configuration, logDirectory, hostOptions?.AdditionalLogSink));
+        builder.Logging.AddSerilog(serilogLogger, dispose: true);
+        builder.Services.AddSingleton<Serilog.ILogger>(serilogLogger);
 
         var port = ResolvePort(builder.Configuration, builder.Environment, hostOptions?.PortOverride);
         builder.WebHost.UseUrls($"http://{IPAddress.Loopback}:{port}");
@@ -73,7 +79,7 @@ public static class TrueTallyApiHost
             kestrel.AddServerHeader = false;
         });
 
-        RegisterCommonServices(builder.Services);
+        RegisterCommonServices(builder.Services, builder.Configuration, builder.Environment, hostOptions);
         builder.Services.TryAddEnumerable(
             ServiceDescriptor.Singleton<IProblemDetailsWriter, TrueTallyProblemDetailsWriter>());
         builder.Services.AddProblemDetails();
@@ -124,9 +130,41 @@ public static class TrueTallyApiHost
         return environment.IsDevelopment() ? DevelopmentDefaultPort : ProductionDefaultPort;
     }
 
-    private static void RegisterCommonServices(IServiceCollection services)
+    private static void RegisterCommonServices(
+        IServiceCollection services,
+        IConfiguration configuration,
+        IHostEnvironment environment,
+        TrueTallyHostOptions? hostOptions)
     {
-        services.TryAddSingleton(TimeProvider.System);
+        services.TryAddSingleton(hostOptions?.TimeProvider ?? TimeProvider.System);
+        services.TryAddSingleton(hostOptions?.ConsolePrompt ?? new SystemConsolePrompt());
+
+        var keysDirectory = TrueTallyPaths.ResolveKeysDirectory(configuration);
+        services.TryAddSingleton(sp => new UnlockPassphraseStore(
+            keysDirectory,
+            sp.GetRequiredService<TimeProvider>()));
+
+        var connectionString = configuration.GetConnectionString("Default");
+        if (!string.IsNullOrWhiteSpace(connectionString))
+        {
+            if (environment.IsDevelopment()
+                || string.Equals(environment.EnvironmentName, "Test", StringComparison.OrdinalIgnoreCase))
+            {
+                LocalDbGuard.EnsureLocalDb(connectionString);
+            }
+
+            services.AddDbContextFactory<TrueTallyDbContext>(options =>
+                options.UseSqlServer(connectionString));
+            services.AddScoped(static sp =>
+                sp.GetRequiredService<IDbContextFactory<TrueTallyDbContext>>().CreateDbContext());
+        }
+
+        services.TryAddSingleton<DatabaseIdleTimeoutProvider>();
+        services.TryAddSingleton<IIdleTimeoutProvider>(static sp =>
+            sp.GetRequiredService<DatabaseIdleTimeoutProvider>());
+        services.TryAddSingleton<SessionService>();
+
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<ITrueTallyTask, SetPassphraseTask>());
     }
 
     private static async Task<int> RunTaskModeAsync(
@@ -153,7 +191,7 @@ public static class TrueTallyApiHost
         builder.Logging.AddSerilog(serilogLogger, dispose: true);
         builder.Services.AddSingleton<Serilog.ILogger>(serilogLogger);
 
-        RegisterCommonServices(builder.Services);
+        RegisterCommonServices(builder.Services, builder.Configuration, builder.Environment, hostOptions);
         hostOptions?.ConfigureServices?.Invoke(builder.Services, builder.Configuration);
 
         using var host = builder.Build();
@@ -232,7 +270,7 @@ public static class TrueTallyApiHost
 
     private static void ConfigurePipeline(WebApplication app, TrueTallyHostOptions? hostOptions)
     {
-        // Guarantee Cache-Control: no-store on every /api response, including early 400/500 errors.
+        // Guarantee Cache-Control: no-store on every /api response, including early 400/401/500 errors.
         app.UseMiddleware<ApiNoStoreMiddleware>();
 
         // Capture unhandled exceptions without logging raw exception messages or stack data (D-063).
@@ -271,6 +309,7 @@ public static class TrueTallyApiHost
         });
 
         app.UseMiddleware<HostHeaderFilterMiddleware>();
+        app.UseMiddleware<SessionUnlockMiddleware>();
 
         app.UseStatusCodePages(async (StatusCodeContext statusContext) =>
         {
@@ -324,6 +363,7 @@ public static class TrueTallyApiHost
                 });
             });
 
+        app.MapSessionEndpoints();
         app.MapGet("/api/health/live", static () => Results.Ok(new LivenessResponse("ok")));
 
         hostOptions?.ConfigureAdditionalEndpoints?.Invoke(app);
