@@ -15,7 +15,7 @@ flowchart LR
   subgraph Svc["truetally-svc account"]
     App["TrueTally.Api\nWindows service\n127.0.0.1:7410"]
     SQL[("SQL Server Express\ninstance TRUETALLY")]
-    Store["C:\\TrueTally\\data\ndocuments, logs, keys"]
+    Store["C:\\TrueTally\\data\nlogs, keys, backups"]
     Py["Python + casparser\n(stage 4)"]
   end
   Ext["External backup drive"]
@@ -60,7 +60,7 @@ truetally/
     TrueTally.Importers/    PDF word reading, bank parsers, narration splitter, xlsx readers
     TrueTally.Llm/          gateway, pseudonymiser, scanner, cap (stage 4)
     TrueTally.Jobs/         BackgroundService, job handlers
-    TrueTally.Security/     DPAPI, document store encryption, unlock passphrase
+    TrueTally.Security/     DPAPI, data key, backup encryption, recovery key, unlock passphrase
   tools/
     TrueTally.Scrubber/     real PDF → scrubbed word-layout fixture (he runs it)
     TrueTally.PdfProbe/     prints a file's shape, no values (he runs it)
@@ -93,7 +93,8 @@ truetally/
 2. `/api/session/unlock` takes the passphrase, compares it with a PBKDF2-SHA256 hash (600,000 iterations, random salt) stored in `C:\TrueTally\data\keys\unlock.json`, and sets cookie `tt_session`: HttpOnly, SameSite=Strict, Path=/, no `Expires` (dies with the browser), sliding idle timeout from the `session.idle_minutes` setting. Five wrong attempts lock unlocking for 5 minutes.
 3. Every other `/api/*` endpoint requires the cookie; without it the answer is `401` with problem code `locked`. The static UI loads without it and shows the unlock screen.
 4. Every API response carries `Cache-Control: no-store`.
-5. In Development, the passphrase is `dev` from `appsettings.Development.json`, so the same code path is exercised in tests and the agent's local runs.
+5. Responses outside `/api` (the SPA) carry `Content-Security-Policy: default-src 'self'; connect-src 'self'; img-src 'self' data:; font-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'` and `X-Content-Type-Options: nosniff` (D-043).
+6. In Development, the passphrase is `dev` from `appsettings.Development.json`, so the same code path is exercised in tests and the agent's local runs.
 
 **Error shape:** RFC 9457 `application/problem+json` with `code` (stable, snake_case), and for data checks `check`, `location`, `expected`, `found`. Example: `check = running_balance`, `location = page 3, row 14`, `expected = 41250.00`, `found = 41520.00`. These values are shown in the UI. They are never logged; the log gets `code`, `check` and `location` only (D-063).
 
@@ -101,8 +102,8 @@ truetally/
 
 ```mermaid
 flowchart TD
-  A["Drop zone upload\n(or inbox folder, stage 3)"] --> B["Hash file\nskip if sha256 known"]
-  B --> C["Encrypt + store original\nsource_documents: received"]
+  A["Drop zone upload\n(password already removed, D-042)"] --> B["Hash file\nskip if sha256 known"]
+  B --> C["Store original bytes in DB\nsource_documents: received"]
   C --> D["jobs: parse_document"]
   D --> E{"Detect type"}
   E -->|"SBI / Axis PDF"| F["PdfPig words with positions\n→ bank parser"]
@@ -121,7 +122,7 @@ flowchart TD
 ```
 
 ### 4.1 Reading PDFs
-- `PdfWordReader` (in `Importers`) opens the PDF with PdfPig, using the stored password for the institution if needed, and returns a `WordDocument`: pages, each with words (`text`, `x`, `y`, `width`, `height`, `font size`). Wrong or missing password gives reject code `wrong_password`. A page with no words gives `no_text_layer` (D-070).
+- `PdfWordReader` (in `Importers`) opens the PDF with PdfPig **without a password** and returns a `WordDocument`: pages, each with words (`text`, `x`, `y`, `width`, `height`, `font size`). A file that cannot be opened without a password gives `password_protected` (D-042). Upload refuses such files before storing anything. A page with no words gives `no_text_layer` (D-070).
 - **Parsers never see the PDF.** They take a `WordDocument`. Fixtures are scrubbed `WordDocument` JSON files (D-077), so a parser test uses the bank's real layout and no real data.
 
 ### 4.2 Bank parsers
@@ -187,7 +188,7 @@ Order of a call:
 10. Tests replay recorded responses; no test calls the API.
 
 ### 4.7 CAS through casparser (stage 4)
-- `tools/casparser-bridge/parse_cas.py` reads `{ "path": ..., "password": ... }` as JSON on **stdin** (so the password never appears in a process list), calls `casparser.read_cas_pdf`, and writes JSON to stdout.
+- `tools/casparser-bridge/parse_cas.py` reads `{ "path": ... }` as JSON on stdin, calls `casparser.read_cas_pdf` with an empty password (the CAS is password-free, D-042), and writes JSON to stdout. The service writes the bytes from `source_document_contents` to a temp file under `C:\TrueTally\data\tmp\` and deletes it afterwards. This runner is the only code allowed to start a process (D-043).
 - The service runs it with the Python install's full path from configuration, a 60-second timeout, and no network access needed (`casparser-isin --update` is never run automatically).
 - Output becomes valuation snapshots and, where the CAS lists transactions, statement lines for the investment account.
 
@@ -208,18 +209,16 @@ Order of a call:
 
 **Folders** (owned by `truetally-svc`; his login has no access):
 - `C:\TrueTally\app\` release build (he deploys here)
-- `C:\TrueTally\data\documents\` encrypted originals, named by sha256
 - `C:\TrueTally\data\keys\` DPAPI-protected key files, `unlock.json`
 - `C:\TrueTally\data\logs\` Serilog JSON files, 30 days kept
 - `C:\TrueTally\data\backups\` local encrypted backups, last 14 kept
-- `C:\TrueTally\inbox\` write-only inbox (stage 3, D-037)
 
-**Document store:** each original is encrypted with AES-256-GCM using a data key. The data key is DPAPI-protected under the service account and also wrapped by the recovery key (D-035).
+**Original documents** are stored as bytes in `tt.source_document_contents` (D-053), so the database backup contains them. **Data key:** an AES-256-GCM key used for backups. It is DPAPI-protected under the service account and wrapped by the recovery key (D-035).
 
 **Backups:**
 1. `BACKUP DATABASE … TO DISK = 'C:\TrueTally\data\backups\tmp.bak' WITH CHECKSUM, COPY_ONLY` (Express has no SQL Server Agent, so the app's timer runs it; a Task Scheduler entry is the fallback).
 2. The app encrypts the `.bak` with the same data key scheme, writes `truetally-<utc>.bak.enc`, deletes `tmp.bak`, and records `backup_runs`.
-3. If the external drive is connected (configured path, checked for a marker file `truetally-backup.marker`), it copies the newest encrypted backup and the encrypted document store delta there.
+3. If the external drive is connected (configured path, checked for a marker file `truetally-backup.marker`), it copies the newest encrypted backup there.
 4. Runs: daily at 21:00 if the machine is on, before every import commit, before every migration (by `migrate.ps1`'s checklist), and on demand.
 5. The dashboard shows "Last backup" and "Last copy to external drive"; the health page goes amber after 7 days without an external copy.
 6. **Monthly restore test** (`scripts/restore-test.ps1`, run by him): decrypt the latest backup, restore it under a scratch database name on the real instance, compare row counts and the sum of postings per account, drop the scratch database, record `restore_verified_at`.
@@ -262,7 +261,7 @@ Tasks never print secrets or data values, and they log like the service does (§
 | Core | sign conventions, sum-to-zero builder, allowed kind/posting combinations, line key canonical form, narration splitter, matcher rules | `TrueTally.Core.Tests` |
 | Data (LocalDB) | posting trigger rejects unbalanced entries; posted postings cannot change; statement lines cannot update; derived entry replace works only with session context; migration from previous version keeps row counts and totals | `TrueTally.Data.Tests` |
 | Importers | each parser against scrubbed fixtures: row count, opening, closing, every running balance, keys, occurrence on repeated rows | `TrueTally.Importers.Tests` |
-| API | contract test against `openapi.yaml` (every path, method, status and schema property); unlock and lock; Host filter; `no-store`; log scan | `TrueTally.Api.Tests` |
+| API | contract test against `openapi.yaml` (every path, method, status and schema property); unlock and lock; Host filter; `no-store`; log scan; egress guard (D-043); CSP header | `TrueTally.Api.Tests` |
 | LLM (stage 4) | pseudonymiser, scanner, cap, `store:false` in the captured HTTP body, replayed responses through code checks | `TrueTally.Llm.Tests` |
 | Web | components with Vitest; type check with `tsc --noEmit` | `web/` |
 

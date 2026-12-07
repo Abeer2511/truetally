@@ -260,7 +260,7 @@ paths:
     post:
       tags: [documents]
       operationId: uploadDocuments
-      description: Drop zone; many files at once. A file whose SHA-256 is already stored is reported as duplicate_file and not stored again.
+      description: Drop zone; many files at once. A file whose SHA-256 is already stored is reported as duplicate_file and not stored again. A password-protected file is reported as password_protected and not stored (D-042).
       requestBody:
         required: true
         content:
@@ -362,49 +362,6 @@ paths:
         '401': { $ref: '#/components/responses/Problem' }
         '404': { $ref: '#/components/responses/Problem' }
         '409': { $ref: '#/components/responses/Problem' }
-  /api/document-passwords:
-    get:
-      tags: [documents]
-      operationId: listDocumentPasswords
-      description: Which institutions have a stored PDF password. Never returns the value.
-      responses:
-        '200':
-          description: Institutions
-          content:
-            application/json:
-              schema:
-                type: array
-                items:
-                  type: object
-                  required: [institution, updatedAt]
-                  properties:
-                    institution: { $ref: '#/components/schemas/Institution' }
-                    updatedAt: { type: string, format: date-time }
-        '401': { $ref: '#/components/responses/Problem' }
-  /api/document-passwords/{institution}:
-    parameters:
-      - { name: institution, in: path, required: true, schema: { $ref: '#/components/schemas/Institution' } }
-    put:
-      tags: [documents]
-      operationId: setDocumentPassword
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [password]
-              properties:
-                password: { type: string, minLength: 1, maxLength: 100 }
-      responses:
-        '204': { description: 'Stored, protected with DPAPI under the service account' }
-        '401': { $ref: '#/components/responses/Problem' }
-    delete:
-      tags: [documents]
-      operationId: deleteDocumentPassword
-      responses:
-        '204': { description: Removed }
-        '401': { $ref: '#/components/responses/Problem' }
 
   /api/jobs:
     get:
@@ -1103,7 +1060,7 @@ components:
           type: string
           description: |
             Stable snake_case code. Known codes: locked, wrong_passphrase, too_many_attempts,
-            validation_failed, not_found, conflict, wrong_password, no_text_layer, unknown_layout,
+            validation_failed, not_found, conflict, password_protected, no_text_layer, unknown_layout,
             running_balance, opening_closing, account_not_matched, unbalanced_entry,
             splits_do_not_sum, month_not_covered, already_committed, not_parsed, payload_too_large,
             schema_behind (503 on every path except /api/session* and /api/health*).
@@ -1129,7 +1086,7 @@ components:
       type: object
       required: [name, status, message, fix]
       properties:
-        name: { type: string, enum: [database, jobs, backups, external_drive, document_store, disk_space, restore_test] }
+        name: { type: string, enum: [database, jobs, backups, external_drive, data_key, disk_space, restore_test] }
         status: { type: string, enum: [ok, warn, down] }
         message: { type: string }
         fix: { type: [string, 'null'], description: 'How to fix it, in plain words' }
@@ -1271,7 +1228,7 @@ components:
       required: [fileName, outcome, documentId, jobId]
       properties:
         fileName: { type: string }
-        outcome: { type: string, enum: [queued, duplicate_file, unsupported] }
+        outcome: { type: string, enum: [queued, duplicate_file, unsupported, password_protected] }
         documentId: { type: [integer, 'null'] }
         jobId: { type: [integer, 'null'] }
     ImportPreview:

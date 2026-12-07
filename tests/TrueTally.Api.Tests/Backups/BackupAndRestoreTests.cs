@@ -1,7 +1,6 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Security.Cryptography;
-using System.Text;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
@@ -35,7 +34,7 @@ public sealed class BackupAndRestoreTests
             timeProvider: clock);
         await harness.UnlockAsync();
 
-        // Populate a real ledger account + opening balance entry + stored encrypted document before backing up.
+        // Populate a real ledger account + opening balance entry before backing up.
         using var createAcc = await harness.Client.PostAsJsonAsync("/api/accounts", new
         {
             kind = "savings",
@@ -47,9 +46,6 @@ public sealed class BackupAndRestoreTests
         });
         createAcc.StatusCode.ShouldBe(HttpStatusCode.Created);
         var account = await createAcc.Content.ReadFromJsonAsync<AccountDto>();
-
-        var docStore = harness.Services.GetRequiredService<EncryptedDocumentStore>();
-        var storedDoc = await docStore.StoreAsync(Encoding.UTF8.GetBytes("Encrypted doc included in backup copy"));
 
         // External folder WITHOUT marker file yet -> backup runs, external copy is skipped.
         var externalDir = Path.Combine(harness.TempRoot, "external_drive");
@@ -84,7 +80,7 @@ public sealed class BackupAndRestoreTests
         encFiles.Length.ShouldBe(1);
         Directory.GetFiles(externalDir, "*.bak.enc").ShouldBeEmpty();
 
-        // Add marker file -> next backup copies encrypted backup + document store delta to external drive.
+        // Add marker file -> next backup copies encrypted backup to external drive.
         await File.WriteAllTextAsync(Path.Combine(externalDir, BackupService.MarkerFileName), string.Empty);
         clock.Advance(TimeSpan.FromMinutes(2));
 
@@ -96,7 +92,7 @@ public sealed class BackupAndRestoreTests
         backups!.Count.ShouldBe(2);
         backups[0].CopiedToExternal.ShouldBeTrue();
         Directory.GetFiles(externalDir, "*.bak.enc").Length.ShouldBe(1);
-        File.Exists(Path.Combine(externalDir, "documents", storedDoc.Sha256Hex)).ShouldBeTrue();
+        Directory.Exists(Path.Combine(externalDir, "documents")).ShouldBeFalse();
 
         // Run restore-test via BackupService -> restores into scratch DB, checks counts & sums, drops scratch DB.
         clock.Advance(TimeSpan.FromMinutes(5));
@@ -155,7 +151,7 @@ public sealed class BackupAndRestoreTests
         await Should.ThrowAsync<CryptographicException>(() =>
             backupService.DecryptBackupFileAsync(tamperedEnc, Path.Combine(harness.TempRoot, "should_not_exist.bak")));
 
-        LogScan.AssertClean(harness.LogSink, ["Backup Savings", "Encrypted doc included in backup copy"]);
+        LogScan.AssertClean(harness.LogSink, ["Backup Savings"]);
     }
 
     [Fact]
@@ -261,7 +257,6 @@ public sealed class BackupAndRestoreTests
             dbFactory,
             failingDropOps,
             harness.Services.GetRequiredService<DataKeyStore>(),
-            harness.Services.GetRequiredService<EncryptedDocumentStore>(),
             harness.Services.GetRequiredService<IConfiguration>(),
             clock,
             harness.Services.GetRequiredService<Serilog.ILogger>());

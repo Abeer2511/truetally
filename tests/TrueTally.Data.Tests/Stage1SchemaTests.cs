@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using Microsoft.EntityFrameworkCore;
 using Shouldly;
 using TrueTally.Core;
@@ -29,13 +30,13 @@ public sealed class Stage1SchemaTests(LocalDbDatabaseFixture fixture)
             "categories",
             "counterparties",
             "counterparty_rules",
-            "document_passwords",
             "entries",
             "jobs",
             "label_splits",
             "labels",
             "postings",
             "settings",
+            "source_document_contents",
             "source_documents",
             "statement_line_sources",
             "statement_lines",
@@ -168,13 +169,6 @@ public sealed class Stage1SchemaTests(LocalDbDatabaseFixture fixture)
                 ToAccountId = graph.Account2Id,
                 ToLineKey = graph.Key2,
                 State = TransferStates.Suggested,
-            }));
-
-        await AssertInsertFailsAsync(db =>
-            db.DocumentPasswords.Add(new DocumentPasswordEntity
-            {
-                Institution = graph.DocPassInstitution,
-                ProtectedValue = [1, 2, 3],
             }));
 
         await AssertInsertFailsAsync(db =>
@@ -476,13 +470,6 @@ public sealed class Stage1SchemaTests(LocalDbDatabaseFixture fixture)
             Status = "bad",
         }));
 
-        // document_passwords
-        await AssertInsertFailsAsync(db => db.DocumentPasswords.Add(new DocumentPasswordEntity
-        {
-            Institution = "bad",
-            ProtectedValue = [1, 2],
-        }));
-
         // backup_runs
         await AssertInsertFailsAsync(db => db.BackupRuns.Add(new BackupRunEntity
         {
@@ -538,6 +525,53 @@ public sealed class Stage1SchemaTests(LocalDbDatabaseFixture fixture)
 
             (await db.LabelSplits.AnyAsync(s => s.LabelId == graph.Label1Id)).ShouldBeFalse();
         }
+    }
+
+    [Fact]
+    public async Task Source_document_contents_round_trips_bytes_with_matching_sha256_and_restricts_parent_delete()
+    {
+        var payload = new byte[70_000];
+        RandomNumberGenerator.Fill(payload);
+        var sha = SHA256.HashData(payload);
+
+        int docId;
+        await using (var db = CreateDbContext())
+        {
+            var doc = NewDocument(sha, DocTypes.SbiStatement, sizeBytes: payload.Length);
+            db.SourceDocuments.Add(doc);
+            await db.SaveChangesAsync();
+            docId = doc.Id;
+
+            db.SourceDocumentContents.Add(new SourceDocumentContentEntity
+            {
+                SourceDocumentId = docId,
+                Content = payload,
+            });
+            await db.SaveChangesAsync();
+        }
+
+        await using (var db = CreateDbContext())
+        {
+            var stored = await db.SourceDocumentContents
+                .AsNoTracking()
+                .SingleAsync(c => c.SourceDocumentId == docId);
+            stored.Content.ShouldBe(payload);
+            SHA256.HashData(stored.Content).ShouldBe(sha);
+
+            var doc = await db.SourceDocuments.SingleAsync(d => d.Id == docId);
+            db.SourceDocuments.Remove(doc);
+            await Should.ThrowAsync<DbUpdateException>(() => db.SaveChangesAsync());
+        }
+    }
+
+    [Fact]
+    public async Task Source_document_contents_rejects_missing_source_document_id_on_foreign_key()
+    {
+        await AssertInsertFailsAsync(db => db.SourceDocumentContents.Add(new SourceDocumentContentEntity
+        {
+            SourceDocumentId = 999_999,
+            Content = [1, 2, 3, 4],
+        }));
     }
 
     private async Task AssertInsertFailsAsync(Action<TrueTallyDbContext> stageInvalidEntity)
@@ -617,19 +651,9 @@ public sealed class Stage1SchemaTests(LocalDbDatabaseFixture fixture)
                 State = TransferStates.Suggested,
             });
 
-        var inst = tag == "uk" ? Institutions.Sbi : Institutions.Axis;
-        if (!await db.DocumentPasswords.AnyAsync(p => p.Institution == inst))
-        {
-            db.DocumentPasswords.Add(new DocumentPasswordEntity
-            {
-                Institution = inst,
-                ProtectedValue = [9, 8, 7],
-            });
-        }
-
         await db.SaveChangesAsync();
 
-        return new BaselineGraph(tag, acc1.Id, acc2.Id, doc1.Id, doc2.Id, sha1, key1, key2, line1.Id, entry1.Id, label1.Id, inst);
+        return new BaselineGraph(tag, acc1.Id, acc2.Id, doc1.Id, doc2.Id, sha1, key1, key2, line1.Id, entry1.Id, label1.Id);
     }
 
     private static AccountEntity NewAccount(
@@ -661,7 +685,6 @@ public sealed class Stage1SchemaTests(LocalDbDatabaseFixture fixture)
             DocType = docType,
             AccountId = accountId,
             OriginalFilename = "fixture.pdf",
-            StoredPath = "documents/fixture.enc",
             SizeBytes = sizeBytes,
             PageCount = pageCount,
             Status = status,
@@ -744,6 +767,5 @@ public sealed class Stage1SchemaTests(LocalDbDatabaseFixture fixture)
         string Key2,
         long Line1Id,
         long Entry1Id,
-        int Label1Id,
-        string DocPassInstitution);
+        int Label1Id);
 }

@@ -62,6 +62,7 @@ Real financial data lives in a Windows service under the `truetally-svc` account
 - Frontend components use tokens from `web/src/styles/tokens.css` only, never raw colours or pixel values. Before stage 6, build functional screens, not polished ones (D-092).
 - Comment only where the code needs explaining.
 - Tests cover the behaviour the task adds, including its failure cases. Use LocalDB for data tests and a fake clock for anything time-based.
+- The egress guard test (D-043) must pass. Its allowlist changes only when the task text says so.
 
 ## How to work a task
 

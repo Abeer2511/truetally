@@ -21,7 +21,6 @@ public sealed class BackupService(
     IDbContextFactory<TrueTallyDbContext> dbFactory,
     ISqlBackupOperations sqlBackup,
     DataKeyStore dataKeyStore,
-    EncryptedDocumentStore documentStore,
     IConfiguration configuration,
     TimeProvider timeProvider,
     Serilog.ILogger logger)
@@ -340,38 +339,6 @@ public sealed class BackupService(
         {
             await CopyFileAsync(localEncPath, tempBackup, cancellationToken).ConfigureAwait(false);
             File.Move(tempBackup, destBackup, overwrite: true);
-
-            var externalDocsDir = Path.Combine(externalPath, "documents");
-            var storedHashes = documentStore.ListStoredHashes();
-            if (storedHashes.Count > 0)
-            {
-                Directory.CreateDirectory(externalDocsDir);
-                foreach (var hash in storedHashes)
-                {
-                    var targetDoc = Path.Combine(externalDocsDir, hash);
-                    if (File.Exists(targetDoc))
-                    {
-                        continue;
-                    }
-
-                    var tempDoc = Path.Combine(externalDocsDir, $"{hash}.{Guid.NewGuid():N}.tmp");
-                    try
-                    {
-                        await CopyFileAsync(documentStore.ResolvePath(hash), tempDoc, cancellationToken)
-                            .ConfigureAwait(false);
-                        File.Move(tempDoc, targetDoc, overwrite: false);
-                    }
-                    catch
-                    {
-                        if (File.Exists(tempDoc))
-                        {
-                            File.Delete(tempDoc);
-                        }
-
-                        throw;
-                    }
-                }
-            }
 
             logger.Information("Event {EventCode}", LogEvents.BackupCopiedExternal);
             return true;

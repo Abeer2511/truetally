@@ -10,7 +10,7 @@ using TrueTally.Security;
 
 namespace TrueTally.Api.Tests.Security;
 
-public sealed class KeyAndDocumentStoreTests : IDisposable
+public sealed class KeyAndRecoveryTests : IDisposable
 {
     private readonly string _tempRoot = Path.Combine(
         Path.GetTempPath(),
@@ -18,13 +18,11 @@ public sealed class KeyAndDocumentStoreTests : IDisposable
         Guid.NewGuid().ToString("N"));
 
     private readonly string _keysDir;
-    private readonly string _docsDir;
     private readonly string _logDir;
 
-    public KeyAndDocumentStoreTests()
+    public KeyAndRecoveryTests()
     {
         _keysDir = Path.Combine(_tempRoot, "data", "keys");
-        _docsDir = Path.Combine(_tempRoot, "data", "documents");
         _logDir = Path.Combine(_tempRoot, "logs");
         Directory.CreateDirectory(_logDir);
     }
@@ -61,48 +59,67 @@ public sealed class KeyAndDocumentStoreTests : IDisposable
     }
 
     [Fact]
-    public async Task Host_startup_creates_protected_data_key_and_document_store_round_trips_and_detects_tampering()
+    public async Task Host_startup_creates_protected_data_key_and_aes_gcm_cipher_round_trips_and_detects_tampering()
     {
         await using var harness = await ApiTestHostHarness.StartAsync(existingTempRoot: _tempRoot);
         var keyPath = Path.Combine(_keysDir, DataKeyStore.DataKeyFileName);
         File.Exists(keyPath).ShouldBeTrue();
 
-        var docStore = harness.Services.GetRequiredService<EncryptedDocumentStore>();
+        var dataKeyStore = harness.Services.GetRequiredService<DataKeyStore>();
+        dataKeyStore.CanReadDataKey().ShouldBeTrue();
 
-        // Test empty, small, and multi-chunk (> 64KB) payloads.
-        byte[][] payloads =
-        [
-            [],
-            Encoding.UTF8.GetBytes("Sample statement content line 1\nline 2"),
-            RandomNumberGenerator.GetBytes(150_000),
-        ];
-
-        foreach (var payload in payloads)
+        var key = dataKeyStore.GetOrCreateDataKey();
+        try
         {
-            var expectedHash = Convert.ToHexStringLower(SHA256.HashData(payload));
-            var stored = await docStore.StoreAsync(payload);
+            var aad = "truetally-cipher-test-v1"u8.ToArray();
 
-            stored.Sha256Hex.ShouldBe(expectedHash);
-            stored.AlreadyExists.ShouldBeFalse();
-            Path.GetFileName(stored.StoredPath).ShouldBe(expectedHash);
-            File.Exists(stored.StoredPath).ShouldBeTrue();
+            // Test empty, small, and multi-chunk (> 64 KB) payloads.
+            byte[][] payloads =
+            [
+                [],
+                Encoding.UTF8.GetBytes("Sample backup payload line 1\nline 2"),
+                RandomNumberGenerator.GetBytes(150_000),
+            ];
 
-            var duplicate = await docStore.StoreAsync(payload);
-            duplicate.AlreadyExists.ShouldBeTrue();
+            for (var i = 0; i < payloads.Length; i++)
+            {
+                var payload = payloads[i];
+                var encPath = Path.Combine(_tempRoot, $"cipher-{i}.enc");
 
-            var decrypted = await docStore.ReadDecryptedAsync(expectedHash);
-            decrypted.ShouldBe(payload);
+                await using (var plainIn = new MemoryStream(payload, writable: false))
+                await using (var encOut = new FileStream(encPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                {
+                    await AesGcmFileCipher.EncryptStreamAsync(plainIn, encOut, key, aad);
+                }
+
+                await using (var encIn = new FileStream(encPath, FileMode.Open, FileAccess.Read, FileShare.Read))
+                using (var plainOut = new MemoryStream())
+                {
+                    await AesGcmFileCipher.DecryptStreamAsync(encIn, plainOut, key, aad);
+                    plainOut.ToArray().ShouldBe(payload);
+                }
+
+                // Tamper encrypted file -> authentication MUST throw CryptographicException.
+                var diskBytes = await File.ReadAllBytesAsync(encPath);
+                if (payload.Length > 0)
+                {
+                    diskBytes.ShouldNotBe(payload);
+                }
+
+                diskBytes[^1] ^= 0x01;
+                await File.WriteAllBytesAsync(encPath, diskBytes);
+
+                await using var tamperedIn = new FileStream(encPath, FileMode.Open, FileAccess.Read, FileShare.Read);
+                using var shouldFailOut = new MemoryStream();
+                await Should.ThrowAsync<CryptographicException>(() =>
+                    AesGcmFileCipher.DecryptStreamAsync(tamperedIn, shouldFailOut, key, aad));
+            }
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(key);
         }
 
-        // Tamper stored encrypted file -> authentication MUST fail cleanly
-        var smallHash = Convert.ToHexStringLower(SHA256.HashData(payloads[1]));
-        var smallPath = docStore.ResolvePath(smallHash);
-        var diskBytes = await File.ReadAllBytesAsync(smallPath);
-        diskBytes.ShouldNotBe(payloads[1]);
-        diskBytes[^1] ^= 0x01;
-        await File.WriteAllBytesAsync(smallPath, diskBytes);
-
-        await Should.ThrowAsync<CryptographicException>(() => docStore.ReadDecryptedAsync(smallHash));
         LogScan.AssertClean(harness.LogSink);
     }
 
@@ -114,15 +131,26 @@ public sealed class KeyAndDocumentStoreTests : IDisposable
         var dataDir1 = Path.Combine(_tempRoot, "machine1");
         var dataDir2 = Path.Combine(_tempRoot, "machine2");
         var recoveryFile = Path.Combine(_tempRoot, "external", "recovery-key.json");
+        var encryptedSamplePath = Path.Combine(_tempRoot, "machine1-sample.enc");
         const string recoveryPassphrase = "amber mountain river cedar lamp";
 
         var sampleBytes = Encoding.UTF8.GetBytes("Confidential historical archive bytes");
+        var sampleAad = "truetally-backup-v1"u8.ToArray();
         var sink = new CapturingLogSink();
 
-        // Machine 1 creates data key, encrypts document, and exports recovery key via task.
+        // Machine 1 creates data key, encrypts sample into a temp file, and exports recovery key via task.
         var store1 = new DataKeyStore(Path.Combine(dataDir1, "keys"), originalProtector);
-        var docs1 = new EncryptedDocumentStore(Path.Combine(dataDir1, "documents"), store1);
-        var stored = await docs1.StoreAsync(sampleBytes);
+        var key1 = store1.GetOrCreateDataKey();
+        try
+        {
+            await using var plainIn = new MemoryStream(sampleBytes, writable: false);
+            await using var encOut = new FileStream(encryptedSamplePath, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+            await AesGcmFileCipher.EncryptStreamAsync(plainIn, encOut, key1, sampleAad);
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(key1);
+        }
 
         var createCode = await TrueTallyApiHost.RunAsync(
             ["--task", "create-recovery-key", "--out", recoveryFile, $"--TrueTally:DataDirectory={dataDir1}", $"--TrueTally:LogDirectory={_logDir}"],
@@ -139,10 +167,7 @@ public sealed class KeyAndDocumentStoreTests : IDisposable
         var recoveryJson = await File.ReadAllTextAsync(recoveryFile);
         recoveryJson.ShouldNotContain(recoveryPassphrase);
 
-        // Machine 2 has a different DPAPI account key protector and copies encrypted documents over.
-        Directory.CreateDirectory(Path.Combine(dataDir2, "documents"));
-        File.Copy(stored.StoredPath, Path.Combine(dataDir2, "documents", stored.Sha256Hex));
-
+        // Machine 2 has a different DPAPI account key protector.
         // Wrong recovery passphrase MUST fail cleanly without writing keys/data.key.
         var wrongCode = await TrueTallyApiHost.RunAsync(
             ["--task", "recover", "--recovery-key", recoveryFile, $"--TrueTally:DataDirectory={dataDir2}", $"--TrueTally:LogDirectory={_logDir}"],
@@ -156,7 +181,7 @@ public sealed class KeyAndDocumentStoreTests : IDisposable
         wrongCode.ShouldNotBe(0);
         File.Exists(Path.Combine(dataDir2, "keys", DataKeyStore.DataKeyFileName)).ShouldBeFalse();
 
-        // Right passphrase restores the exact data key protected by Machine 2's protector and decrypts Machine 1's document.
+        // Right passphrase restores the exact data key protected by Machine 2's protector and decrypts Machine 1's file.
         var recoverCode = await TrueTallyApiHost.RunAsync(
             ["--task", "recover", "--recovery-key", recoveryFile, $"--TrueTally:DataDirectory={dataDir2}", $"--TrueTally:LogDirectory={_logDir}"],
             new TrueTallyHostOptions
@@ -170,9 +195,19 @@ public sealed class KeyAndDocumentStoreTests : IDisposable
         File.Exists(Path.Combine(dataDir2, "keys", DataKeyStore.DataKeyFileName)).ShouldBeTrue();
 
         var store2 = new DataKeyStore(Path.Combine(dataDir2, "keys"), newAccountProtector);
-        var docs2 = new EncryptedDocumentStore(Path.Combine(dataDir2, "documents"), store2);
-        var restoredBytes = await docs2.ReadDecryptedAsync(stored.Sha256Hex);
-        restoredBytes.ShouldBe(sampleBytes);
+        store2.CanReadDataKey().ShouldBeTrue();
+        var key2 = store2.GetOrCreateDataKey();
+        try
+        {
+            await using var encIn = new FileStream(encryptedSamplePath, FileMode.Open, FileAccess.Read, FileShare.Read);
+            using var plainOut = new MemoryStream();
+            await AesGcmFileCipher.DecryptStreamAsync(encIn, plainOut, key2, sampleAad);
+            plainOut.ToArray().ShouldBe(sampleBytes);
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(key2);
+        }
 
         LogScan.AssertClean(sink, [recoveryPassphrase, "Confidential historical archive bytes"]);
     }

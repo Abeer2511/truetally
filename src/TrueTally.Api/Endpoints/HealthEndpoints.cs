@@ -1,4 +1,3 @@
-using System.Security.Cryptography;
 using System.Text.Json.Serialization;
 using Microsoft.EntityFrameworkCore;
 using TrueTally.Api.Backups;
@@ -32,7 +31,6 @@ public static class HealthEndpoints
             TrueTallyDbContext db,
             SchemaGuardService schemaGuard,
             DataKeyStore dataKeyStore,
-            EncryptedDocumentStore documentStore,
             IConfiguration configuration,
             TimeProvider timeProvider,
             CancellationToken cancellationToken) =>
@@ -244,7 +242,7 @@ public static class HealthEndpoints
                 }
             }
 
-            var docStoreComponent = CheckDocumentStoreHealth(dataKeyStore, documentStore);
+            var dataKeyComponent = CheckDataKeyHealth(dataKeyStore);
             var diskSpaceComponent = CheckDiskSpaceHealth(TrueTallyPaths.ResolveDataDirectory(configuration));
 
             HealthComponentDto[] components =
@@ -253,7 +251,7 @@ public static class HealthEndpoints
                 jobsComponent,
                 backupsComponent,
                 externalComponent,
-                docStoreComponent,
+                dataKeyComponent,
                 diskSpaceComponent,
                 restoreTestComponent,
             ];
@@ -273,25 +271,22 @@ public static class HealthEndpoints
         return endpoints;
     }
 
-    private static HealthComponentDto CheckDocumentStoreHealth(
-        DataKeyStore dataKeyStore,
-        EncryptedDocumentStore documentStore)
+    private static HealthComponentDto CheckDataKeyHealth(DataKeyStore dataKeyStore)
     {
-        try
-        {
-            var key = dataKeyStore.GetOrCreateDataKey();
-            CryptographicOperations.ZeroMemory(key);
-            Directory.CreateDirectory(documentStore.DocumentsDirectory);
-            return new HealthComponentDto("document_store", "ok", "Document store and key are accessible.", null);
-        }
-        catch (Exception ex) when (ex is CryptographicException or IOException or UnauthorizedAccessException or InvalidDataException)
+        if (dataKeyStore.CanReadDataKey())
         {
             return new HealthComponentDto(
-                "document_store",
-                "down",
-                "Document store encryption key could not be opened.",
-                "Run --task recover with your recovery key or verify service permissions.");
+                "data_key",
+                "ok",
+                "Backup encryption key is readable.",
+                null);
         }
+
+        return new HealthComponentDto(
+            "data_key",
+            "down",
+            "Backup encryption key could not be read.",
+            "Recover the key with your recovery key file (runbooks §15).");
     }
 
     private static HealthComponentDto CheckDiskSpaceHealth(string dataDirectory)

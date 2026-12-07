@@ -845,37 +845,6 @@ namespace TrueTally.Data.Migrations
                         });
                 });
 
-            modelBuilder.Entity("TrueTally.Data.Entities.DocumentPasswordEntity", b =>
-                {
-                    b.Property<string>("Institution")
-                        .HasColumnType("varchar(30)")
-                        .HasColumnName("institution");
-
-                    b.Property<DateTimeOffset>("CreatedAt")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("datetimeoffset(3)")
-                        .HasColumnName("created_at")
-                        .HasDefaultValueSql("sysutcdatetime()");
-
-                    b.Property<byte[]>("ProtectedValue")
-                        .IsRequired()
-                        .HasColumnType("varbinary(512)")
-                        .HasColumnName("protected_value");
-
-                    b.Property<DateTimeOffset>("UpdatedAt")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("datetimeoffset(3)")
-                        .HasColumnName("updated_at")
-                        .HasDefaultValueSql("sysutcdatetime()");
-
-                    b.HasKey("Institution");
-
-                    b.ToTable("document_passwords", "tt", t =>
-                        {
-                            t.HasCheckConstraint("CK_document_passwords_institution", "[institution] IN ('sbi', 'axis', 'sbi_card', 'icici', 'indmoney', 'cdsl', 'epfo', 'ppf_bank', 'self')");
-                        });
-                });
-
             modelBuilder.Entity("TrueTally.Data.Entities.EntryEntity", b =>
                 {
                     b.Property<long>("Id")
@@ -1321,6 +1290,28 @@ namespace TrueTally.Data.Migrations
                         });
                 });
 
+            modelBuilder.Entity("TrueTally.Data.Entities.SourceDocumentContentEntity", b =>
+                {
+                    b.Property<int>("SourceDocumentId")
+                        .HasColumnType("int")
+                        .HasColumnName("source_document_id");
+
+                    b.Property<byte[]>("Content")
+                        .IsRequired()
+                        .HasColumnType("varbinary(max)")
+                        .HasColumnName("content");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("datetimeoffset(3)")
+                        .HasColumnName("created_at")
+                        .HasDefaultValueSql("sysutcdatetime()");
+
+                    b.HasKey("SourceDocumentId");
+
+                    b.ToTable("source_document_contents", "tt");
+                });
+
             modelBuilder.Entity("TrueTally.Data.Entities.SourceDocumentEntity", b =>
                 {
                     b.Property<int>("Id")
@@ -1387,11 +1378,6 @@ namespace TrueTally.Data.Migrations
                         .IsRequired()
                         .HasColumnType("varchar(12)")
                         .HasColumnName("status");
-
-                    b.Property<string>("StoredPath")
-                        .IsRequired()
-                        .HasColumnType("nvarchar(400)")
-                        .HasColumnName("stored_path");
 
                     b.Property<DateTimeOffset>("UpdatedAt")
                         .ValueGeneratedOnAdd()
@@ -1812,6 +1798,15 @@ namespace TrueTally.Data.Migrations
                     b.HasOne("TrueTally.Data.Entities.EntryEntity", null)
                         .WithMany()
                         .HasForeignKey("EntryId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("TrueTally.Data.Entities.SourceDocumentContentEntity", b =>
+                {
+                    b.HasOne("TrueTally.Data.Entities.SourceDocumentEntity", null)
+                        .WithOne()
+                        .HasForeignKey("TrueTally.Data.Entities.SourceDocumentContentEntity", "SourceDocumentId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
                 });

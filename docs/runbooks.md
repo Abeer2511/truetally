@@ -21,7 +21,7 @@ Conventions:
 9. Deploy a new build
 10. Database migrations
 11. Backups and the monthly restore test
-12. Write-only inbox (stage 3)
+12. Removing a document password
 13. Making parser fixtures: PdfProbe and Scrubber (stage 2 onwards)
 14. When something breaks
 15. Disaster recovery
@@ -39,7 +39,7 @@ Run these in a normal window and write the answers in `progress.md` under "Open 
 
 Disk encryption:
 - **Pro:** in an elevated window, run `manage-bde -status C:`. `Protection Status` must be `Protection On`. If it is off, turn on BitLocker for C: and save the recovery key to your Microsoft account **and** on paper.
-- **Home:** go to Settings → Privacy & security → Device encryption. It must be **On**. If that page is missing, the device does not support it. Record this as a known risk: the database files would be unencrypted at rest. The documents and backups are still encrypted by the app.
+- **Home:** go to Settings → Privacy & security → Device encryption. It must be **On**. If that page is missing, the device does not support it. Record this as a known risk: the database files would be unencrypted at rest. Backups are still encrypted by the app. This machine: Home, Device Encryption on (2026-12-07).
 
 Version checks (after sections 3 and 4):
 ```powershell
@@ -159,7 +159,7 @@ $svc = "$env:COMPUTERNAME\truetally-svc"
 $sql = "NT SERVICE\MSSQL`$TRUETALLY"
 $root = "C:\TrueTally"
 
-"app","data\documents","data\keys","data\logs","data\backups","inbox" | ForEach-Object {
+"app","data\keys","data\logs","data\backups" | ForEach-Object {
   New-Item -ItemType Directory -Force -Path (Join-Path $root $_) | Out-Null
 }
 
@@ -175,7 +175,6 @@ icacls "$root\data\backups" /grant "${sql}:(OI)(CI)M"
 
 Why this works:
 - Your normal (non-elevated) windows, and so Antigravity, have no entry here. `Administrators` only applies to an **elevated** process. **Never run Antigravity, its terminal or `npm`/`dotnet` elevated** (AGENTS.md says the same).
-- The inbox gets its permissions in section 12.
 
 **Check:** in a **normal** window, `Get-ChildItem C:\TrueTally\data` fails with *Access is denied*.
 
@@ -204,6 +203,8 @@ Do this once:
    Granting the "Log on as a service" right: `New-Service` with a credential usually grants it. If the service fails with error 1069, open `services.msc` → TrueTally → Log On, type the password again and press OK. That grants the right.
 
 3. Do **not** start the service yet. Apply the initial database schema migration first using section 10 (**first-install** path: generate and review the script, run it via `sqlcmd` against `TrueTally`, and write `artifacts\last-applied-migration.txt` — skip the section 10 backup and `Stop-Service` steps since `TrueTally` has no tables yet and the service is still stopped).
+
+Block outbound traffic from the service until the LLM gateway goes live in stage 4 (D-043). Elevated window: `New-NetFirewallRule -DisplayName "TrueTally service: block outbound" -Direction Outbound -Program "C:\TrueTally\app\TrueTally.Api.exe" -Action Block`. Local SQL Server and loopback traffic are not affected. **Check:** Health still shows `database` ok. Stage 4 removes this rule.
 
 **Check:** `Get-Service TrueTally` shows `Stopped` with StartType `Automatic`, and `sqlcmd -S .\TRUETALLY -U tt_admin -d TrueTally -Q "SELECT MAX(MigrationId) FROM __EFMigrationsHistory"` prints the newest migration.
 
@@ -246,7 +247,7 @@ Invoke-RestMethod "$base/api/health" -WebSession $ttSession | ConvertTo-Json -De
 
 Without this, a Windows reinstall makes every backup unreadable (D-035).
 
-1. Plug in the backup drive. If your edition supports it, turn on BitLocker To Go for the drive. The backups are app-encrypted anyway.
+1. Plug in the backup drive. Windows Home cannot turn on BitLocker To Go; the backups are app-encrypted (D-035).
 2. Create the marker file the app looks for:
    ```powershell
    New-Item -ItemType Directory -Force E:\TrueTally | Out-Null   # use your drive letter
@@ -347,32 +348,19 @@ The script prompts for `truetally-svc`'s password via `Get-Credential` and launc
 
 ---
 
-## 12. Write-only inbox (stage 3)
+## 12. Removing a document password
 
-Goal: you save statement downloads into `C:\TrueTally\inbox`, but cannot read them back. The service imports and removes them (D-037, Proposed).
+The app never stores or uses a document password (D-042). Remove the password before you upload.
 
-Elevated window:
-```powershell
-$svc = "$env:COMPUTERNAME\truetally-svc"
-$me  = "$env:COMPUTERNAME\$env:USERNAME"
-icacls C:\TrueTally\inbox /grant "${svc}:(OI)(CI)M"
-# You may add files and list nothing:
-icacls C:\TrueTally\inbox /grant "${me}:(WD,AD,S)"
-# Stop the file's owner (you) from regaining read access to files you created:
-icacls C:\TrueTally\inbox /grant "*S-1-3-4:(OI)(IO)(WD,S)"   # OWNER RIGHTS
-```
+**PDF (bank, card, CAS):**
+1. Open the downloaded PDF in Edge or Chrome and type its password.
+2. Press Ctrl+P. Under Destination (Edge: Printer), choose **Save as PDF**. Do not choose "Microsoft Print to PDF". Save to Downloads with `-open` at the end of the name.
+3. Upload the `-open` file in Import.
+4. Delete **both** files from Downloads with Shift+Delete, so they skip the Recycle Bin.
 
-**Known risk, test before you rely on it:** browsers download to a temporary `.crdownload` or `.part` file and then rename it, and they may need to read that file. If a download into the inbox fails:
-1. download to Downloads as usual;
-2. drag the file into the inbox in Explorer (a move needs only write access at the destination);
-3. delete it from Downloads.
+**Excel (`.xlsx`), only if it has a password:** open it, then File → Info → Protect Workbook → Encrypt with Password. Clear the box, choose OK, and save as a new file. Upload it, then delete both files.
 
-The drop zone in the app is always the fallback.
-
-**Check:**
-- saving a file into the inbox works;
-- `Get-Content C:\TrueTally\inbox\<file>` in a normal window fails;
-- within a minute the file disappears and shows up under Import.
+If Import says `password_protected`, the copy still has a password. Do step 2 again.
 
 ---
 
@@ -384,14 +372,18 @@ Work in a scratch folder that is not synced to OneDrive, for example `C:\Scratch
 
 ### 13.1 PdfProbe (stage 2 spike, first)
 
+Run PdfProbe on the **password-free copy** from §12.
+
 ```powershell
 dotnet run --project tools/TrueTally.PdfProbe -- "C:\Scratch\tt\sbi.pdf"
 ```
-- It asks for the PDF password if one is needed; the password is never echoed or saved.
+- It never asks for a password.
 - It prints only the shape: whether the file is encrypted and how (for example AES-256), whether PdfPig opened it, the page count, the number of words per page, the column x-positions it found, and the header words. It prints **no numbers or names from the rows**.
-- Paste the output to the agent. It shows whether PdfPig handles your bank's encryption. That is an open check in `progress.md`.
+- Paste the output to the agent. It shows whether the browser-saved copy keeps a text layer with the bank's columns. That is an open check in `progress.md`.
 
 ### 13.2 Scrubber
+
+Use the password-free copy from §12 as input.
 
 ```powershell
 dotnet run --project tools/TrueTally.Scrubber -- "C:\Scratch\tt\sbi.pdf" --bank sbi `
@@ -448,13 +440,12 @@ Then delete `C:\Scratch\tt`.
 ### New machine or reinstalled Windows
 The DPAPI keys are gone, so you need the **recovery key file** and the **recovery passphrase**.
 1. Do sections 2 to 7 again.
-2. Copy the newest `truetally-*.bak.enc`, the encrypted document store (`E:\TrueTally\documents\`) and `recovery-key.json` to `C:\TrueTally\data\` (elevated).
+2. Copy the newest `truetally-*.bak.enc` and `recovery-key.json` to `C:\TrueTally\data\` (elevated).
 3. Re-wrap the data key under the new account's DPAPI:
    ```powershell
    runas /user:truetally-svc /profile "C:\TrueTally\app\TrueTally.Api.exe --environment Production --task recover --recovery-key C:\TrueTally\data\recovery-key.json"
    ```
    It asks for the recovery passphrase.
 4. Restore the database as in the previous procedure, from step 2.
-5. Re-enter the PDF passwords (Settings → Document passwords). They are DPAPI-only and are not in the recovery key, by design.
 
 **Check:** do this procedure once, as a drill, on a spare Windows user or a VM before the checkpoint starts. Record the date in `progress.md`.

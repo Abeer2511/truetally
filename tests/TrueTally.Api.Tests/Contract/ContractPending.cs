@@ -7,16 +7,13 @@ public static class ContractPending
 {
     public static readonly IReadOnlySet<string> PendingOperationIds = new HashSet<string>(StringComparer.Ordinal)
     {
-        // Stage 2+: documents, document passwords, lines, labels, entries, counterparties, transfers, months, analytics
+        // Stage 2+: documents, lines, labels, entries, counterparties, transfers, months, analytics
         "listDocuments",
         "uploadDocuments",
         "getDocument",
         "getImportPreview",
         "commitImport",
         "undoImport",
-        "listDocumentPasswords",
-        "setDocumentPassword",
-        "deleteDocumentPassword",
         "listLines",
         "setLabel",
         "clearLabel",

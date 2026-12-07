@@ -11,6 +11,7 @@ internal static class Stage1ModelConfiguration
         ConfigureAccounts(modelBuilder);
         ConfigureCategories(modelBuilder);
         ConfigureSourceDocuments(modelBuilder);
+        ConfigureSourceDocumentContents(modelBuilder);
         ConfigureStatementPeriods(modelBuilder);
         ConfigureStatementLines(modelBuilder);
         ConfigureStatementLineSources(modelBuilder);
@@ -23,7 +24,6 @@ internal static class Stage1ModelConfiguration
         ConfigureTransferLinks(modelBuilder);
         ConfigureAuditLog(modelBuilder);
         ConfigureJobs(modelBuilder);
-        ConfigureDocumentPasswords(modelBuilder);
         ConfigureBackupRuns(modelBuilder);
         ConfigureSettings(modelBuilder);
     }
@@ -115,7 +115,6 @@ internal static class Stage1ModelConfiguration
             b.Property(x => x.DocType).HasColumnName("doc_type").HasColumnType("varchar(30)").IsRequired();
             b.Property(x => x.AccountId).HasColumnName("account_id");
             b.Property(x => x.OriginalFilename).HasColumnName("original_filename").HasColumnType("nvarchar(260)").IsRequired();
-            b.Property(x => x.StoredPath).HasColumnName("stored_path").HasColumnType("nvarchar(400)").IsRequired();
             b.Property(x => x.SizeBytes).HasColumnName("size_bytes").IsRequired();
             b.Property(x => x.PageCount).HasColumnName("page_count").HasColumnType("smallint");
             b.Property(x => x.Status).HasColumnName("status").HasColumnType("varchar(12)").IsRequired();
@@ -130,6 +129,24 @@ internal static class Stage1ModelConfiguration
             b.HasOne<AccountEntity>()
                 .WithMany()
                 .HasForeignKey(x => x.AccountId)
+                .OnDelete(DeleteBehavior.Restrict);
+        });
+    }
+
+    private static void ConfigureSourceDocumentContents(ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<SourceDocumentContentEntity>(b =>
+        {
+            b.ToTable("source_document_contents");
+
+            b.HasKey(x => x.SourceDocumentId);
+            b.Property(x => x.SourceDocumentId).HasColumnName("source_document_id").ValueGeneratedNever();
+            b.Property(x => x.Content).HasColumnName("content").HasColumnType("varbinary(max)").IsRequired();
+            CheckSql.ConfigureCreatedAt(b, x => x.CreatedAt);
+
+            b.HasOne<SourceDocumentEntity>()
+                .WithOne()
+                .HasForeignKey<SourceDocumentContentEntity>(x => x.SourceDocumentId)
                 .OnDelete(DeleteBehavior.Restrict);
         });
     }
@@ -572,20 +589,6 @@ internal static class Stage1ModelConfiguration
             CheckSql.ConfigureTimestamps(b, x => x.CreatedAt, x => x.UpdatedAt);
 
             b.HasIndex(x => new { x.Status, x.Id });
-        });
-    }
-
-    private static void ConfigureDocumentPasswords(ModelBuilder modelBuilder)
-    {
-        modelBuilder.Entity<DocumentPasswordEntity>(b =>
-        {
-            b.ToTable("document_passwords", t =>
-                t.HasCheckConstraint("CK_document_passwords_institution", CheckSql.InList("institution", Institutions.All)));
-
-            b.HasKey(x => x.Institution);
-            b.Property(x => x.Institution).HasColumnName("institution").HasColumnType("varchar(30)").IsRequired();
-            b.Property(x => x.ProtectedValue).HasColumnName("protected_value").HasColumnType("varbinary(512)").IsRequired();
-            CheckSql.ConfigureTimestamps(b, x => x.CreatedAt, x => x.UpdatedAt);
         });
     }
 

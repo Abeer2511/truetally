@@ -11,6 +11,8 @@
     <ProjectReference Include="..\..\src\TrueTally.Jobs\TrueTally.Jobs.csproj" />
     <ProjectReference Include="..\..\src\TrueTally.Llm\TrueTally.Llm.csproj" />
     <ProjectReference Include="..\..\src\TrueTally.Security\TrueTally.Security.csproj" />
+    <ProjectReference Include="..\..\tools\TrueTally.PdfProbe\TrueTally.PdfProbe.csproj" />
+    <ProjectReference Include="..\..\tools\TrueTally.Scrubber\TrueTally.Scrubber.csproj" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.NET.Test.Sdk" />

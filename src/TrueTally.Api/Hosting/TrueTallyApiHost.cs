@@ -28,6 +28,8 @@ public static class TrueTallyApiHost
 {
     public const int DevelopmentDefaultPort = 5080;
     public const int ProductionDefaultPort = 7410;
+    public const string SpaContentSecurityPolicy =
+        "default-src 'self'; connect-src 'self'; img-src 'self' data:; font-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
 
     public static async Task<int> RunAsync(
         string[] args,
@@ -146,7 +148,6 @@ public static class TrueTallyApiHost
         services.TryAddSingleton<IKeyProtector>(_ => hostOptions?.KeyProtector ?? CreateDefaultKeyProtector());
 
         var keysDirectory = TrueTallyPaths.ResolveKeysDirectory(configuration);
-        var documentsDirectory = TrueTallyPaths.ResolveDocumentsDirectory(configuration);
         services.TryAddSingleton(sp => new UnlockPassphraseStore(
             keysDirectory,
             sp.GetRequiredService<TimeProvider>()));
@@ -154,9 +155,6 @@ public static class TrueTallyApiHost
             keysDirectory,
             sp.GetRequiredService<IKeyProtector>(),
             sp.GetRequiredService<TimeProvider>()));
-        services.TryAddSingleton(sp => new EncryptedDocumentStore(
-            documentsDirectory,
-            sp.GetRequiredService<DataKeyStore>()));
 
         var connectionString = configuration.GetConnectionString("Default");
         if (!string.IsNullOrWhiteSpace(connectionString))
@@ -377,6 +375,16 @@ public static class TrueTallyApiHost
             static context => !IsApiPath(context.Request.Path),
             static spaBranch =>
             {
+                spaBranch.Use(static (context, next) =>
+                {
+                    ApplySpaSecurityHeaders(context.Response.Headers);
+                    context.Response.OnStarting(static state =>
+                    {
+                        ApplySpaSecurityHeaders(((HttpContext)state).Response.Headers);
+                        return Task.CompletedTask;
+                    }, context);
+                    return next(context);
+                });
                 spaBranch.UseDefaultFiles();
                 spaBranch.UseStaticFiles();
                 spaBranch.Use(async (context, next) =>
@@ -421,6 +429,12 @@ public static class TrueTallyApiHost
         }
 
         hostOptions?.ConfigureAdditionalEndpoints?.Invoke(app);
+    }
+
+    private static void ApplySpaSecurityHeaders(IHeaderDictionary headers)
+    {
+        headers.ContentSecurityPolicy = SpaContentSecurityPolicy;
+        headers.XContentTypeOptions = "nosniff";
     }
 
     private static bool IsApiPath(PathString path) =>

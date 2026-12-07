@@ -196,7 +196,7 @@ export interface paths {
         };
         get: operations["listDocuments"];
         put?: never;
-        /** @description Drop zone; many files at once. A file whose SHA-256 is already stored is reported as duplicate_file and not stored again. */
+        /** @description Drop zone; many files at once. A file whose SHA-256 is already stored is reported as duplicate_file and not stored again. A password-protected file is reported as password_protected and not stored (D-042). */
         post: operations["uploadDocuments"];
         delete?: never;
         options?: never;
@@ -272,41 +272,6 @@ export interface paths {
         /** @description Removes this document's contribution. Labels and transfer links stay, keyed by line key (D-053). */
         post: operations["undoImport"];
         delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/document-passwords": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** @description Which institutions have a stored PDF password. Never returns the value. */
-        get: operations["listDocumentPasswords"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/document-passwords/{institution}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                institution: components["schemas"]["Institution"];
-            };
-            cookie?: never;
-        };
-        get?: never;
-        put: operations["setDocumentPassword"];
-        post?: never;
-        delete: operations["deleteDocumentPassword"];
         options?: never;
         head?: never;
         patch?: never;
@@ -829,7 +794,7 @@ export interface components {
             detail?: string;
             /**
              * @description Stable snake_case code. Known codes: locked, wrong_passphrase, too_many_attempts,
-             *     validation_failed, not_found, conflict, wrong_password, no_text_layer, unknown_layout,
+             *     validation_failed, not_found, conflict, password_protected, no_text_layer, unknown_layout,
              *     running_balance, opening_closing, account_not_matched, unbalanced_entry,
              *     splits_do_not_sum, month_not_covered, already_committed, not_parsed, payload_too_large,
              *     schema_behind (503 on every path except /api/session* and /api/health*).
@@ -853,7 +818,7 @@ export interface components {
         };
         HealthComponent: {
             /** @enum {string} */
-            name: "database" | "jobs" | "backups" | "external_drive" | "document_store" | "disk_space" | "restore_test";
+            name: "database" | "jobs" | "backups" | "external_drive" | "data_key" | "disk_space" | "restore_test";
             /** @enum {string} */
             status: "ok" | "warn" | "down";
             message: string;
@@ -981,7 +946,7 @@ export interface components {
         UploadResult: {
             fileName: string;
             /** @enum {string} */
-            outcome: "queued" | "duplicate_file" | "unsupported";
+            outcome: "queued" | "duplicate_file" | "unsupported" | "password_protected";
             documentId: number | null;
             jobId: number | null;
         };
@@ -1875,79 +1840,6 @@ export interface operations {
             401: components["responses"]["Problem"];
             404: components["responses"]["Problem"];
             409: components["responses"]["Problem"];
-        };
-    };
-    listDocumentPasswords: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Institutions */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        institution: components["schemas"]["Institution"];
-                        /** Format: date-time */
-                        updatedAt: string;
-                    }[];
-                };
-            };
-            401: components["responses"]["Problem"];
-        };
-    };
-    setDocumentPassword: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                institution: components["schemas"]["Institution"];
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": {
-                    password: string;
-                };
-            };
-        };
-        responses: {
-            /** @description Stored, protected with DPAPI under the service account */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            401: components["responses"]["Problem"];
-        };
-    };
-    deleteDocumentPassword: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                institution: components["schemas"]["Institution"];
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Removed */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            401: components["responses"]["Problem"];
         };
     };
     listJobs: {

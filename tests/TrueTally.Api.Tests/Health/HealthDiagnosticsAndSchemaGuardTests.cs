@@ -9,6 +9,7 @@ using TrueTally.Api.Endpoints;
 using TrueTally.Api.Tests.Logging;
 using TrueTally.Api.Tests.TestSupport;
 using TrueTally.Core;
+using TrueTally.Security;
 
 namespace TrueTally.Api.Tests.Health;
 
@@ -67,7 +68,7 @@ public sealed class HealthDiagnosticsAndSchemaGuardTests
         health.Components.Single(c => c.Name == "jobs").Status.ShouldBe("warn");
         health.Components.Single(c => c.Name == "backups").Status.ShouldBe("ok");
         health.Components.Single(c => c.Name == "external_drive").Status.ShouldBe("ok");
-        health.Components.Single(c => c.Name == "document_store").Status.ShouldBe("ok");
+        health.Components.Single(c => c.Name == "data_key").Status.ShouldBe("ok");
         health.Components.Single(c => c.Name == "disk_space").Status.ShouldBe("ok");
         health.Components.Single(c => c.Name == "restore_test").Status.ShouldBe("ok");
 
@@ -189,6 +190,32 @@ public sealed class HealthDiagnosticsAndSchemaGuardTests
         harness.LogSink.Entries.ShouldContain(e => e.EventCode == LogEvents.HostSchemaBehind);
         harness.LogSink.Entries.ShouldNotContain(e => e.EventCode == LogEvents.JobFailed);
         harness.LogSink.Entries.ShouldNotContain(e => e.EventCode == LogEvents.HttpUnhandledError);
+        LogScan.AssertClean(harness.LogSink);
+    }
+
+    [Fact]
+    public async Task Health_reports_data_key_down_when_key_file_is_missing_without_creating_one()
+    {
+        await using var dbOwner = new TemporaryLocalDbDatabase();
+        await dbOwner.InitializeAsync();
+
+        await using var harness = await ApiTestHostHarness.StartAsync(connectionString: dbOwner.ConnectionString);
+        await harness.UnlockAsync();
+
+        var keyPath = Path.Combine(harness.DataDirectory, "keys", DataKeyStore.DataKeyFileName);
+        File.Exists(keyPath).ShouldBeTrue();
+        File.Delete(keyPath);
+        File.Exists(keyPath).ShouldBeFalse();
+
+        var health = await harness.Client.GetFromJsonAsync<HealthDto>("/api/health");
+        health.ShouldNotBeNull();
+
+        var dataKey = health.Components.Single(c => c.Name == "data_key");
+        dataKey.Status.ShouldBe("down");
+        dataKey.Message.ShouldBe("Backup encryption key could not be read.");
+        dataKey.Fix.ShouldBe("Recover the key with your recovery key file (runbooks §15).");
+
+        File.Exists(keyPath).ShouldBeFalse();
         LogScan.AssertClean(harness.LogSink);
     }
 }

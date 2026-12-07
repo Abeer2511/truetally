@@ -7,7 +7,6 @@ public sealed class SourceDocumentEntity
     public string DocType { get; set; } = string.Empty;
     public int? AccountId { get; set; }
     public string OriginalFilename { get; set; } = string.Empty;
-    public string StoredPath { get; set; } = string.Empty;
     public int SizeBytes { get; set; }
     public short? PageCount { get; set; }
     public string Status { get; set; } = string.Empty;
@@ -18,6 +17,13 @@ public sealed class SourceDocumentEntity
     public DateTimeOffset? CommittedAt { get; set; }
     public DateTimeOffset CreatedAt { get; set; }
     public DateTimeOffset UpdatedAt { get; set; }
+}
+
+public sealed class SourceDocumentContentEntity
+{
+    public int SourceDocumentId { get; set; }
+    public byte[] Content { get; set; } = [];
+    public DateTimeOffset CreatedAt { get; set; }
 }
 
 public sealed class StatementPeriodEntity

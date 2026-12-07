@@ -9,6 +9,7 @@ public sealed class TrueTallyDbContext(DbContextOptions<TrueTallyDbContext> opti
     public DbSet<AccountEntity> Accounts => Set<AccountEntity>();
     public DbSet<CategoryEntity> Categories => Set<CategoryEntity>();
     public DbSet<SourceDocumentEntity> SourceDocuments => Set<SourceDocumentEntity>();
+    public DbSet<SourceDocumentContentEntity> SourceDocumentContents => Set<SourceDocumentContentEntity>();
     public DbSet<StatementPeriodEntity> StatementPeriods => Set<StatementPeriodEntity>();
     public DbSet<StatementLineEntity> StatementLines => Set<StatementLineEntity>();
     public DbSet<StatementLineSourceEntity> StatementLineSources => Set<StatementLineSourceEntity>();
@@ -21,7 +22,6 @@ public sealed class TrueTallyDbContext(DbContextOptions<TrueTallyDbContext> opti
     public DbSet<TransferLinkEntity> TransferLinks => Set<TransferLinkEntity>();
     public DbSet<AuditLogEntity> AuditLog => Set<AuditLogEntity>();
     public DbSet<JobEntity> Jobs => Set<JobEntity>();
-    public DbSet<DocumentPasswordEntity> DocumentPasswords => Set<DocumentPasswordEntity>();
     public DbSet<BackupRunEntity> BackupRuns => Set<BackupRunEntity>();
     public DbSet<SettingEntity> Settings => Set<SettingEntity>();
 

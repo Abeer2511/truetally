@@ -320,21 +320,27 @@ public sealed class LedgerTriggerTests(LocalDbDatabaseFixture fixture)
                 db.Accounts.Add(account);
                 await db.SaveChangesAsync();
 
-                var doc = new SourceDocumentEntity
-                {
-                    Sha256 = Enumerable.Repeat((byte)0xAB, 32).ToArray(),
-                    DocType = DocTypes.SbiStatement,
-                    AccountId = account.Id,
-                    OriginalFilename = "sbi.pdf",
-                    StoredPath = "documents/sbi.enc",
-                    SizeBytes = 512,
-                    PageCount = 1,
-                    Status = DocumentStatuses.Committed,
-                    ReceivedAt = SampleNow,
-                    CommittedAt = SampleNow,
-                };
-                db.SourceDocuments.Add(doc);
-                await db.SaveChangesAsync();
+                await db.Database.ExecuteSqlRawAsync("""
+                    INSERT INTO [tt].[source_documents]
+                        ([sha256], [doc_type], [account_id], [original_filename], [stored_path], [size_bytes], [page_count], [status], [received_at], [committed_at])
+                    VALUES
+                        ({0}, {1}, {2}, {3}, {4}, {5}, {6}, {7}, {8}, {9});
+                    """,
+                    Enumerable.Repeat((byte)0xAB, 32).ToArray(),
+                    DocTypes.SbiStatement,
+                    account.Id,
+                    "sbi.pdf",
+                    "documents/sbi.enc",
+                    512,
+                    (short)1,
+                    DocumentStatuses.Committed,
+                    SampleNow,
+                    SampleNow);
+
+                var docId = await db.SourceDocuments
+                    .OrderByDescending(d => d.Id)
+                    .Select(d => d.Id)
+                    .FirstAsync();
 
                 var line = new StatementLineEntity
                 {
@@ -349,7 +355,7 @@ public sealed class LedgerTriggerTests(LocalDbDatabaseFixture fixture)
                     Channel = Channels.Upi,
                     ParserName = "test",
                     ParserVersion = "1.0",
-                    FirstDocumentId = doc.Id,
+                    FirstDocumentId = docId,
                 };
                 db.StatementLines.Add(line);
                 await db.SaveChangesAsync();
@@ -441,7 +447,6 @@ public sealed class LedgerTriggerTests(LocalDbDatabaseFixture fixture)
             DocType = DocTypes.SbiStatement,
             AccountId = account.Id,
             OriginalFilename = $"{tag}.pdf",
-            StoredPath = $"documents/{tag}.enc",
             SizeBytes = 100,
             PageCount = 1,
             Status = DocumentStatuses.Committed,

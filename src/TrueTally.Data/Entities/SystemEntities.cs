@@ -29,14 +29,6 @@ public sealed class JobEntity
     public DateTimeOffset UpdatedAt { get; set; }
 }
 
-public sealed class DocumentPasswordEntity
-{
-    public string Institution { get; set; } = string.Empty;
-    public byte[] ProtectedValue { get; set; } = [];
-    public DateTimeOffset CreatedAt { get; set; }
-    public DateTimeOffset UpdatedAt { get; set; }
-}
-
 public sealed class BackupRunEntity
 {
     public int Id { get; set; }

@@ -270,6 +270,43 @@ public sealed class ApiHostBasicsTests : IDisposable
     }
 
     [Fact]
+    public async Task Spa_responses_carry_exact_csp_and_nosniff_while_api_responses_carry_no_store_without_csp()
+    {
+        const string expectedCsp =
+            "default-src 'self'; connect-src 'self'; img-src 'self' data:; font-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
+
+        var wwwroot = Path.Combine(_tempRoot, "csp_wwwroot");
+        Directory.CreateDirectory(Path.Combine(wwwroot, "assets"));
+        await File.WriteAllTextAsync(
+            Path.Combine(wwwroot, "index.html"),
+            "<!doctype html><html><body>TrueTally SPA</body></html>");
+        await File.WriteAllTextAsync(
+            Path.Combine(wwwroot, "assets", "app.js"),
+            "console.log('truetally');");
+
+        await using var harness = await ApiTestHostHarness.StartAsync(webRootPath: wwwroot);
+
+        foreach (var nonApiPath in new[] { "/", "/assets/app.js", "/accounts/42", "/assets/missing.js" })
+        {
+            using var response = await harness.Client.GetAsync(nonApiPath);
+            response.Headers.TryGetValues("Content-Security-Policy", out var cspValues).ShouldBeTrue();
+            cspValues.ShouldBe([expectedCsp]);
+            response.Headers.TryGetValues("X-Content-Type-Options", out var nosniffValues).ShouldBeTrue();
+            nosniffValues.ShouldBe(["nosniff"]);
+            AssertDoesNotHaveNoStore(response);
+        }
+
+        foreach (var apiPath in new[] { "/api/health/live", "/api/accounts" })
+        {
+            using var response = await harness.Client.GetAsync(apiPath);
+            AssertHasNoStore(response);
+            response.Headers.Contains("Content-Security-Policy").ShouldBeFalse();
+        }
+
+        LogScan.AssertClean(harness.LogSink);
+    }
+
+    [Fact]
     public async Task Task_mode_unknown_exits_non_zero_without_starting_kestrel()
     {
         var sink = new CapturingLogSink();

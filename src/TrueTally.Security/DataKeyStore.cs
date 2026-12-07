@@ -64,6 +64,36 @@ public sealed class DataKeyStore(
 
     public bool Exists => File.Exists(DataKeyFilePath);
 
+    public bool CanReadDataKey()
+    {
+        lock (_sync)
+        {
+            if (!File.Exists(DataKeyFilePath))
+            {
+                return false;
+            }
+
+            byte[]? unprotected = null;
+            try
+            {
+                var protectedBytes = File.ReadAllBytes(DataKeyFilePath);
+                unprotected = _keyProtector.Unprotect(protectedBytes, DataKeyPurpose);
+                return unprotected.Length == KeySizeBytes;
+            }
+            catch (Exception ex) when (ex is CryptographicException or IOException or UnauthorizedAccessException or InvalidDataException)
+            {
+                return false;
+            }
+            finally
+            {
+                if (unprotected is not null)
+                {
+                    CryptographicOperations.ZeroMemory(unprotected);
+                }
+            }
+        }
+    }
+
     public byte[] GetOrCreateDataKey()
     {
         lock (_sync)

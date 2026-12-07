@@ -72,15 +72,24 @@ Layer 1 (D-053). One row per distinct file.
 | doc_type | varchar(30) not null | `sbi_statement`, `axis_statement`, `axis_card`, `sbi_card`, `icici_card`, `cdsl_cas`, `payslip`, `form16`, `epf_passbook`, `ppf_statement`, `indmoney_lrs`, `indmoney_wallet`, `indmoney_holdings`, `unknown` |
 | account_id | int null FK accounts | set once the parser identifies the account |
 | original_filename | nvarchar(260) not null | stored only here; never logged |
-| stored_path | nvarchar(400) not null | encrypted file in the service's document store |
 | size_bytes | int not null | |
 | page_count | smallint null | |
 | status | varchar(12) not null | `received`, `parsing`, `parsed`, `committed`, `rejected`, `undone` |
-| reject_code | varchar(60) null | e.g. `no_text_layer`, `balance_break`, `wrong_password` |
+| reject_code | varchar(60) null | e.g. `no_text_layer`, `balance_break`, `password_protected` |
 | parser_name | varchar(60) null | |
 | parser_version | varchar(20) null | |
 | received_at | datetimeoffset(3) not null | |
 | committed_at | datetimeoffset(3) null | |
+
+Bytes in `source_document_contents`.
+
+### `source_document_contents`
+Layer 1 bytes (D-053). Listing documents never loads this table.
+
+| Column | Type | Notes |
+|---|---|---|
+| source_document_id | int PK, FK source_documents | restrict delete |
+| content | varbinary(max) not null | original file bytes |
 
 ### `statement_periods`
 One row per account per statement.
@@ -301,15 +310,6 @@ The database row is the job (D-016).
 | finished_at | datetimeoffset(3) null | |
 
 On startup, rows left `running` are set back to `pending`, except `llm_extract`, which becomes `failed` with `error_code = 'interrupted'` (no automatic LLM retry).
-
-### `document_passwords`
-PDF passwords per issuer (RFC B6).
-
-| Column | Type | Notes |
-|---|---|---|
-| institution | varchar(30) PK | |
-| protected_value | varbinary(512) not null | DPAPI under the service account (D-034) |
-| updated_at | datetimeoffset(3) not null | |
 
 ### `backup_runs`
 

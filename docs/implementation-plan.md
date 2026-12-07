@@ -122,7 +122,7 @@ Goal: an empty but real app. It runs as the service, is locked by the passphrase
 
   Done when tests cover success, failure, retry and stale reset, all with a fake clock.
 
-- [x] **S1-12 Keys and the document store.** Owner: agent. Depends: S1-01.
+- [x] **S1-12 Keys and the document store (document store removed by S1-20).** Owner: agent. Depends: S1-01.
   - `TrueTally.Security`: an `IKeyProtector` with a DPAPI (CurrentUser) implementation and a test double.
   - The data key is created on first run and stored protected in `keys/`.
   - Document store: AES-256-GCM per file, named by the plaintext SHA-256.
@@ -153,7 +153,30 @@ Goal: an empty but real app. It runs as the service, is locked by the passphrase
 
   Done when PSScriptAnalyzer reports no errors, and `migrate.ps1` produces an idempotent script from LocalDB settings.
 
-- [ ] **S1-16 First install on the real machine.** Owner: him. Depends: S1-08, S1-12, S1-13, S1-14, S1-15.
+- [x] **S1-20 Simplify document storage and add the egress guard.** Owner: agent. Depends: S1-12, S1-13, S1-14. Decisions: D-034, D-035, D-037, D-042, D-043, D-053 (changed 2026-12-07).
+  - Contract first. In `openapi.yaml`:
+    - remove `/api/document-passwords` (three operations);
+    - add `password_protected` to `UploadResult.outcome`;
+    - in the error-code list, replace `wrong_password` with `password_protected`;
+    - rename health component `document_store` to `data_key`.
+    Then regenerate the types and remove the three operations from `ContractPending.cs`.
+  - New migration `SimplifyDocumentStorage`:
+    - create `tt.source_document_contents`;
+    - drop `tt.document_passwords`;
+    - drop `tt.source_documents.stored_path`.
+    **The owner approved this DROP TABLE and column removal on 2026-12-07; no real database exists.** `Down()` restores both. Update `docs/schema.md`.
+  - Delete `EncryptedDocumentStore` and the documents folder path. Backups stop copying a documents folder. Health checks the data key instead of the document store, and the check is read-only: it never creates a key.
+  - Egress guard test and CSP header (D-043).
+
+  Done when:
+  - the migration round-trips on LocalDB;
+  - document bytes written to `source_document_contents` read back with a matching SHA-256;
+  - the recovery test decrypts a file encrypted on "machine 1" after recovery on "machine 2";
+  - Health reports `data_key` down when the key file is missing, and does not create a new one;
+  - the egress guard passes on all TrueTally assemblies and detects `HttpClient` in the test assembly;
+  - SPA responses carry the CSP header.
+
+- [ ] **S1-16 First install on the real machine.** Owner: him. Depends: S1-08, S1-12, S1-13, S1-14, S1-15, S1-20.
   - Runbooks §1–§8, in order.
 
   Done when all checks in those sections pass and the results are recorded in `progress.md` (edition, encryption, versions).
@@ -184,17 +207,16 @@ Goal: an empty but real app. It runs as the service, is locked by the passphrase
 Goal: he imports real SBI statements and sees a need/want spending chart, within a week of stage 2 starting (D-094).
 
 - [ ] **S2-01 PdfProbe tool.** Owner: agent. Depends: S1-01.
-  - `tools/TrueTally.PdfProbe` as in runbooks §13.1. Prompts for a password without echo.
-  - Prints the encryption type, whether PdfPig opened the file, pages, words per page, column x-clusters and header words. It prints **no row content**.
+  - `tools/TrueTally.PdfProbe` as in runbooks §13.1. It never asks for a password.
+  - Prints whether the file is still encrypted (and how), whether PdfPig opened it without a password, pages, words per page, column x-clusters and header words. It prints **no row content**.
 
   Done when, run on a synthetic PDF made in the test, the output contains no word from the rows.
 
 - [ ] **S2-02 Probe a real SBI statement.** Owner: him. Depends: S2-01.
-  - Runbooks §13.1. Paste the output to the agent and record "PdfPig opens SBI encryption: yes/no" in `progress.md`.
-  - If **no**: stop. A decision is needed (for example, decrypt with `qpdf` inside the service first). The agent proposes options and he decides; the decision is recorded in decisions.md.
+  - Runbooks §12, then §13.1 on the **browser-saved** copy. Paste the output to the agent and record 'Browser-saved SBI PDF keeps a text layer with columns: yes/no' in `progress.md`. If **no**: stop. A decision is needed (for example `qpdf --decrypt` on his machine instead of the browser). The agent proposes options and he decides; the decision is recorded in decisions.md.
 
 - [ ] **S2-03 Word layout model and Scrubber.** Owner: agent. Depends: S2-01.
-  - `WordDocument` (pages → words with text, x, y, width, height, font size) in `TrueTally.Importers`, plus `PdfWordReader` (PdfPig → WordDocument) and a JSON reader and writer for it.
+  - `WordDocument` (pages → words with text, x, y, width, height, font size) in `TrueTally.Importers`, plus `PdfWordReader` (PdfPig → WordDocument; a file that needs a password gives `password_protected`) and a JSON reader and writer for it.
   - `tools/TrueTally.Scrubber`, per runbooks §13.2 and D-077:
     - fakes values of the same shape;
     - maps UPI refs consistently;
@@ -221,16 +243,15 @@ Goal: he imports real SBI statements and sees a need/want spending chart, within
 
   Done when a table-driven test covers each pattern seen in the fixtures. Unmatched narrations fall back to `other` and do not crash.
 
-- [ ] **S2-07 Documents: upload, preview, commit, undo.** Owner: agent. Depends: S1-11, S1-12, S2-05, S2-06.
-  - `uploadDocuments`: hash the file, skip duplicates, store it encrypted, detect the doc type, queue `parse_document`.
+- [ ] **S2-07 Documents: upload, preview, commit, undo.** Owner: agent. Depends: S1-11, S1-20, S2-05, S2-06.
+  - `uploadDocuments`: hash the file, skip duplicates, refuse a password-protected PDF or `.xlsx` with outcome `password_protected` without storing it (D-042), store the original bytes in `source_document_contents` in the same transaction as the `source_documents` row, detect the doc type, and queue `parse_document`.
   - The parse job writes parsed lines to staging.
   - `getImportPreview`: new, existing and possible duplicates; checks; account match by masked number.
   - `commitImport`: backup first (D-076, architecture §6), then insert statement lines with line keys and statement periods, then derive.
   - `undoImport`.
-  - Document password endpoints.
   - Importing the same file, or an overlapping statement, in any order gives the same ledger (D-076).
 
-  Done when tests cover: the same file twice; two overlapping statements in both orders; undo then re-import; a wrong password; and a rejected check.
+  Done when tests cover: the same file twice; two overlapping statements in both orders; undo then re-import; a password-protected PDF and `.xlsx` are refused and nothing is stored (build both inputs in code: a minimal PDF whose trailer has an `/Encrypt` dictionary that an empty password does not open, and bytes that start with the CFB signature `D0 CF 11 E0 A1 B1 1A E1`; never commit a real or browser-saved file); and a rejected check.
 
 - [ ] **S2-08 Deriver and labels.** Owner: agent. Depends: S2-07.
   - The deriver from architecture §4.4. Each line becomes one derived entry. Unlabelled lines post to "Unclassified". Derived entries are replaced as a whole (D-055), using the session context from S1-05.
@@ -313,14 +334,6 @@ Goal: everything the monthly session needs, so stage 5's checkpoint can start on
   - Review page (unknown payees with "create rule" and preview, decide-later list), Transfers page (pending, confirm, reject, pair by hand), Months page (checklist, close, exempt, session time trend), and Ledger page (entries, manual entry).
   - After this task, `ContractPending.cs` must be empty.
 
-- [ ] **S3-11 Write-only inbox.** Owner: agent. Depends: S2-07.
-  - A watcher in the service picks up files from `C:\TrueTally\inbox` (path from configuration), treats each like an upload and deletes it after it is safely stored.
-
-  Done when a test against a temporary folder shows pickup, deduplication and deletion.
-
-- [ ] **S3-12 Inbox permissions.** Owner: him. Depends: S3-11.
-  - Runbooks §12, including the browser download test. Record the result in `progress.md`.
-
 - [ ] **S3-13 Close a real month.** Owner: him. Depends: S3-10.
   - Run the full monthly session for one month with SBI and Axis. Record the duration, the unlabelled share and any balance mismatch in `progress.md`.
 
@@ -340,7 +353,7 @@ Before starting, the agent expands this outline into tasks: first the openapi.ya
    - no retry on 429 `insufficient_quota`.
 2. **Card statements, one issuer at a time:** Axis (both cards), then SBI Card, then ICICI. Each uses LLM extraction plus code checks: totals, previous balance, payments, and the closing balance. He supplies fixtures the same way as for bank statements.
 3. **Payslip** as one compound entry that clears Salary clearing. Then **Form 16**, the **EPF passbook** and the **PPF statement**.
-4. **CDSL CAS** through the `casparser` stdin bridge (architecture §4.7).
+4. **CDSL CAS** through the `casparser` bridge (architecture §4.7), from a password-free copy (D-042). First, he checks that casparser reads a browser-saved CAS. The casparser runner is the only class added to the egress-guard allowlist for `Process`, and the task text must say so (D-043).
 5. **INDmoney** `.xlsx` in code, from the layouts in RFC "Statement samples checked":
    - LRS report: deposit/withdrawal pairing against the Axis debit;
    - wallet statement: sign from Money Movement, cleaning of line breaks inside cells;
