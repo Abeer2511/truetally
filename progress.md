@@ -4,8 +4,8 @@ Status only. Decisions live in `docs/decisions.md`; tasks live in `docs/implemen
 
 ## Current
 
-- **Stage:** Stage 1 (Foundations) in progress; S1-03 and S1-04 complete.
-- **Next agent task:** S1-05 Ledger triggers.
+- **Stage:** Stage 1 (Foundations) in progress; S1-05 complete.
+- **Next agent task:** S1-06 Logging and the log scan test.
 - **Blocked:** S1-18 and S2-11 wait for DS-01 (`docs/design-system.md`).
 
 ## Open checks (him)
@@ -22,6 +22,8 @@ Status only. Decisions live in `docs/decisions.md`; tasks live in `docs/implemen
 ## Log
 
 Newest first. One entry per finished task: date, task ID, what changed, tests added, anything he must do.
+
+- 2026-12-07: S1-05 Ledger triggers. Configured `.HasTrigger(...)` annotations on `statement_lines`, `entries`, and `postings` in `Stage1ModelConfiguration`, added raw-SQL migration `LedgerTriggers` (`20261207105046_LedgerTriggers`) implementing `trg_statement_lines_immutable`, `trg_entries_post`, `trg_postings_lock`, and `trg_entries_delete`, and updated `docs/schema.md` and `docs/deviation.md`. Tests added (`TrueTally.Data.Tests`, 33 total passing on LocalDB): `LedgerTriggerTests` (unbalanced / <2 postings / direct posted insert / unpost rejection, posted postings lock on insert/update/delete, `statement_lines` immutability, derived replacement allowed only with matching `SESSION_CONTEXT(N'tt.replace_derived')` and blocked on manual entries, plus `Stage1Schema` → `LedgerTriggers` migration preserving row counts and posting sums) and updated `LocalDbMigrationRoundTripTests`. Next for him: review and commit `S1-05` changes.
 
 - 2026-12-07: S1-04 Stage 1 schema migration. Added Stage 1 EF Core entities (`AccountEntity`..`SettingEntity`), configurations (`Stage1ModelConfiguration`, `CheckSql`), seeds (`Stage1Seeds`: 3 clearing accounts, 30 categories, 2 counterparties, 3 counterparty rules, 5 settings), and `Stage1Schema` migration (`20261207104529_Stage1Schema`) with no stage-3/4 tables. With owner approval, widened `counterparty_rules.match_field` (`varchar(16)` → `varchar(24)`), `entries.kind` (`varchar(14)` → `varchar(20)`), and `labels.entry_kind` (`varchar(14)` → `varchar(20)`), updated `docs/schema.md`, and created `docs/deviation.md` to track deviations. Tests added (`TrueTally.Data.Tests`, 28 total passing on LocalDB): `Stage1SchemaTests` (table/seed checks, every unique key and check constraint violation, cascade delete on `label_splits`, restrict on other FKs) and updated `LocalDbMigrationRoundTripTests` (`InitialEmpty` → `Stage1Schema` → `0` → `Stage1Schema` round-trip). Next for him: review and commit `S1-03`/`S1-04` changes.
 - 2026-12-07: S1-03 Core ledger primitives. Added `LedgerConstants`, `Money` (strict two-decimal value type with API string parsing/formatting), `LedgerSignConventions` (D-052), `LineKey` (`account|date|amount|dir|ref|occurrence` canonical form + lowercase SHA-256), and `EntryBuilder` (balance checks, allowed kind/posting combinations, FX details) in `TrueTally.Core`. Tests added (`TrueTally.Core.Tests`, 43 passing): `MoneyTests`, `LedgerSignConventionsTests`, `LineKeyTests` (including occurrence index on identical rows), and `EntryBuilderTests`. Next for him: review and commit with `S1-04`.

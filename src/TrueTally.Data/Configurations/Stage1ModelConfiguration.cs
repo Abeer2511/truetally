@@ -169,6 +169,7 @@ internal static class Stage1ModelConfiguration
         {
             b.ToTable("statement_lines", t =>
             {
+                t.HasTrigger("trg_statement_lines_immutable");
                 t.HasCheckConstraint("CK_statement_lines_line_key_len", "LEN([line_key]) = 64");
                 t.HasCheckConstraint("CK_statement_lines_amount_positive", "[amount] > 0");
                 t.HasCheckConstraint("CK_statement_lines_direction", CheckSql.InList("direction", LineDirections.All));
@@ -248,6 +249,8 @@ internal static class Stage1ModelConfiguration
         {
             b.ToTable("entries", t =>
             {
+                t.HasTrigger("trg_entries_post");
+                t.HasTrigger("trg_entries_delete");
                 t.HasCheckConstraint("CK_entries_kind", CheckSql.InList("kind", EntryKinds.All));
                 t.HasCheckConstraint("CK_entries_origin", CheckSql.InList("origin", EntryOrigins.All));
                 t.HasCheckConstraint(
@@ -291,6 +294,7 @@ internal static class Stage1ModelConfiguration
         {
             b.ToTable("postings", t =>
             {
+                t.HasTrigger("trg_postings_lock");
                 t.HasCheckConstraint(
                     "CK_postings_target",
                     "([account_id] IS NOT NULL AND [category_id] IS NULL) OR ([account_id] IS NULL AND [category_id] IS NOT NULL)");

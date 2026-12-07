@@ -951,12 +951,18 @@ namespace TrueTally.Data.Migrations
 
                     b.ToTable("entries", "tt", t =>
                         {
+                            t.HasTrigger("trg_entries_delete");
+
+                            t.HasTrigger("trg_entries_post");
+
                             t.HasCheckConstraint("CK_entries_kind", "[kind] IN ('spend', 'income', 'transfer', 'card_payment', 'investment', 'refund', 'opening_balance', 'adjustment', 'unclassified')");
 
                             t.HasCheckConstraint("CK_entries_no_self_reverse", "[reverses_entry_id] IS NULL OR [reverses_entry_id] <> [id]");
 
                             t.HasCheckConstraint("CK_entries_origin", "[origin] IN ('derived', 'manual')");
                         });
+
+                    b.HasAnnotation("SqlServer:UseSqlOutputClause", false);
                 });
 
             modelBuilder.Entity("TrueTally.Data.Entities.JobEntity", b =>
@@ -1230,6 +1236,8 @@ namespace TrueTally.Data.Migrations
 
                     b.ToTable("postings", "tt", t =>
                         {
+                            t.HasTrigger("trg_postings_lock");
+
                             t.HasCheckConstraint("CK_postings_amount_nonzero", "[amount] <> 0");
 
                             t.HasCheckConstraint("CK_postings_bucket_override", "[bucket_override] IS NULL OR [bucket_override] IN ('need', 'want', 'none')");
@@ -1244,6 +1252,8 @@ namespace TrueTally.Data.Migrations
 
                             t.HasCheckConstraint("CK_postings_target", "([account_id] IS NOT NULL AND [category_id] IS NULL) OR ([account_id] IS NULL AND [category_id] IS NOT NULL)");
                         });
+
+                    b.HasAnnotation("SqlServer:UseSqlOutputClause", false);
                 });
 
             modelBuilder.Entity("TrueTally.Data.Entities.SettingEntity", b =>
@@ -1517,6 +1527,8 @@ namespace TrueTally.Data.Migrations
 
                     b.ToTable("statement_lines", "tt", t =>
                         {
+                            t.HasTrigger("trg_statement_lines_immutable");
+
                             t.HasCheckConstraint("CK_statement_lines_amount_positive", "[amount] > 0");
 
                             t.HasCheckConstraint("CK_statement_lines_channel", "[channel] IN ('upi', 'imps', 'neft', 'rtgs', 'ach', 'atm', 'card', 'rd', 'cheque', 'interest', 'charge', 'other')");
@@ -1531,6 +1543,8 @@ namespace TrueTally.Data.Migrations
 
                             t.HasCheckConstraint("CK_statement_lines_upi_kind", "[upi_kind] IS NULL OR [upi_kind] IN ('P2A', 'P2M', 'CR', 'DR')");
                         });
+
+                    b.HasAnnotation("SqlServer:UseSqlOutputClause", false);
                 });
 
             modelBuilder.Entity("TrueTally.Data.Entities.StatementLineSourceEntity", b =>

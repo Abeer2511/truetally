@@ -68,7 +68,7 @@ Goal: an empty but real app. It runs as the service, is locked by the passphrase
 
   Done when the migration applies to LocalDB and Data tests check each unique key and check constraint by trying to violate it.
 
-- [ ] **S1-05 Ledger triggers.** Owner: agent. Depends: S1-04.
+- [x] **S1-05 Ledger triggers.** Owner: agent. Depends: S1-04.
   - The three triggers in `docs/schema.md`, in a migration as raw SQL:
     - sum-to-zero when an entry is posted;
     - posted postings cannot change;

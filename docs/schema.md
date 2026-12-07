@@ -98,7 +98,7 @@ One row per account per statement.
 Unique: (`account_id`, `document_id`). Coverage for an account is the latest `period_end` among committed documents.
 
 ### `statement_lines`
-Layer 2 (D-053). Immutable: an `INSTEAD OF UPDATE` trigger raises an error. Rows are deleted only by "undo import" when no document still contributes them.
+Layer 2 (D-053). Immutable: an `INSTEAD OF UPDATE` trigger (`trg_statement_lines_immutable`) raises an error. Rows are deleted only by "undo import" when no document still contributes them.
 
 | Column | Type | Notes |
 |---|---|---|
@@ -156,7 +156,7 @@ Ledger events (D-051).
 | posted_at | datetimeoffset(3) null | |
 
 **Triggers** (written as raw SQL in the S1-05 migration):
-1. `trg_entries_post` (AFTER UPDATE): for any row whose `posted` changes 0 → 1, `THROW` unless its postings number at least 2 and `SUM(amount) = 0`. Also `THROW` if `posted` changes 1 → 0.
+1. `trg_entries_post` (AFTER INSERT, UPDATE): reject `INSERT` with `posted = 1`; for any row whose `posted` changes 0 → 1, `THROW` unless its postings number at least 2 and `SUM(amount) = 0`. Also `THROW` if `posted` changes 1 → 0.
 2. `trg_postings_lock` (AFTER INSERT, UPDATE, DELETE on `postings`): `THROW` if the parent entry has `posted = 1`, unless the session context key `tt.replace_derived` equals the entry id being deleted (set only by the deriver when replacing a derived entry as a whole, D-055).
 3. `trg_entries_delete` (INSTEAD OF DELETE): allow only `origin = 'derived'` rows, and only with the same session-context key; delete postings first.
 

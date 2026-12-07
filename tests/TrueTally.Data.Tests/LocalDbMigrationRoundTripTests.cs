@@ -25,6 +25,7 @@ public sealed class LocalDbMigrationRoundTripTests(LocalDbDatabaseFixture fixtur
 
         applied.ShouldContain(m => m.EndsWith("_InitialEmpty", StringComparison.Ordinal));
         applied.ShouldContain(m => m.EndsWith("_Stage1Schema", StringComparison.Ordinal));
+        applied.ShouldContain(m => m.EndsWith("_LedgerTriggers", StringComparison.Ordinal));
         pending.ShouldBeEmpty();
     }
 
@@ -40,6 +41,7 @@ public sealed class LocalDbMigrationRoundTripTests(LocalDbDatabaseFixture fixtur
             var allMigrations = db.Database.GetMigrations().ToList();
             var initialEmpty = allMigrations.Single(m => m.EndsWith("_InitialEmpty", StringComparison.Ordinal));
             var stage1 = allMigrations.Single(m => m.EndsWith("_Stage1Schema", StringComparison.Ordinal));
+            var triggers = allMigrations.Single(m => m.EndsWith("_LedgerTriggers", StringComparison.Ordinal));
 
             await migrator.MigrateAsync(initialEmpty);
             (await db.Database.GetAppliedMigrationsAsync()).ShouldBe([initialEmpty]);
@@ -49,11 +51,14 @@ public sealed class LocalDbMigrationRoundTripTests(LocalDbDatabaseFixture fixtur
             (await db.Accounts.CountAsync()).ShouldBe(3);
             (await db.Categories.CountAsync()).ShouldBe(30);
 
+            await migrator.MigrateAsync(triggers);
+            (await db.Database.GetAppliedMigrationsAsync()).ShouldBe([initialEmpty, stage1, triggers]);
+
             await migrator.MigrateAsync("0");
             (await db.Database.GetAppliedMigrationsAsync()).ShouldBeEmpty();
 
             await migrator.MigrateAsync();
-            (await db.Database.GetAppliedMigrationsAsync()).ShouldBe([initialEmpty, stage1]);
+            (await db.Database.GetAppliedMigrationsAsync()).ShouldBe([initialEmpty, stage1, triggers]);
         }
         finally
         {
