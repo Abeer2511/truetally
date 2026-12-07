@@ -73,7 +73,7 @@ public sealed class InMemoryTestKeyProtector : IKeyProtector
 }
 
 [SupportedOSPlatform("windows")]
-public sealed partial class DpapiKeyProtector : IKeyProtector
+public sealed class DpapiKeyProtector : IKeyProtector
 {
     private const int CryptProtectUiForbidden = 0x1;
 
@@ -97,85 +97,82 @@ public sealed partial class DpapiKeyProtector : IKeyProtector
         return CryptProtectOrUnprotect(protect: false, ciphertext, purpose);
     }
 
-    private static unsafe byte[] CryptProtectOrUnprotect(
+    private static byte[] CryptProtectOrUnprotect(
         bool protect,
         ReadOnlySpan<byte> input,
         string? purpose)
     {
         var entropyBytes = purpose is null ? [] : SHA256.HashData(Encoding.UTF8.GetBytes(purpose));
-        byte[] inputCopy = input.ToArray();
+        var inputCopy = input.ToArray();
+        var inputHandle = inputCopy.Length > 0 ? GCHandle.Alloc(inputCopy, GCHandleType.Pinned) : default;
+        var entropyHandle = entropyBytes.Length > 0 ? GCHandle.Alloc(entropyBytes, GCHandleType.Pinned) : default;
 
         try
         {
-            fixed (byte* pInput = inputCopy)
-            fixed (byte* pEntropy = entropyBytes)
+            var dataIn = new DataBlob
             {
-                var dataIn = new DataBlob
-                {
-                    cbData = (uint)inputCopy.Length,
-                    pbData = inputCopy.Length == 0 ? nint.Zero : (nint)pInput,
-                };
+                cbData = (uint)inputCopy.Length,
+                pbData = inputHandle.IsAllocated ? inputHandle.AddrOfPinnedObject() : nint.Zero,
+            };
 
-                var entropy = new DataBlob
-                {
-                    cbData = (uint)entropyBytes.Length,
-                    pbData = entropyBytes.Length == 0 ? nint.Zero : (nint)pEntropy,
-                };
+            var entropy = new DataBlob
+            {
+                cbData = (uint)entropyBytes.Length,
+                pbData = entropyHandle.IsAllocated ? entropyHandle.AddrOfPinnedObject() : nint.Zero,
+            };
 
-                DataBlob dataOut = default;
-                var ok = protect
-                    ? NativeMethods.CryptProtectData(
-                        ref dataIn,
-                        null,
-                        entropyBytes.Length > 0 ? ref entropy : ref NullBlob(),
-                        nint.Zero,
-                        nint.Zero,
-                        CryptProtectUiForbidden,
-                        out dataOut)
-                    : NativeMethods.CryptUnprotectData(
-                        ref dataIn,
-                        nint.Zero,
-                        entropyBytes.Length > 0 ? ref entropy : ref NullBlob(),
-                        nint.Zero,
-                        nint.Zero,
-                        CryptProtectUiForbidden,
-                        out dataOut);
+            DataBlob dataOut;
+            var ok = protect
+                ? (entropyHandle.IsAllocated
+                    ? NativeMethods.CryptProtectData(ref dataIn, null, ref entropy, nint.Zero, nint.Zero, CryptProtectUiForbidden, out dataOut)
+                    : NativeMethods.CryptProtectData(ref dataIn, null, nint.Zero, nint.Zero, nint.Zero, CryptProtectUiForbidden, out dataOut))
+                : (entropyHandle.IsAllocated
+                    ? NativeMethods.CryptUnprotectData(ref dataIn, nint.Zero, ref entropy, nint.Zero, nint.Zero, CryptProtectUiForbidden, out dataOut)
+                    : NativeMethods.CryptUnprotectData(ref dataIn, nint.Zero, nint.Zero, nint.Zero, nint.Zero, CryptProtectUiForbidden, out dataOut));
 
-                if (!ok)
+            if (!ok)
+            {
+                throw new CryptographicException(Marshal.GetLastWin32Error());
+            }
+
+            try
+            {
+                var result = new byte[dataOut.cbData];
+                if (dataOut.cbData > 0)
                 {
-                    var win32 = Marshal.GetLastWin32Error();
-                    throw new CryptographicException(win32);
+                    Marshal.Copy(dataOut.pbData, result, 0, (int)dataOut.cbData);
                 }
 
-                try
+                return result;
+            }
+            finally
+            {
+                if (dataOut.pbData != nint.Zero)
                 {
-                    var result = new byte[dataOut.cbData];
                     if (dataOut.cbData > 0)
                     {
-                        Marshal.Copy(dataOut.pbData, result, 0, (int)dataOut.cbData);
+                        var zeros = new byte[dataOut.cbData];
+                        Marshal.Copy(zeros, 0, dataOut.pbData, (int)dataOut.cbData);
                     }
 
-                    return result;
-                }
-                finally
-                {
-                    if (dataOut.pbData != nint.Zero)
-                    {
-                        NativeMethods.ZeroMemory(dataOut.pbData, dataOut.cbData);
-                        Marshal.FreeHGlobal(dataOut.pbData); // Wait: CryptProtectData uses LocalAlloc; LocalFree below!
-                    }
+                    NativeMethods.LocalFree(dataOut.pbData);
                 }
             }
         }
         finally
         {
+            if (inputHandle.IsAllocated)
+            {
+                inputHandle.Free();
+            }
+
+            if (entropyHandle.IsAllocated)
+            {
+                entropyHandle.Free();
+            }
+
             CryptographicOperations.ZeroMemory(inputCopy);
         }
-    }
-
-    private static ref DataBlob NullBlob()
-    {
-        return ref System.Runtime.CompilerServices.Unsafe.NullRef<DataBlob>();
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -185,7 +182,7 @@ public sealed partial class DpapiKeyProtector : IKeyProtector
         public nint pbData;
     }
 
-    private static partial class NativeMethods
+    private static class NativeMethods
     {
         [DllImport("crypt32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
         [return: MarshalAs(UnmanagedType.Bool)]
@@ -193,6 +190,17 @@ public sealed partial class DpapiKeyProtector : IKeyProtector
             ref DataBlob pDataIn,
             string? szDataDescr,
             ref DataBlob pOptionalEntropy,
+            nint pvReserved,
+            nint pPromptStruct,
+            int dwFlags,
+            out DataBlob pDataOut);
+
+        [DllImport("crypt32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        internal static extern bool CryptProtectData(
+            ref DataBlob pDataIn,
+            string? szDataDescr,
+            nint pOptionalEntropy,
             nint pvReserved,
             nint pPromptStruct,
             int dwFlags,
@@ -209,15 +217,18 @@ public sealed partial class DpapiKeyProtector : IKeyProtector
             int dwFlags,
             out DataBlob pDataOut);
 
+        [DllImport("crypt32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        internal static extern bool CryptUnprotectData(
+            ref DataBlob pDataIn,
+            nint ppszDataDescr,
+            nint pOptionalEntropy,
+            nint pvReserved,
+            nint pPromptStruct,
+            int dwFlags,
+            out DataBlob pDataOut);
+
         [DllImport("kernel32.dll", SetLastError = true)]
         internal static extern nint LocalFree(nint hMem);
-
-        internal static unsafe void ZeroMemory(nint ptr, uint size)
-        {
-            if (ptr != nint.Zero && size > 0)
-            {
-                new Span<byte>((void*)ptr, (int)size).Clear();
-            }
-        }
     }
 }

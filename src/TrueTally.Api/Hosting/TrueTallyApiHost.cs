@@ -90,6 +90,7 @@ public static class TrueTallyApiHost
         hostOptions?.ConfigureServices?.Invoke(builder.Services, builder.Configuration);
 
         var app = builder.Build();
+        _ = app.Services.GetRequiredService<DataKeyStore>().GetOrCreateDataKey();
         ConfigureLifetimeLogging(app);
         ConfigurePipeline(app, hostOptions);
 
@@ -141,11 +142,20 @@ public static class TrueTallyApiHost
     {
         services.TryAddSingleton(hostOptions?.TimeProvider ?? TimeProvider.System);
         services.TryAddSingleton(hostOptions?.ConsolePrompt ?? new SystemConsolePrompt());
+        services.TryAddSingleton<IKeyProtector>(_ => hostOptions?.KeyProtector ?? CreateDefaultKeyProtector());
 
         var keysDirectory = TrueTallyPaths.ResolveKeysDirectory(configuration);
+        var documentsDirectory = TrueTallyPaths.ResolveDocumentsDirectory(configuration);
         services.TryAddSingleton(sp => new UnlockPassphraseStore(
             keysDirectory,
             sp.GetRequiredService<TimeProvider>()));
+        services.TryAddSingleton(sp => new DataKeyStore(
+            keysDirectory,
+            sp.GetRequiredService<IKeyProtector>(),
+            sp.GetRequiredService<TimeProvider>()));
+        services.TryAddSingleton(sp => new EncryptedDocumentStore(
+            documentsDirectory,
+            sp.GetRequiredService<DataKeyStore>()));
 
         var connectionString = configuration.GetConnectionString("Default");
         if (!string.IsNullOrWhiteSpace(connectionString))
@@ -174,7 +184,14 @@ public static class TrueTallyApiHost
         services.TryAddSingleton<SessionService>();
 
         services.TryAddEnumerable(ServiceDescriptor.Singleton<ITrueTallyTask, SetPassphraseTask>());
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<ITrueTallyTask, CreateRecoveryKeyTask>());
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<ITrueTallyTask, RecoverKeyTask>());
     }
+
+    private static IKeyProtector CreateDefaultKeyProtector() =>
+        OperatingSystem.IsWindows()
+            ? new DpapiKeyProtector()
+            : throw new PlatformNotSupportedException("Default DPAPI key protector requires Windows.");
 
     private static async Task<int> RunTaskModeAsync(
         ParsedTaskCommand parsedTask,

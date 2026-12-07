@@ -122,7 +122,7 @@ Goal: an empty but real app. It runs as the service, is locked by the passphrase
 
   Done when tests cover success, failure, retry and stale reset, all with a fake clock.
 
-- [ ] **S1-12 Keys and the document store.** Owner: agent. Depends: S1-01.
+- [x] **S1-12 Keys and the document store.** Owner: agent. Depends: S1-01.
   - `TrueTally.Security`: an `IKeyProtector` with a DPAPI (CurrentUser) implementation and a test double.
   - The data key is created on first run and stored protected in `keys/`.
   - Document store: AES-256-GCM per file, named by the plaintext SHA-256.
