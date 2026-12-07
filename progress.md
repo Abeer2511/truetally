@@ -1,0 +1,26 @@
+# Progress
+
+Status only. Decisions live in `docs/decisions.md`; tasks live in `docs/implementation-plan.md`.
+
+## Current
+
+- **Stage:** design complete for stages 1–3; no code yet.
+- **Next agent task:** S1-01 Scaffold the repository.
+- **Blocked:** S1-18 and S2-11 wait for DS-01 (`docs/design-system.md`).
+
+## Open checks (him)
+
+| Check | Needed by | Result |
+|---|---|---|
+| Windows edition (Home or Pro) and disk encryption state (runbooks §1) | S1-16 | — |
+| SQL Server Express and LocalDB major versions match (runbooks §1, D-014) | S1-16 | — |
+| PdfPig opens SBI's encrypted PDF (runbooks §13.1) | S2-02 | — |
+| Browser download into the write-only inbox works (runbooks §12) | S3-12 | — |
+| Disaster recovery drill on a spare user or VM (runbooks §15) | before stage 5 | — |
+| Review the Proposed decisions in `docs/decisions.md` and the seed categories in `docs/schema.md` | S1-04 | — |
+
+## Log
+
+Newest first. One entry per finished task: date, task ID, what changed, tests added, anything he must do.
+
+- 2026-12-07: design session. Added decisions.md, schema.md, architecture.md, api/openapi.yaml, runbooks.md, implementation-plan.md and AGENTS.md.
