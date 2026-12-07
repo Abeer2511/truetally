@@ -182,18 +182,18 @@ public sealed partial class JobRunner : BackgroundService
         }
     }
 
-    [LoggerMessage(Level = LogLevel.Information, Message = "Event {EventCode} reset {ResetCount} stale jobs")]
+    [LoggerMessage(EventId = 1, Level = LogLevel.Information, Message = "Event {EventCode} reset {ResetCount} stale jobs")]
     private static partial void LogStaleReset(ILogger logger, string eventCode, int resetCount);
 
-    [LoggerMessage(Level = LogLevel.Information, Message = "Event {EventCode} job {JobId} kind {Kind}")]
+    [LoggerMessage(EventId = 2, Level = LogLevel.Information, Message = "Event {EventCode} job {JobId} kind {Kind}")]
     private static partial void LogJobStarted(ILogger logger, string eventCode, int jobId, string kind);
 
-    [LoggerMessage(Level = LogLevel.Information, Message = "Event {EventCode} job {JobId} kind {Kind}")]
+    [LoggerMessage(EventId = 3, Level = LogLevel.Information, Message = "Event {EventCode} job {JobId} kind {Kind}")]
     private static partial void LogJobCompleted(ILogger logger, string eventCode, int jobId, string kind);
 
-    [LoggerMessage(Level = LogLevel.Warning, Message = "Event {EventCode} job {JobId} kind {Kind} error {ErrorCode}")]
+    [LoggerMessage(EventId = 4, Level = LogLevel.Warning, Message = "Event {EventCode} job {JobId} kind {Kind} error {ErrorCode}")]
     private static partial void LogJobFailed(ILogger logger, string eventCode, int jobId, string kind, string errorCode);
 
-    [LoggerMessage(Level = LogLevel.Error, Message = "Event {EventCode} error {ErrorType}")]
+    [LoggerMessage(EventId = 5, Level = LogLevel.Error, Message = "Event {EventCode} error {ErrorType}")]
     private static partial void LogPollError(ILogger logger, string eventCode, string errorType);
 }

@@ -1,10 +1,13 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.OpenApi;
 using Shouldly;
 using TrueTally.Api.Tests.Logging;
 using TrueTally.Api.Tests.TestSupport;
+using TrueTally.Core;
 
 namespace TrueTally.Api.Tests.Contract;
 
@@ -268,6 +271,47 @@ public sealed class OpenApiContractTests
                         defaultBucket = "want",
                         appliesFrom = (string?)null,
                     });
+                },
+            ],
+            ["listJobs"] =
+            [
+                async () =>
+                {
+                    await harness.UnlockAsync();
+                    return await harness.Client.GetAsync("/api/jobs");
+                },
+            ],
+            ["getJob"] =
+            [
+                async () =>
+                {
+                    await harness.UnlockAsync();
+                    var jobStore = harness.Services.GetRequiredService<IJobStore>();
+                    var jobId = await jobStore.EnqueueAsync(JobKinds.Backup, null, DateTimeOffset.UtcNow, CancellationToken.None);
+                    return await harness.Client.GetAsync($"/api/jobs/{jobId}");
+                },
+                async () =>
+                {
+                    await harness.UnlockAsync();
+                    return await harness.Client.GetAsync("/api/jobs/999999");
+                },
+            ],
+            ["retryJob"] =
+            [
+                async () =>
+                {
+                    await harness.UnlockAsync();
+                    var jobStore = harness.Services.GetRequiredService<IJobStore>();
+                    var jobId = await jobStore.EnqueueAsync(JobKinds.Backup, null, DateTimeOffset.UtcNow, CancellationToken.None);
+                    await jobStore.MarkFailedAsync(jobId, "test_error", null, DateTimeOffset.UtcNow, CancellationToken.None);
+                    return await harness.Client.PostAsync($"/api/jobs/{jobId}/retry", content: null);
+                },
+                async () =>
+                {
+                    await harness.UnlockAsync();
+                    var jobStore = harness.Services.GetRequiredService<IJobStore>();
+                    var jobId = await jobStore.EnqueueAsync(JobKinds.Backup, null, DateTimeOffset.UtcNow, CancellationToken.None);
+                    return await harness.Client.PostAsync($"/api/jobs/{jobId}/retry", content: null);
                 },
             ],
             ["lock"] =

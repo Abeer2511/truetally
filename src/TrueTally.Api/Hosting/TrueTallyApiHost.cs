@@ -13,6 +13,8 @@ using TrueTally.Api.Logging;
 using TrueTally.Api.Tasks;
 using TrueTally.Core;
 using TrueTally.Data;
+using TrueTally.Data.Jobs;
+using TrueTally.Jobs;
 using TrueTally.Security;
 
 namespace TrueTally.Api.Hosting;
@@ -158,6 +160,12 @@ public static class TrueTallyApiHost
                 options.UseSqlServer(connectionString));
             services.AddScoped(static sp =>
                 sp.GetRequiredService<IDbContextFactory<TrueTallyDbContext>>().CreateDbContext());
+            services.TryAddSingleton<IJobStore, EfJobStore>();
+            services.TryAddSingleton<JobRunner>();
+            if (hostOptions?.RunBackgroundWorkers ?? true)
+            {
+                services.AddHostedService(static sp => sp.GetRequiredService<JobRunner>());
+            }
         }
 
         services.TryAddSingleton<DatabaseIdleTimeoutProvider>();
@@ -368,6 +376,7 @@ public static class TrueTallyApiHost
         app.MapSettingsEndpoints();
         app.MapAccountEndpoints();
         app.MapCategoryEndpoints();
+        app.MapJobEndpoints();
         app.MapGet("/api/health/live", static () => Results.Ok(new LivenessResponse("ok")));
 
         hostOptions?.ConfigureAdditionalEndpoints?.Invoke(app);

@@ -64,6 +64,7 @@ public sealed class ApiTestHostHarness : IAsyncDisposable
         IConsolePrompt? consolePrompt = null,
         string? webRootPath = null,
         string? existingTempRoot = null,
+        bool runBackgroundWorkers = false,
         Action<IServiceCollection, IConfiguration>? configureServices = null,
         Action<IEndpointRouteBuilder>? configureEndpoints = null)
     {
@@ -87,6 +88,7 @@ public sealed class ApiTestHostHarness : IAsyncDisposable
             WebRootPathOverride = webRootPath,
             TimeProvider = timeProvider,
             ConsolePrompt = consolePrompt,
+            RunBackgroundWorkers = runBackgroundWorkers,
             ConfigureServices = configureServices,
             ConfigureAdditionalEndpoints = configureEndpoints,
         };

@@ -22,6 +22,8 @@ public sealed class TrueTallyHostOptions
 
     public IConsolePrompt? ConsolePrompt { get; init; }
 
+    public bool RunBackgroundWorkers { get; init; } = true;
+
     public Action<IServiceCollection, IConfiguration>? ConfigureServices { get; init; }
 
     public Action<IEndpointRouteBuilder>? ConfigureAdditionalEndpoints { get; init; }

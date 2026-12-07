@@ -15,11 +15,6 @@ public static class ContractPending
         "listBackups",
         "startBackup",
 
-        // S1-11: jobs
-        "listJobs",
-        "getJob",
-        "retryJob",
-
         // Stage 2+: documents, document passwords, lines, labels, entries, counterparties, transfers, months, analytics
         "listDocuments",
         "uploadDocuments",

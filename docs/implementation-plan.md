@@ -116,7 +116,7 @@ Goal: an empty but real app. It runs as the service, is locked by the passphrase
 
   Done when the operations are removed from `ContractPending.cs` and API tests check the ledger effect of an opening balance.
 
-- [ ] **S1-11 Job runner.** Owner: agent. Depends: S1-05.
+- [x] **S1-11 Job runner.** Owner: agent. Depends: S1-05.
   - `JobRunner` as in architecture §5: polling, heartbeat, stale reset on start, handler registry by kind, failure with `error_code`.
   - Endpoints `listJobs`, `getJob` and `retryJob`.
 
