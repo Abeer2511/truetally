@@ -1,12 +1,3 @@
-using Serilog;
-using TrueTally.Api.Logging;
+using TrueTally.Api.Hosting;
 
-var builder = WebApplication.CreateBuilder(args);
-
-var logDirectory = TrueTallyLogging.ResolveLogDirectory(builder.Configuration);
-builder.Logging.ClearProviders();
-builder.Host.UseSerilog((_, configuration) =>
-    TrueTallyLogging.Configure(configuration, logDirectory));
-
-var app = builder.Build();
-app.Run();
+return await TrueTallyApiHost.RunAsync(args);

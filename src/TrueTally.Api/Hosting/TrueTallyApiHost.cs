@@ -1,0 +1,334 @@
+using System.Globalization;
+using System.Net;
+using System.Text.Json.Serialization;
+using Microsoft.AspNetCore.Diagnostics;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Hosting.WindowsServices;
+using Serilog;
+using TrueTally.Api.Http;
+using TrueTally.Api.Logging;
+using TrueTally.Core;
+
+namespace TrueTally.Api.Hosting;
+
+public sealed record LivenessResponse(
+    [property: JsonPropertyName("status")] string Status);
+
+public static class TrueTallyApiHost
+{
+    public const int DevelopmentDefaultPort = 5080;
+    public const int ProductionDefaultPort = 7410;
+
+    public static async Task<int> RunAsync(
+        string[] args,
+        TrueTallyHostOptions? hostOptions = null,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(args);
+
+        var parsedTask = TaskCommandParser.Parse(args);
+        if (parsedTask.IsTaskMode)
+        {
+            return await RunTaskModeAsync(parsedTask, hostOptions, cancellationToken).ConfigureAwait(false);
+        }
+
+        await using var app = BuildWebApplication(args, hostOptions);
+        await app.RunAsync(cancellationToken).ConfigureAwait(false);
+        return 0;
+    }
+
+    public static WebApplication BuildWebApplication(
+        string[] args,
+        TrueTallyHostOptions? hostOptions = null)
+    {
+        ArgumentNullException.ThrowIfNull(args);
+
+        var contentRoot = hostOptions?.ContentRootPath
+            ?? (WindowsServiceHelpers.IsWindowsService() ? AppContext.BaseDirectory : null);
+
+        var webOptions = new WebApplicationOptions
+        {
+            Args = args,
+            ApplicationName = typeof(TrueTallyApiHost).Assembly.GetName().Name,
+            EnvironmentName = hostOptions?.EnvironmentName,
+            ContentRootPath = contentRoot,
+            WebRootPath = hostOptions?.WebRootPathOverride,
+        };
+
+        var builder = WebApplication.CreateBuilder(webOptions);
+        builder.Host.UseWindowsService(static options =>
+        {
+            options.ServiceName = "TrueTally";
+        });
+
+        var logDirectory = TrueTallyLogging.ResolveLogDirectory(builder.Configuration);
+        builder.Logging.ClearProviders();
+        builder.Host.UseSerilog((_, configuration) =>
+            TrueTallyLogging.Configure(configuration, logDirectory, hostOptions?.AdditionalLogSink));
+
+        var port = ResolvePort(builder.Configuration, builder.Environment, hostOptions?.PortOverride);
+        builder.WebHost.UseUrls($"http://{IPAddress.Loopback}:{port}");
+        builder.WebHost.ConfigureKestrel(static kestrel =>
+        {
+            kestrel.AddServerHeader = false;
+        });
+
+        RegisterCommonServices(builder.Services);
+        builder.Services.TryAddEnumerable(
+            ServiceDescriptor.Singleton<IProblemDetailsWriter, TrueTallyProblemDetailsWriter>());
+        builder.Services.AddProblemDetails();
+
+        hostOptions?.ConfigureServices?.Invoke(builder.Services, builder.Configuration);
+
+        var app = builder.Build();
+        ConfigureLifetimeLogging(app);
+        ConfigurePipeline(app, hostOptions);
+
+        return app;
+    }
+
+    public static int ResolvePort(
+        IConfiguration configuration,
+        IHostEnvironment environment,
+        int? portOverride = null)
+    {
+        ArgumentNullException.ThrowIfNull(configuration);
+        ArgumentNullException.ThrowIfNull(environment);
+
+        if (portOverride is int forcedPort)
+        {
+            if (forcedPort is < 0 or > 65535)
+            {
+                throw new ArgumentOutOfRangeException(
+                    nameof(portOverride),
+                    forcedPort,
+                    "Port must be between 0 and 65535.");
+            }
+
+            return forcedPort;
+        }
+
+        var configured = configuration["TrueTally:Port"];
+        if (!string.IsNullOrWhiteSpace(configured))
+        {
+            if (!int.TryParse(configured, NumberStyles.None, CultureInfo.InvariantCulture, out var parsed)
+                || parsed is < 0 or > 65535)
+            {
+                throw new InvalidOperationException(
+                    "Configuration value 'TrueTally:Port' must be an integer between 0 and 65535.");
+            }
+
+            return parsed;
+        }
+
+        return environment.IsDevelopment() ? DevelopmentDefaultPort : ProductionDefaultPort;
+    }
+
+    private static void RegisterCommonServices(IServiceCollection services)
+    {
+        services.TryAddSingleton(TimeProvider.System);
+    }
+
+    private static async Task<int> RunTaskModeAsync(
+        ParsedTaskCommand parsedTask,
+        TrueTallyHostOptions? hostOptions,
+        CancellationToken cancellationToken)
+    {
+        var contentRoot = hostOptions?.ContentRootPath
+            ?? (WindowsServiceHelpers.IsWindowsService() ? AppContext.BaseDirectory : null);
+
+        var settings = new HostApplicationBuilderSettings
+        {
+            Args = parsedTask.HostArguments,
+            ApplicationName = typeof(TrueTallyApiHost).Assembly.GetName().Name,
+            EnvironmentName = hostOptions?.EnvironmentName,
+            ContentRootPath = contentRoot,
+        };
+
+        var builder = Host.CreateApplicationBuilder(settings);
+        var logDirectory = TrueTallyLogging.ResolveLogDirectory(builder.Configuration);
+        var serilogLogger = TrueTallyLogging.CreateLogger(logDirectory, hostOptions?.AdditionalLogSink);
+
+        builder.Logging.ClearProviders();
+        builder.Logging.AddSerilog(serilogLogger, dispose: true);
+        builder.Services.AddSingleton<Serilog.ILogger>(serilogLogger);
+
+        RegisterCommonServices(builder.Services);
+        hostOptions?.ConfigureServices?.Invoke(builder.Services, builder.Configuration);
+
+        using var host = builder.Build();
+        var logger = host.Services.GetRequiredService<Serilog.ILogger>();
+
+        if (!parsedTask.IsValid || string.IsNullOrWhiteSpace(parsedTask.TaskName))
+        {
+            logger.Warning("Event {EventCode} reason {Reason}", LogEvents.HostTaskFailed, "missing_task_name");
+            await Console.Error.WriteLineAsync("Missing or invalid --task name.").ConfigureAwait(false);
+            return 1;
+        }
+
+        var tasks = host.Services.GetServices<ITrueTallyTask>();
+        var task = tasks.FirstOrDefault(
+            t => t.Name.Equals(parsedTask.TaskName, StringComparison.OrdinalIgnoreCase));
+
+        if (task is null)
+        {
+            logger.Warning("Event {EventCode} reason {Reason}", LogEvents.HostTaskFailed, "unknown_task");
+            await Console.Error.WriteLineAsync("Unknown task.").ConfigureAwait(false);
+            return 1;
+        }
+
+        logger.Information("Event {EventCode} task {TaskName}", LogEvents.HostTaskStarted, task.Name);
+
+        try
+        {
+            var exitCode = await task.ExecuteAsync(parsedTask.TaskArguments, cancellationToken).ConfigureAwait(false);
+            if (exitCode == 0)
+            {
+                logger.Information(
+                    "Event {EventCode} task {TaskName} exitCode {ExitCode}",
+                    LogEvents.HostTaskCompleted,
+                    task.Name,
+                    exitCode);
+            }
+            else
+            {
+                logger.Warning(
+                    "Event {EventCode} task {TaskName} exitCode {ExitCode}",
+                    LogEvents.HostTaskFailed,
+                    task.Name,
+                    exitCode);
+            }
+
+            return exitCode;
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            logger.Warning("Event {EventCode} task {TaskName} reason {Reason}", LogEvents.HostTaskFailed, task.Name, "cancelled");
+            return 1;
+        }
+        catch (Exception ex)
+        {
+            logger.Error(
+                "Event {EventCode} task {TaskName} error {ErrorType}",
+                LogEvents.HostTaskFailed,
+                task.Name,
+                ex.GetType().Name);
+            await Console.Error.WriteLineAsync($"Task '{task.Name}' failed ({ex.GetType().Name}).").ConfigureAwait(false);
+            return 1;
+        }
+    }
+
+    private static void ConfigureLifetimeLogging(WebApplication app)
+    {
+        var logger = app.Services.GetRequiredService<Serilog.ILogger>();
+        var environmentName = app.Environment.EnvironmentName;
+
+        app.Lifetime.ApplicationStarted.Register(() =>
+            logger.Information("Event {EventCode} environment {Environment}", LogEvents.HostStarted, environmentName));
+
+        app.Lifetime.ApplicationStopped.Register(() =>
+            logger.Information("Event {EventCode}", LogEvents.HostStopped));
+    }
+
+    private static void ConfigurePipeline(WebApplication app, TrueTallyHostOptions? hostOptions)
+    {
+        // Guarantee Cache-Control: no-store on every /api response, including early 400/500 errors.
+        app.UseMiddleware<ApiNoStoreMiddleware>();
+
+        // Capture unhandled exceptions without logging raw exception messages or stack data (D-063).
+        app.Use(async (context, next) =>
+        {
+            try
+            {
+                await next(context).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                var logger = context.RequestServices.GetRequiredService<Serilog.ILogger>();
+                logger.Error("Event {EventCode} error {ErrorType}", LogEvents.HttpUnhandledError, ex.GetType().Name);
+
+                if (context.Response.HasStarted)
+                {
+                    return;
+                }
+
+                context.Response.Clear();
+                if (IsApiPath(context.Request.Path))
+                {
+                    context.Response.Headers.CacheControl = "no-store";
+                    await TrueTallyProblem.WriteAsync(
+                        context,
+                        StatusCodes.Status500InternalServerError,
+                        code: "internal_error",
+                        title: "Internal server error",
+                        cancellationToken: context.RequestAborted).ConfigureAwait(false);
+                }
+                else
+                {
+                    context.Response.StatusCode = StatusCodes.Status500InternalServerError;
+                }
+            }
+        });
+
+        app.UseMiddleware<HostHeaderFilterMiddleware>();
+
+        app.UseStatusCodePages(async (StatusCodeContext statusContext) =>
+        {
+            var httpContext = statusContext.HttpContext;
+            if (!IsApiPath(httpContext.Request.Path) || httpContext.Response.HasStarted)
+            {
+                return;
+            }
+
+            var status = httpContext.Response.StatusCode;
+            if (status >= 400)
+            {
+                await TrueTallyProblem.WriteAsync(
+                    httpContext,
+                    status,
+                    code: TrueTallyProblem.CodeForStatus(status),
+                    cancellationToken: httpContext.RequestAborted).ConfigureAwait(false);
+            }
+        });
+
+        app.UseWhen(
+            static context => !IsApiPath(context.Request.Path),
+            static spaBranch =>
+            {
+                spaBranch.UseDefaultFiles();
+                spaBranch.UseStaticFiles();
+                spaBranch.Use(async (context, next) =>
+                {
+                    await next(context).ConfigureAwait(false);
+
+                    if (!context.Response.HasStarted
+                        && context.Response.StatusCode == StatusCodes.Status404NotFound
+                        && context.GetEndpoint() is null
+                        && (HttpMethods.IsGet(context.Request.Method) || HttpMethods.IsHead(context.Request.Method))
+                        && !Path.HasExtension(context.Request.Path.Value))
+                    {
+                        var env = context.RequestServices.GetRequiredService<IWebHostEnvironment>();
+                        var indexFile = env.WebRootFileProvider.GetFileInfo("index.html");
+                        if (indexFile.Exists)
+                        {
+                            context.Response.StatusCode = StatusCodes.Status200OK;
+                            context.Response.ContentType = "text/html; charset=utf-8";
+                            context.Response.ContentLength = indexFile.Length;
+                            if (HttpMethods.IsGet(context.Request.Method))
+                            {
+                                await using var stream = indexFile.CreateReadStream();
+                                await stream.CopyToAsync(context.Response.Body, context.RequestAborted).ConfigureAwait(false);
+                            }
+                        }
+                    }
+                });
+            });
+
+        app.MapGet("/api/health/live", static () => Results.Ok(new LivenessResponse("ok")));
+
+        hostOptions?.ConfigureAdditionalEndpoints?.Invoke(app);
+    }
+
+    private static bool IsApiPath(PathString path) =>
+        path.StartsWithSegments("/api", StringComparison.OrdinalIgnoreCase);
+}

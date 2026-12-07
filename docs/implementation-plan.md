@@ -84,7 +84,7 @@ Goal: an empty but real app. It runs as the service, is locked by the passphrase
 
   Done when a test that deliberately logs a fake VPA fails the scan, and the normal test run passes it.
 
-- [ ] **S1-07 API host basics.** Owner: agent. Depends: S1-01, S1-06.
+- [x] **S1-07 API host basics.** Owner: agent. Depends: S1-01, S1-06.
   - In `TrueTally.Api`: bind to `127.0.0.1`, with ports from configuration (dev 5080, Production 7410).
   - Host-header filter (D-032), `Cache-Control: no-store` on all `/api`, RFC 9457 problem+json with `code`.
   - Static files from `wwwroot` with an SPA fallback. `UseWindowsService()`.
