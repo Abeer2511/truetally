@@ -406,14 +406,18 @@ public static class TrueTallyApiHost
             });
 
         app.MapSessionEndpoints();
-        app.MapHealthEndpoints();
-        app.MapDiagnosticsEndpoints();
-        app.MapSettingsEndpoints();
-        app.MapAccountEndpoints();
-        app.MapCategoryEndpoints();
-        app.MapJobEndpoints();
-        app.MapBackupEndpoints();
         app.MapGet("/api/health/live", static () => Results.Ok(new LivenessResponse("ok")));
+
+        if (app.Services.GetService<IDbContextFactory<TrueTallyDbContext>>() is not null)
+        {
+            app.MapHealthEndpoints();
+            app.MapDiagnosticsEndpoints();
+            app.MapSettingsEndpoints();
+            app.MapAccountEndpoints();
+            app.MapCategoryEndpoints();
+            app.MapJobEndpoints();
+            app.MapBackupEndpoints();
+        }
 
         hostOptions?.ConfigureAdditionalEndpoints?.Invoke(app);
     }

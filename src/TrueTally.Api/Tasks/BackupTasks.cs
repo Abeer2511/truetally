@@ -1,14 +1,23 @@
 using TrueTally.Api.Backups;
 using TrueTally.Api.Hosting;
+using TrueTally.Security;
 
 namespace TrueTally.Api.Tasks;
 
-public sealed class RestoreTestTask(BackupService backupService) : ITrueTallyTask
+public sealed class RestoreTestTask(IServiceProvider serviceProvider) : ITrueTallyTask
 {
     public string Name => "restore-test";
 
     public async Task<int> ExecuteAsync(IReadOnlyList<string> args, CancellationToken cancellationToken)
     {
+        var backupService = serviceProvider.GetService<BackupService>();
+        if (backupService is null)
+        {
+            await Console.Error.WriteLineAsync("Database connection string is not configured.")
+                .ConfigureAwait(false);
+            return 1;
+        }
+
         var result = await backupService
             .RunRestoreTestAsync("TrueTally_RestoreTest", cancellationToken)
             .ConfigureAwait(false);
@@ -25,7 +34,7 @@ public sealed class RestoreTestTask(BackupService backupService) : ITrueTallyTas
     }
 }
 
-public sealed class DecryptBackupTask(BackupService backupService) : ITrueTallyTask
+public sealed class DecryptBackupTask(DataKeyStore dataKeyStore) : ITrueTallyTask
 {
     public string Name => "decrypt-backup";
 
@@ -40,7 +49,7 @@ public sealed class DecryptBackupTask(BackupService backupService) : ITrueTallyT
             return 1;
         }
 
-        await backupService.DecryptBackupFileAsync(inPath, outPath, cancellationToken).ConfigureAwait(false);
+        await BackupService.DecryptBackupAsync(dataKeyStore, inPath, outPath, cancellationToken).ConfigureAwait(false);
         await Console.Out.WriteLineAsync("Backup decrypted.").ConfigureAwait(false);
         return 0;
     }

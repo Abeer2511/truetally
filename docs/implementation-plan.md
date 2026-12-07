@@ -146,7 +146,7 @@ Goal: an empty but real app. It runs as the service, is locked by the passphrase
 
   Done when contract operations are removed from pending, and a test runs the bundle through the log scan.
 
-- [ ] **S1-15 Scripts.** Owner: agent. Depends: S1-07.
+- [x] **S1-15 Scripts.** Owner: agent. Depends: S1-07.
   - `scripts/deploy.ps1`, `scripts/migrate.ps1` and `scripts/restore-test.ps1`, exactly as runbooks §9–§11 describe.
   - Each script refuses to run when its preconditions fail, and none contains a password.
   - The agent writes the scripts but **never runs** deploy or restore-test. It may run `migrate.ps1` only to check that the script is generated, with the LocalDB startup configuration.

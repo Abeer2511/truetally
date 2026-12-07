@@ -92,9 +92,9 @@ try {
             throw 'Service TrueTally is not installed; install it or pass -FirstInstall.'
         }
 
-        if ($existingService.Status -ne [ServiceProcess.ServiceControllerStatus]::Stopped) {
+        if ($existingService.Status -ne [System.ServiceProcess.ServiceControllerStatus]::Stopped) {
             Stop-Service -Name 'TrueTally' -ErrorAction Stop
-            $existingService.WaitForStatus([ServiceProcess.ServiceControllerStatus]::Stopped, [TimeSpan]::FromSeconds(30))
+            $existingService.WaitForStatus([System.ServiceProcess.ServiceControllerStatus]::Stopped, [TimeSpan]::FromSeconds(30))
         }
     }
 

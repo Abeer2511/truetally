@@ -168,11 +168,20 @@ public sealed class BackupService(
         }
     }
 
-    public async Task DecryptBackupFileAsync(
+    public Task DecryptBackupFileAsync(
+        string encryptedBackupPath,
+        string outputBakPath,
+        CancellationToken cancellationToken = default) =>
+        DecryptBackupAsync(dataKeyStore, encryptedBackupPath, outputBakPath, cancellationToken);
+
+    public static async Task DecryptBackupAsync(
+        DataKeyStore dataKeyStore,
         string encryptedBackupPath,
         string outputBakPath,
         CancellationToken cancellationToken = default)
     {
+        ArgumentNullException.ThrowIfNull(dataKeyStore);
+
         if (string.IsNullOrWhiteSpace(encryptedBackupPath) || !File.Exists(encryptedBackupPath))
         {
             throw new FileNotFoundException("Encrypted backup file was not found.", encryptedBackupPath);
