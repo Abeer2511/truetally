@@ -11,10 +11,6 @@ public static class ContractPending
         "getHealth",
         "getDiagnosticBundle",
 
-        // S1-13: backups
-        "listBackups",
-        "startBackup",
-
         // Stage 2+: documents, document passwords, lines, labels, entries, counterparties, transfers, months, analytics
         "listDocuments",
         "uploadDocuments",

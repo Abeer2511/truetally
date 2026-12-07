@@ -130,7 +130,7 @@ Goal: an empty but real app. It runs as the service, is locked by the passphrase
 
   Done when tests show a round trip, that a tampered file fails, that recovery with the right passphrase restores the key, and that a wrong passphrase fails cleanly.
 
-- [ ] **S1-13 Backups.** Owner: agent. Depends: S1-11, S1-12.
+- [x] **S1-13 Backups.** Owner: agent. Depends: S1-11, S1-12.
   - Backup job: `BACKUP DATABASE … WITH CHECKSUM, COPY_ONLY`, then encrypt, then delete the plain `.bak`. Record `backup_runs`; keep 14.
   - Copy to the external path only when the marker file is present.
   - Schedule at 21:00, and on demand through `startBackup`/`listBackups`.

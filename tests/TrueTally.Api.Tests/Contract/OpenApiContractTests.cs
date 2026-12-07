@@ -314,6 +314,22 @@ public sealed class OpenApiContractTests
                     return await harness.Client.PostAsync($"/api/jobs/{jobId}/retry", content: null);
                 },
             ],
+            ["listBackups"] =
+            [
+                async () =>
+                {
+                    await harness.UnlockAsync();
+                    return await harness.Client.GetAsync("/api/backups");
+                },
+            ],
+            ["startBackup"] =
+            [
+                async () =>
+                {
+                    await harness.UnlockAsync();
+                    return await harness.Client.PostAsync("/api/backups", content: null);
+                },
+            ],
             ["lock"] =
             [
                 () => harness.Client.PostAsync("/api/session/lock", content: null),

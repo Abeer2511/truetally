@@ -7,12 +7,14 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting.WindowsServices;
 using Serilog;
 using TrueTally.Api.Auth;
+using TrueTally.Api.Backups;
 using TrueTally.Api.Endpoints;
 using TrueTally.Api.Http;
 using TrueTally.Api.Logging;
 using TrueTally.Api.Tasks;
 using TrueTally.Core;
 using TrueTally.Data;
+using TrueTally.Data.Backups;
 using TrueTally.Data.Jobs;
 using TrueTally.Jobs;
 using TrueTally.Security;
@@ -171,10 +173,15 @@ public static class TrueTallyApiHost
             services.AddScoped(static sp =>
                 sp.GetRequiredService<IDbContextFactory<TrueTallyDbContext>>().CreateDbContext());
             services.TryAddSingleton<IJobStore, EfJobStore>();
+            services.TryAddSingleton<ISqlBackupOperations, SqlBackupOperations>();
+            services.TryAddSingleton<BackupService>();
+            services.TryAddEnumerable(ServiceDescriptor.Singleton<IJobHandler, BackupJobHandler>());
             services.TryAddSingleton<JobRunner>();
+            services.TryAddSingleton<BackupScheduler>();
             if (hostOptions?.RunBackgroundWorkers ?? true)
             {
                 services.AddHostedService(static sp => sp.GetRequiredService<JobRunner>());
+                services.AddHostedService(static sp => sp.GetRequiredService<BackupScheduler>());
             }
         }
 
@@ -186,6 +193,8 @@ public static class TrueTallyApiHost
         services.TryAddEnumerable(ServiceDescriptor.Singleton<ITrueTallyTask, SetPassphraseTask>());
         services.TryAddEnumerable(ServiceDescriptor.Singleton<ITrueTallyTask, CreateRecoveryKeyTask>());
         services.TryAddEnumerable(ServiceDescriptor.Singleton<ITrueTallyTask, RecoverKeyTask>());
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<ITrueTallyTask, RestoreTestTask>());
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<ITrueTallyTask, DecryptBackupTask>());
     }
 
     private static IKeyProtector CreateDefaultKeyProtector() =>
@@ -394,6 +403,7 @@ public static class TrueTallyApiHost
         app.MapAccountEndpoints();
         app.MapCategoryEndpoints();
         app.MapJobEndpoints();
+        app.MapBackupEndpoints();
         app.MapGet("/api/health/live", static () => Results.Ok(new LivenessResponse("ok")));
 
         hostOptions?.ConfigureAdditionalEndpoints?.Invoke(app);

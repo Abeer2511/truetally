@@ -1,0 +1,74 @@
+using Microsoft.EntityFrameworkCore;
+using TrueTally.Api.Http;
+using TrueTally.Core;
+using TrueTally.Data;
+using TrueTally.Data.SchemaGuard;
+
+namespace TrueTally.Api.Hosting;
+
+public sealed class SchemaGuardService(IServiceProvider serviceProvider, Serilog.ILogger logger)
+{
+    private volatile SchemaGuardStatus _current = new(
+        DatabaseReachable: true,
+        IsBehind: false,
+        LatestCompiledMigration: null,
+        AppliedNewestMigration: null);
+
+    public SchemaGuardStatus Current => _current;
+
+    public async Task<SchemaGuardStatus> RefreshAsync(CancellationToken cancellationToken = default)
+    {
+        var dbFactory = serviceProvider.GetService<IDbContextFactory<TrueTallyDbContext>>();
+        if (dbFactory is null)
+        {
+            return _current;
+        }
+
+        var status = await DatabaseSchemaInspector.InspectAsync(dbFactory, cancellationToken).ConfigureAwait(false);
+        _current = status;
+
+        if (status.IsBehind && !string.IsNullOrEmpty(status.LatestCompiledMigration))
+        {
+            logger.Warning(
+                "Event {EventCode} expected {Migration}",
+                LogEvents.HostSchemaBehind,
+                status.LatestCompiledMigration);
+        }
+
+        return status;
+    }
+}
+
+/// <summary>
+/// Blocks non-health, non-session <c>/api</c> routes with 503 <c>schema_behind</c> when DB migrations differ (architecture §6).
+/// </summary>
+public sealed class SchemaGuardMiddleware(RequestDelegate next)
+{
+    public async Task InvokeAsync(HttpContext context, SchemaGuardService schemaGuard)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        ArgumentNullException.ThrowIfNull(schemaGuard);
+
+        var path = context.Request.Path;
+        if (!path.StartsWithSegments("/api", StringComparison.OrdinalIgnoreCase)
+            || IsAllowedWhenSchemaBehind(path)
+            || !schemaGuard.Current.IsBehind)
+        {
+            await next(context).ConfigureAwait(false);
+            return;
+        }
+
+        var expectedMigration = schemaGuard.Current.LatestCompiledMigration ?? "latest";
+        await TrueTallyProblem.WriteAsync(
+            context,
+            StatusCodes.Status503ServiceUnavailable,
+            code: "schema_behind",
+            title: "Database schema behind",
+            detail: $"Database schema behind: run migration {expectedMigration}",
+            cancellationToken: context.RequestAborted).ConfigureAwait(false);
+    }
+
+    public static bool IsAllowedWhenSchemaBehind(PathString path) =>
+        path.StartsWithSegments("/api/session", StringComparison.OrdinalIgnoreCase)
+        || path.StartsWithSegments("/api/health", StringComparison.OrdinalIgnoreCase);
+}
