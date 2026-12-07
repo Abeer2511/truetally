@@ -42,6 +42,7 @@ To change a decision, edit its row, add the date and the reason, and note which 
 | D-020 | Versions are pinned: NuGet through `Directory.Packages.props`, npm through `package-lock.json` with exact versions. The agent upgrades a package only when a task says so. | Decided | RFC Major I |
 | D-021 | Tests: xUnit for .NET, Vitest for the frontend. Integration tests run against LocalDB. | Proposed: standard choices with no extra services. | |
 | D-022 | Logging: Serilog writing JSON lines to a rolling file in the service's log folder. No console sink in the service. | Proposed: one sink, easy to scan in the PII test (D-063). | |
+| D-023 | Test assertions: **Shouldly** for .NET tests. | Proposed (2026-12-07): permissive open-source licence (unlike FluentAssertions v8+), concise readable failure messages. | S1-01 |
 
 **Why each component exists** (RFC Major I asks for one line each):
 

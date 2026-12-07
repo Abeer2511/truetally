@@ -1,0 +1,13 @@
+bin/
+obj/
+artifacts/
+node_modules/
+dist/
+.vite/
+.vs/
+*.user
+*.suo
+*.pdf
+*.xlsx
+*.bak*
+!tests/**/Fixtures/**/*.words.json

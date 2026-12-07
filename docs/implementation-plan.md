@@ -33,7 +33,7 @@ How to use this file:
 
 Goal: an empty but real app. It runs as the service, is locked by the passphrase, backs itself up, reports its health, and nothing in his login can reach its data.
 
-- [ ] **S1-01 Scaffold the repository.** Owner: agent. Depends: none.
+- [x] **S1-01 Scaffold the repository.** Owner: agent. Depends: none.
   - Create `TrueTally.sln` and the projects in architecture §2 (src, tools, tests). Set the project references in the dependency direction given there.
   - `Directory.Build.props`: `net10.0`, `Nullable=enable`, `TreatWarningsAsErrors=true`, `ImplicitUsings=enable`.
   - `Directory.Packages.props` (central package management) with pinned versions for: EF Core SqlServer and Design, Serilog (AspNetCore and File sinks, compact JSON formatter), PdfPig, ClosedXML, Microsoft.Extensions.Hosting.WindowsServices, xUnit, a JSON schema/OpenAPI reader for the contract test, and FluentAssertions or Shouldly (pick one and record it in decisions.md as Proposed).

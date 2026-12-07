@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\TrueTally.Core\TrueTally.Core.csproj" />
+    <ProjectReference Include="..\..\src\TrueTally.Importers\TrueTally.Importers.csproj" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,5 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <ProjectReference Include="..\TrueTally.Core\TrueTally.Core.csproj" />
+  </ItemGroup>
+</Project>

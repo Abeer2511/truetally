@@ -1,1698 +1,1698 @@
 openapi: 3.1.0
 info:
-  title: TrueTally API
-  version: 0.1.0
-  description: |
-    Contract for stages 1-3 (Foundations, thin working path, ledger complete).
-    Stages 4, 7 and 8 add their endpoints in their own tasks (see docs/implementation-plan.md).
-    Rules:
-    - Every path except /api/session* and /api/health/live requires the tt_session cookie (D-031).
-    - Money is a decimal string with two places, never a number.
-    - Dates are YYYY-MM-DD; months are YYYY-MM; moments are ISO 8601 UTC.
-    - Errors are application/problem+json (Problem) with a stable `code`.
+  title: TrueTally API
+  version: 0.1.0
+  description: |
+    Contract for stages 1-3 (Foundations, thin working path, ledger complete).
+    Stages 4, 7 and 8 add their endpoints in their own tasks (see docs/implementation-plan.md).
+    Rules:
+    - Every path except /api/session* and /api/health/live requires the tt_session cookie (D-031).
+    - Money is a decimal string with two places, never a number.
+    - Dates are YYYY-MM-DD; months are YYYY-MM; moments are ISO 8601 UTC.
+    - Errors are application/problem+json (Problem) with a stable `code`.
 servers:
-  - url: http://localhost:5080
-    description: development
-  - url: http://127.0.0.1:7410
-    description: real service (locked until unlocked)
+  - url: http://localhost:5080
+    description: development
+  - url: http://127.0.0.1:7410
+    description: real service (locked until unlocked)
 security:
-  - session: []
+  - session: []
 
 paths:
-  /api/session:
-    get:
-      tags: [session]
-      operationId: getSession
-      security: []
-      responses:
-        '200':
-          description: Lock state
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/SessionState' }
-  /api/session/unlock:
-    post:
-      tags: [session]
-      operationId: unlock
-      security: []
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [passphrase]
-              properties:
-                passphrase: { type: string, minLength: 1, maxLength: 200 }
-      responses:
-        '204': { description: Unlocked; sets the tt_session cookie }
-        '401': { $ref: '#/components/responses/Problem' }
-        '429': { $ref: '#/components/responses/Problem' }
-  /api/session/lock:
-    post:
-      tags: [session]
-      operationId: lock
-      security: []
-      responses:
-        '204': { description: Locked; cookie cleared }
+  /api/session:
+    get:
+      tags: [session]
+      operationId: getSession
+      security: []
+      responses:
+        '200':
+          description: Lock state
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SessionState' }
+  /api/session/unlock:
+    post:
+      tags: [session]
+      operationId: unlock
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [passphrase]
+              properties:
+                passphrase: { type: string, minLength: 1, maxLength: 200 }
+      responses:
+        '204': { description: Unlocked; sets the tt_session cookie }
+        '401': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/Problem' }
+  /api/session/lock:
+    post:
+      tags: [session]
+      operationId: lock
+      security: []
+      responses:
+        '204': { description: Locked; cookie cleared }
 
-  /api/health/live:
-    get:
-      tags: [health]
-      operationId: getLiveness
-      security: []
-      responses:
-        '200':
-          description: The process is up. Returns no data.
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [status]
-                properties:
-                  status: { type: string, const: ok }
-  /api/health:
-    get:
-      tags: [health]
-      operationId: getHealth
-      responses:
-        '200':
-          description: What is up, what is down, and how to fix it
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/Health' }
-        '401': { $ref: '#/components/responses/Problem' }
-  /api/diagnostics/bundle:
-    get:
-      tags: [health]
-      operationId: getDiagnosticBundle
-      description: Safe to paste to the coding agent. Versions, error codes, counts; never amounts, names or narrations (D-064).
-      responses:
-        '200':
-          description: Bundle
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/DiagnosticBundle' }
-        '401': { $ref: '#/components/responses/Problem' }
-  /api/backups:
-    get:
-      tags: [health]
-      operationId: listBackups
-      responses:
-        '200':
-          description: Recent backup runs, newest first
-          content:
-            application/json:
-              schema:
-                type: array
-                items: { $ref: '#/components/schemas/BackupRun' }
-        '401': { $ref: '#/components/responses/Problem' }
-    post:
-      tags: [health]
-      operationId: startBackup
-      responses:
-        '202':
-          description: Backup job queued
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/JobRef' }
-        '401': { $ref: '#/components/responses/Problem' }
+  /api/health/live:
+    get:
+      tags: [health]
+      operationId: getLiveness
+      security: []
+      responses:
+        '200':
+          description: The process is up. Returns no data.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status: { type: string, const: ok }
+  /api/health:
+    get:
+      tags: [health]
+      operationId: getHealth
+      responses:
+        '200':
+          description: What is up, what is down, and how to fix it
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Health' }
+        '401': { $ref: '#/components/responses/Problem' }
+  /api/diagnostics/bundle:
+    get:
+      tags: [health]
+      operationId: getDiagnosticBundle
+      description: Safe to paste to the coding agent. Versions, error codes, counts; never amounts, names or narrations (D-064).
+      responses:
+        '200':
+          description: Bundle
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DiagnosticBundle' }
+        '401': { $ref: '#/components/responses/Problem' }
+  /api/backups:
+    get:
+      tags: [health]
+      operationId: listBackups
+      responses:
+        '200':
+          description: Recent backup runs, newest first
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/BackupRun' }
+        '401': { $ref: '#/components/responses/Problem' }
+    post:
+      tags: [health]
+      operationId: startBackup
+      responses:
+        '202':
+          description: Backup job queued
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/JobRef' }
+        '401': { $ref: '#/components/responses/Problem' }
 
-  /api/accounts:
-    get:
-      tags: [accounts]
-      operationId: listAccounts
-      parameters:
-        - { name: includeArchived, in: query, schema: { type: boolean, default: false } }
-      responses:
-        '200':
-          description: Accounts with balances and coverage
-          content:
-            application/json:
-              schema:
-                type: array
-                items: { $ref: '#/components/schemas/Account' }
-        '401': { $ref: '#/components/responses/Problem' }
-    post:
-      tags: [accounts]
-      operationId: createAccount
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: '#/components/schemas/AccountInput' }
-      responses:
-        '201':
-          description: Created; an opening_balance entry is posted
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/Account' }
-        '400': { $ref: '#/components/responses/Problem' }
-        '401': { $ref: '#/components/responses/Problem' }
-        '409': { $ref: '#/components/responses/Problem' }
-  /api/accounts/{accountId}:
-    parameters:
-      - $ref: '#/components/parameters/AccountId'
-    get:
-      tags: [accounts]
-      operationId: getAccount
-      responses:
-        '200':
-          description: Account
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/Account' }
-        '401': { $ref: '#/components/responses/Problem' }
-        '404': { $ref: '#/components/responses/Problem' }
-    patch:
-      tags: [accounts]
-      operationId: updateAccount
-      description: Changing the opening balance posts a correcting entry; it never edits the old one.
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: '#/components/schemas/AccountPatch' }
-      responses:
-        '200':
-          description: Updated
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/Account' }
-        '400': { $ref: '#/components/responses/Problem' }
-        '401': { $ref: '#/components/responses/Problem' }
-        '404': { $ref: '#/components/responses/Problem' }
+  /api/accounts:
+    get:
+      tags: [accounts]
+      operationId: listAccounts
+      parameters:
+        - { name: includeArchived, in: query, schema: { type: boolean, default: false } }
+      responses:
+        '200':
+          description: Accounts with balances and coverage
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Account' }
+        '401': { $ref: '#/components/responses/Problem' }
+    post:
+      tags: [accounts]
+      operationId: createAccount
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AccountInput' }
+      responses:
+        '201':
+          description: Created; an opening_balance entry is posted
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Account' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+  /api/accounts/{accountId}:
+    parameters:
+      - $ref: '#/components/parameters/AccountId'
+    get:
+      tags: [accounts]
+      operationId: getAccount
+      responses:
+        '200':
+          description: Account
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Account' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+    patch:
+      tags: [accounts]
+      operationId: updateAccount
+      description: Changing the opening balance posts a correcting entry; it never edits the old one.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AccountPatch' }
+      responses:
+        '200':
+          description: Updated
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Account' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
 
-  /api/categories:
-    get:
-      tags: [categories]
-      operationId: listCategories
-      responses:
-        '200':
-          description: All categories
-          content:
-            application/json:
-              schema:
-                type: array
-                items: { $ref: '#/components/schemas/Category' }
-        '401': { $ref: '#/components/responses/Problem' }
-    post:
-      tags: [categories]
-      operationId: createCategory
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: '#/components/schemas/CategoryInput' }
-      responses:
-        '201':
-          description: Created
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/Category' }
-        '400': { $ref: '#/components/responses/Problem' }
-        '401': { $ref: '#/components/responses/Problem' }
-        '409': { $ref: '#/components/responses/Problem' }
-  /api/categories/{categoryId}:
-    parameters:
-      - { name: categoryId, in: path, required: true, schema: { type: integer } }
-    patch:
-      tags: [categories]
-      operationId: updateCategory
-      description: A default-bucket change must say whether it applies to the past (D-060).
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              properties:
-                name: { type: string, minLength: 1, maxLength: 60 }
-                defaultBucket: { $ref: '#/components/schemas/Bucket' }
-                appliesFrom: { $ref: '#/components/schemas/AppliesFrom' }
-                archived: { type: boolean }
-      responses:
-        '200':
-          description: Updated
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/Category' }
-        '400': { $ref: '#/components/responses/Problem' }
-        '401': { $ref: '#/components/responses/Problem' }
-        '404': { $ref: '#/components/responses/Problem' }
+  /api/categories:
+    get:
+      tags: [categories]
+      operationId: listCategories
+      responses:
+        '200':
+          description: All categories
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Category' }
+        '401': { $ref: '#/components/responses/Problem' }
+    post:
+      tags: [categories]
+      operationId: createCategory
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CategoryInput' }
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Category' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+  /api/categories/{categoryId}:
+    parameters:
+      - { name: categoryId, in: path, required: true, schema: { type: integer } }
+    patch:
+      tags: [categories]
+      operationId: updateCategory
+      description: A default-bucket change must say whether it applies to the past (D-060).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name: { type: string, minLength: 1, maxLength: 60 }
+                defaultBucket: { $ref: '#/components/schemas/Bucket' }
+                appliesFrom: { $ref: '#/components/schemas/AppliesFrom' }
+                archived: { type: boolean }
+      responses:
+        '200':
+          description: Updated
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Category' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
 
-  /api/documents:
-    get:
-      tags: [documents]
-      operationId: listDocuments
-      parameters:
-        - { name: status, in: query, schema: { $ref: '#/components/schemas/DocumentStatus' } }
-        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 200, default: 50 } }
-      responses:
-        '200':
-          description: Documents, newest first
-          content:
-            application/json:
-              schema:
-                type: array
-                items: { $ref: '#/components/schemas/Document' }
-        '401': { $ref: '#/components/responses/Problem' }
-    post:
-      tags: [documents]
-      operationId: uploadDocuments
-      description: Drop zone; many files at once. A file whose SHA-256 is already stored is reported as duplicate_file and not stored again.
-      requestBody:
-        required: true
-        content:
-          multipart/form-data:
-            schema:
-              type: object
-              required: [files]
-              properties:
-                files:
-                  type: array
-                  items: { type: string, format: binary }
-      responses:
-        '202':
-          description: One result per file
-          content:
-            application/json:
-              schema:
-                type: array
-                items: { $ref: '#/components/schemas/UploadResult' }
-        '400': { $ref: '#/components/responses/Problem' }
-        '401': { $ref: '#/components/responses/Problem' }
-        '413': { $ref: '#/components/responses/Problem' }
-  /api/documents/{documentId}:
-    parameters:
-      - $ref: '#/components/parameters/DocumentId'
-    get:
-      tags: [documents]
-      operationId: getDocument
-      responses:
-        '200':
-          description: Document
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/Document' }
-        '401': { $ref: '#/components/responses/Problem' }
-        '404': { $ref: '#/components/responses/Problem' }
-  /api/documents/{documentId}/preview:
-    parameters:
-      - $ref: '#/components/parameters/DocumentId'
-    get:
-      tags: [documents]
-      operationId: getImportPreview
-      responses:
-        '200':
-          description: What committing would do. No ledger writes.
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/ImportPreview' }
-        '401': { $ref: '#/components/responses/Problem' }
-        '404': { $ref: '#/components/responses/Problem' }
-        '409': { $ref: '#/components/responses/Problem' }
-  /api/documents/{documentId}/commit:
-    parameters:
-      - $ref: '#/components/parameters/DocumentId'
-    post:
-      tags: [documents]
-      operationId: commitImport
-      requestBody:
-        required: false
-        content:
-          application/json:
-            schema:
-              type: object
-              properties:
-                accountId:
-                  type: integer
-                  description: Required when the preview could not match the account by masked number.
-                duplicateDecisions:
-                  type: array
-                  items:
-                    type: object
-                    required: [lineIndex, decision]
-                    properties:
-                      lineIndex: { type: integer }
-                      decision: { type: string, enum: [keep, skip] }
-      responses:
-        '200':
-          description: Committed
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/ImportResult' }
-        '400': { $ref: '#/components/responses/Problem' }
-        '401': { $ref: '#/components/responses/Problem' }
-        '404': { $ref: '#/components/responses/Problem' }
-        '409': { $ref: '#/components/responses/Problem' }
-  /api/documents/{documentId}/undo:
-    parameters:
-      - $ref: '#/components/parameters/DocumentId'
-    post:
-      tags: [documents]
-      operationId: undoImport
-      description: Removes this document's contribution. Labels and transfer links stay, keyed by line key (D-053).
-      responses:
-        '200':
-          description: Undone
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/ImportResult' }
-        '401': { $ref: '#/components/responses/Problem' }
-        '404': { $ref: '#/components/responses/Problem' }
-        '409': { $ref: '#/components/responses/Problem' }
-  /api/document-passwords:
-    get:
-      tags: [documents]
-      operationId: listDocumentPasswords
-      description: Which institutions have a stored PDF password. Never returns the value.
-      responses:
-        '200':
-          description: Institutions
-          content:
-            application/json:
-              schema:
-                type: array
-                items:
-                  type: object
-                  required: [institution, updatedAt]
-                  properties:
-                    institution: { $ref: '#/components/schemas/Institution' }
-                    updatedAt: { type: string, format: date-time }
-        '401': { $ref: '#/components/responses/Problem' }
-  /api/document-passwords/{institution}:
-    parameters:
-      - { name: institution, in: path, required: true, schema: { $ref: '#/components/schemas/Institution' } }
-    put:
-      tags: [documents]
-      operationId: setDocumentPassword
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [password]
-              properties:
-                password: { type: string, minLength: 1, maxLength: 100 }
-      responses:
-        '204': { description: 'Stored, protected with DPAPI under the service account' }
-        '401': { $ref: '#/components/responses/Problem' }
-    delete:
-      tags: [documents]
-      operationId: deleteDocumentPassword
-      responses:
-        '204': { description: Removed }
-        '401': { $ref: '#/components/responses/Problem' }
+  /api/documents:
+    get:
+      tags: [documents]
+      operationId: listDocuments
+      parameters:
+        - { name: status, in: query, schema: { $ref: '#/components/schemas/DocumentStatus' } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 200, default: 50 } }
+      responses:
+        '200':
+          description: Documents, newest first
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Document' }
+        '401': { $ref: '#/components/responses/Problem' }
+    post:
+      tags: [documents]
+      operationId: uploadDocuments
+      description: Drop zone; many files at once. A file whose SHA-256 is already stored is reported as duplicate_file and not stored again.
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [files]
+              properties:
+                files:
+                  type: array
+                  items: { type: string, format: binary }
+      responses:
+        '202':
+          description: One result per file
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/UploadResult' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '413': { $ref: '#/components/responses/Problem' }
+  /api/documents/{documentId}:
+    parameters:
+      - $ref: '#/components/parameters/DocumentId'
+    get:
+      tags: [documents]
+      operationId: getDocument
+      responses:
+        '200':
+          description: Document
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Document' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+  /api/documents/{documentId}/preview:
+    parameters:
+      - $ref: '#/components/parameters/DocumentId'
+    get:
+      tags: [documents]
+      operationId: getImportPreview
+      responses:
+        '200':
+          description: What committing would do. No ledger writes.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ImportPreview' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+  /api/documents/{documentId}/commit:
+    parameters:
+      - $ref: '#/components/parameters/DocumentId'
+    post:
+      tags: [documents]
+      operationId: commitImport
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                accountId:
+                  type: integer
+                  description: Required when the preview could not match the account by masked number.
+                duplicateDecisions:
+                  type: array
+                  items:
+                    type: object
+                    required: [lineIndex, decision]
+                    properties:
+                      lineIndex: { type: integer }
+                      decision: { type: string, enum: [keep, skip] }
+      responses:
+        '200':
+          description: Committed
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ImportResult' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+  /api/documents/{documentId}/undo:
+    parameters:
+      - $ref: '#/components/parameters/DocumentId'
+    post:
+      tags: [documents]
+      operationId: undoImport
+      description: Removes this document's contribution. Labels and transfer links stay, keyed by line key (D-053).
+      responses:
+        '200':
+          description: Undone
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ImportResult' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+  /api/document-passwords:
+    get:
+      tags: [documents]
+      operationId: listDocumentPasswords
+      description: Which institutions have a stored PDF password. Never returns the value.
+      responses:
+        '200':
+          description: Institutions
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  required: [institution, updatedAt]
+                  properties:
+                    institution: { $ref: '#/components/schemas/Institution' }
+                    updatedAt: { type: string, format: date-time }
+        '401': { $ref: '#/components/responses/Problem' }
+  /api/document-passwords/{institution}:
+    parameters:
+      - { name: institution, in: path, required: true, schema: { $ref: '#/components/schemas/Institution' } }
+    put:
+      tags: [documents]
+      operationId: setDocumentPassword
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [password]
+              properties:
+                password: { type: string, minLength: 1, maxLength: 100 }
+      responses:
+        '204': { description: 'Stored, protected with DPAPI under the service account' }
+        '401': { $ref: '#/components/responses/Problem' }
+    delete:
+      tags: [documents]
+      operationId: deleteDocumentPassword
+      responses:
+        '204': { description: Removed }
+        '401': { $ref: '#/components/responses/Problem' }
 
-  /api/jobs:
-    get:
-      tags: [jobs]
-      operationId: listJobs
-      parameters:
-        - { name: status, in: query, schema: { $ref: '#/components/schemas/JobStatus' } }
-      responses:
-        '200':
-          description: Jobs, newest first
-          content:
-            application/json:
-              schema:
-                type: array
-                items: { $ref: '#/components/schemas/Job' }
-        '401': { $ref: '#/components/responses/Problem' }
-  /api/jobs/{jobId}:
-    parameters:
-      - { name: jobId, in: path, required: true, schema: { type: integer } }
-    get:
-      tags: [jobs]
-      operationId: getJob
-      responses:
-        '200':
-          description: Job
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/Job' }
-        '401': { $ref: '#/components/responses/Problem' }
-        '404': { $ref: '#/components/responses/Problem' }
-  /api/jobs/{jobId}/retry:
-    parameters:
-      - { name: jobId, in: path, required: true, schema: { type: integer } }
-    post:
-      tags: [jobs]
-      operationId: retryJob
-      responses:
-        '202':
-          description: Re-queued
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/JobRef' }
-        '401': { $ref: '#/components/responses/Problem' }
-        '404': { $ref: '#/components/responses/Problem' }
-        '409': { $ref: '#/components/responses/Problem' }
+  /api/jobs:
+    get:
+      tags: [jobs]
+      operationId: listJobs
+      parameters:
+        - { name: status, in: query, schema: { $ref: '#/components/schemas/JobStatus' } }
+      responses:
+        '200':
+          description: Jobs, newest first
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Job' }
+        '401': { $ref: '#/components/responses/Problem' }
+  /api/jobs/{jobId}:
+    parameters:
+      - { name: jobId, in: path, required: true, schema: { type: integer } }
+    get:
+      tags: [jobs]
+      operationId: getJob
+      responses:
+        '200':
+          description: Job
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Job' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+  /api/jobs/{jobId}/retry:
+    parameters:
+      - { name: jobId, in: path, required: true, schema: { type: integer } }
+    post:
+      tags: [jobs]
+      operationId: retryJob
+      responses:
+        '202':
+          description: Re-queued
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/JobRef' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
 
-  /api/lines:
-    get:
-      tags: [lines]
-      operationId: listLines
-      parameters:
-        - { name: accountId, in: query, schema: { type: integer } }
-        - { name: from, in: query, schema: { type: string, format: date } }
-        - { name: to, in: query, schema: { type: string, format: date } }
-        - name: labelState
-          in: query
-          schema: { type: string, enum: [any, unlabelled, ruled, manual, decide_later], default: any }
-        - { name: search, in: query, schema: { type: string, maxLength: 100 } }
-        - { name: cursor, in: query, schema: { type: string } }
-        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 500, default: 100 } }
-      responses:
-        '200':
-          description: Statement lines with their effective classification
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [items, nextCursor]
-                properties:
-                  items:
-                    type: array
-                    items: { $ref: '#/components/schemas/Line' }
-                  nextCursor: { type: [string, 'null'] }
-        '401': { $ref: '#/components/responses/Problem' }
-  /api/lines/{accountId}/{lineKey}/label:
-    parameters:
-      - $ref: '#/components/parameters/AccountId'
-      - $ref: '#/components/parameters/LineKey'
-    put:
-      tags: [lines]
-      operationId: setLabel
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: '#/components/schemas/LabelInput' }
-      responses:
-        '200':
-          description: Saved; the line is re-derived
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/Line' }
-        '400': { $ref: '#/components/responses/Problem' }
-        '401': { $ref: '#/components/responses/Problem' }
-        '404': { $ref: '#/components/responses/Problem' }
-    delete:
-      tags: [lines]
-      operationId: clearLabel
-      responses:
-        '200':
-          description: Manual label removed; rules apply again
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/Line' }
-        '401': { $ref: '#/components/responses/Problem' }
-        '404': { $ref: '#/components/responses/Problem' }
-  /api/labels/bulk:
-    post:
-      tags: [lines]
-      operationId: bulkLabel
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [lines, label]
-              properties:
-                lines:
-                  type: array
-                  minItems: 1
-                  maxItems: 1000
-                  items: { $ref: '#/components/schemas/LineRef' }
-                label: { $ref: '#/components/schemas/LabelInput' }
-      responses:
-        '200':
-          description: Count updated
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [updated]
-                properties:
-                  updated: { type: integer }
-        '400': { $ref: '#/components/responses/Problem' }
-        '401': { $ref: '#/components/responses/Problem' }
-  /api/review/unknown-payees:
-    get:
-      tags: [lines]
-      operationId: listUnknownPayees
-      description: Unlabelled lines grouped by a suggested key (VPA prefix, name prefix, mandate reference), largest total first.
-      parameters:
-        - { name: from, in: query, schema: { type: string, format: date } }
-        - { name: to, in: query, schema: { type: string, format: date } }
-      responses:
-        '200':
-          description: Groups
-          content:
-            application/json:
-              schema:
-                type: array
-                items: { $ref: '#/components/schemas/UnknownPayeeGroup' }
-        '401': { $ref: '#/components/responses/Problem' }
+  /api/lines:
+    get:
+      tags: [lines]
+      operationId: listLines
+      parameters:
+        - { name: accountId, in: query, schema: { type: integer } }
+        - { name: from, in: query, schema: { type: string, format: date } }
+        - { name: to, in: query, schema: { type: string, format: date } }
+        - name: labelState
+          in: query
+          schema: { type: string, enum: [any, unlabelled, ruled, manual, decide_later], default: any }
+        - { name: search, in: query, schema: { type: string, maxLength: 100 } }
+        - { name: cursor, in: query, schema: { type: string } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 500, default: 100 } }
+      responses:
+        '200':
+          description: Statement lines with their effective classification
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, nextCursor]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/Line' }
+                  nextCursor: { type: [string, 'null'] }
+        '401': { $ref: '#/components/responses/Problem' }
+  /api/lines/{accountId}/{lineKey}/label:
+    parameters:
+      - $ref: '#/components/parameters/AccountId'
+      - $ref: '#/components/parameters/LineKey'
+    put:
+      tags: [lines]
+      operationId: setLabel
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/LabelInput' }
+      responses:
+        '200':
+          description: Saved; the line is re-derived
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Line' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+    delete:
+      tags: [lines]
+      operationId: clearLabel
+      responses:
+        '200':
+          description: Manual label removed; rules apply again
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Line' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+  /api/labels/bulk:
+    post:
+      tags: [lines]
+      operationId: bulkLabel
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [lines, label]
+              properties:
+                lines:
+                  type: array
+                  minItems: 1
+                  maxItems: 1000
+                  items: { $ref: '#/components/schemas/LineRef' }
+                label: { $ref: '#/components/schemas/LabelInput' }
+      responses:
+        '200':
+          description: Count updated
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [updated]
+                properties:
+                  updated: { type: integer }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+  /api/review/unknown-payees:
+    get:
+      tags: [lines]
+      operationId: listUnknownPayees
+      description: Unlabelled lines grouped by a suggested key (VPA prefix, name prefix, mandate reference), largest total first.
+      parameters:
+        - { name: from, in: query, schema: { type: string, format: date } }
+        - { name: to, in: query, schema: { type: string, format: date } }
+      responses:
+        '200':
+          description: Groups
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/UnknownPayeeGroup' }
+        '401': { $ref: '#/components/responses/Problem' }
 
-  /api/entries:
-    get:
-      tags: [entries]
-      operationId: listEntries
-      parameters:
-        - { name: accountId, in: query, schema: { type: integer } }
-        - { name: categoryId, in: query, schema: { type: integer } }
-        - { name: kind, in: query, schema: { $ref: '#/components/schemas/EntryKind' } }
-        - { name: from, in: query, schema: { type: string, format: date } }
-        - { name: to, in: query, schema: { type: string, format: date } }
-        - { name: cursor, in: query, schema: { type: string } }
-        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 500, default: 100 } }
-      responses:
-        '200':
-          description: Entries with postings
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [items, nextCursor]
-                properties:
-                  items:
-                    type: array
-                    items: { $ref: '#/components/schemas/Entry' }
-                  nextCursor: { type: [string, 'null'] }
-        '401': { $ref: '#/components/responses/Problem' }
-    post:
-      tags: [entries]
-      operationId: createManualEntry
-      description: Manual adjustment or correction. Postings must sum to zero (code unbalanced_entry). Audited.
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: '#/components/schemas/ManualEntryInput' }
-      responses:
-        '201':
-          description: Posted
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/Entry' }
-        '400': { $ref: '#/components/responses/Problem' }
-        '401': { $ref: '#/components/responses/Problem' }
-  /api/entries/{entryId}:
-    parameters:
-      - { name: entryId, in: path, required: true, schema: { type: integer, format: int64 } }
-    get:
-      tags: [entries]
-      operationId: getEntry
-      responses:
-        '200':
-          description: Entry with postings and its source line, if any
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/Entry' }
-        '401': { $ref: '#/components/responses/Problem' }
-        '404': { $ref: '#/components/responses/Problem' }
+  /api/entries:
+    get:
+      tags: [entries]
+      operationId: listEntries
+      parameters:
+        - { name: accountId, in: query, schema: { type: integer } }
+        - { name: categoryId, in: query, schema: { type: integer } }
+        - { name: kind, in: query, schema: { $ref: '#/components/schemas/EntryKind' } }
+        - { name: from, in: query, schema: { type: string, format: date } }
+        - { name: to, in: query, schema: { type: string, format: date } }
+        - { name: cursor, in: query, schema: { type: string } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 500, default: 100 } }
+      responses:
+        '200':
+          description: Entries with postings
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, nextCursor]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/Entry' }
+                  nextCursor: { type: [string, 'null'] }
+        '401': { $ref: '#/components/responses/Problem' }
+    post:
+      tags: [entries]
+      operationId: createManualEntry
+      description: Manual adjustment or correction. Postings must sum to zero (code unbalanced_entry). Audited.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ManualEntryInput' }
+      responses:
+        '201':
+          description: Posted
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Entry' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+  /api/entries/{entryId}:
+    parameters:
+      - { name: entryId, in: path, required: true, schema: { type: integer, format: int64 } }
+    get:
+      tags: [entries]
+      operationId: getEntry
+      responses:
+        '200':
+          description: Entry with postings and its source line, if any
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Entry' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
 
-  /api/counterparties:
-    get:
-      tags: [counterparties]
-      operationId: listCounterparties
-      responses:
-        '200':
-          description: Counterparties
-          content:
-            application/json:
-              schema:
-                type: array
-                items: { $ref: '#/components/schemas/Counterparty' }
-        '401': { $ref: '#/components/responses/Problem' }
-    post:
-      tags: [counterparties]
-      operationId: createCounterparty
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: '#/components/schemas/CounterpartyInput' }
-      responses:
-        '201':
-          description: Created
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/Counterparty' }
-        '400': { $ref: '#/components/responses/Problem' }
-        '401': { $ref: '#/components/responses/Problem' }
-  /api/counterparties/{counterpartyId}:
-    parameters:
-      - { name: counterpartyId, in: path, required: true, schema: { type: integer } }
-    patch:
-      tags: [counterparties]
-      operationId: updateCounterparty
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: '#/components/schemas/CounterpartyPatch' }
-      responses:
-        '200':
-          description: Updated
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/Counterparty' }
-        '400': { $ref: '#/components/responses/Problem' }
-        '401': { $ref: '#/components/responses/Problem' }
-        '404': { $ref: '#/components/responses/Problem' }
-  /api/counterparty-rules:
-    get:
-      tags: [counterparties]
-      operationId: listCounterpartyRules
-      parameters:
-        - { name: counterpartyId, in: query, schema: { type: integer } }
-      responses:
-        '200':
-          description: Rules by priority
-          content:
-            application/json:
-              schema:
-                type: array
-                items: { $ref: '#/components/schemas/CounterpartyRule' }
-        '401': { $ref: '#/components/responses/Problem' }
-    post:
-      tags: [counterparties]
-      operationId: createCounterpartyRule
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: '#/components/schemas/CounterpartyRuleInput' }
-      responses:
-        '201':
-          description: Created; matching lines are re-derived
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/CounterpartyRule' }
-        '400': { $ref: '#/components/responses/Problem' }
-        '401': { $ref: '#/components/responses/Problem' }
-  /api/counterparty-rules/preview:
-    post:
-      tags: [counterparties]
-      operationId: previewCounterpartyRule
-      description: How many lines a rule would match and how many manual labels would still win over it.
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: '#/components/schemas/CounterpartyRuleInput' }
-      responses:
-        '200':
-          description: Impact
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/RulePreview' }
-        '400': { $ref: '#/components/responses/Problem' }
-        '401': { $ref: '#/components/responses/Problem' }
-  /api/counterparty-rules/{ruleId}:
-    parameters:
-      - { name: ruleId, in: path, required: true, schema: { type: integer } }
-    patch:
-      tags: [counterparties]
-      operationId: updateCounterpartyRule
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: '#/components/schemas/CounterpartyRuleInput' }
-      responses:
-        '200':
-          description: Updated
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/CounterpartyRule' }
-        '400': { $ref: '#/components/responses/Problem' }
-        '401': { $ref: '#/components/responses/Problem' }
-        '404': { $ref: '#/components/responses/Problem' }
-    delete:
-      tags: [counterparties]
-      operationId: retireCounterpartyRule
-      description: Retires the rule (kept for history); matching lines are re-derived.
-      responses:
-        '204': { description: Retired }
-        '401': { $ref: '#/components/responses/Problem' }
-        '404': { $ref: '#/components/responses/Problem' }
+  /api/counterparties:
+    get:
+      tags: [counterparties]
+      operationId: listCounterparties
+      responses:
+        '200':
+          description: Counterparties
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Counterparty' }
+        '401': { $ref: '#/components/responses/Problem' }
+    post:
+      tags: [counterparties]
+      operationId: createCounterparty
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CounterpartyInput' }
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Counterparty' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+  /api/counterparties/{counterpartyId}:
+    parameters:
+      - { name: counterpartyId, in: path, required: true, schema: { type: integer } }
+    patch:
+      tags: [counterparties]
+      operationId: updateCounterparty
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CounterpartyPatch' }
+      responses:
+        '200':
+          description: Updated
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Counterparty' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+  /api/counterparty-rules:
+    get:
+      tags: [counterparties]
+      operationId: listCounterpartyRules
+      parameters:
+        - { name: counterpartyId, in: query, schema: { type: integer } }
+      responses:
+        '200':
+          description: Rules by priority
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/CounterpartyRule' }
+        '401': { $ref: '#/components/responses/Problem' }
+    post:
+      tags: [counterparties]
+      operationId: createCounterpartyRule
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CounterpartyRuleInput' }
+      responses:
+        '201':
+          description: Created; matching lines are re-derived
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CounterpartyRule' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+  /api/counterparty-rules/preview:
+    post:
+      tags: [counterparties]
+      operationId: previewCounterpartyRule
+      description: How many lines a rule would match and how many manual labels would still win over it.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CounterpartyRuleInput' }
+      responses:
+        '200':
+          description: Impact
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RulePreview' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+  /api/counterparty-rules/{ruleId}:
+    parameters:
+      - { name: ruleId, in: path, required: true, schema: { type: integer } }
+    patch:
+      tags: [counterparties]
+      operationId: updateCounterpartyRule
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CounterpartyRuleInput' }
+      responses:
+        '200':
+          description: Updated
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CounterpartyRule' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+    delete:
+      tags: [counterparties]
+      operationId: retireCounterpartyRule
+      description: Retires the rule (kept for history); matching lines are re-derived.
+      responses:
+        '204': { description: Retired }
+        '401': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
 
-  /api/transfers:
-    get:
-      tags: [transfers]
-      operationId: listTransfers
-      parameters:
-        - { name: state, in: query, schema: { $ref: '#/components/schemas/TransferState' } }
-      responses:
-        '200':
-          description: Transfer links with both sides
-          content:
-            application/json:
-              schema:
-                type: array
-                items: { $ref: '#/components/schemas/TransferLink' }
-        '401': { $ref: '#/components/responses/Problem' }
-    post:
-      tags: [transfers]
-      operationId: createTransferLink
-      description: Pair two lines by hand.
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [kind, from, to]
-              properties:
-                kind: { $ref: '#/components/schemas/TransferKind' }
-                from: { $ref: '#/components/schemas/LineRef' }
-                to: { $ref: '#/components/schemas/LineRef' }
-      responses:
-        '201':
-          description: Confirmed link
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/TransferLink' }
-        '400': { $ref: '#/components/responses/Problem' }
-        '401': { $ref: '#/components/responses/Problem' }
-        '409': { $ref: '#/components/responses/Problem' }
-  /api/transfers/{transferId}/confirm:
-    parameters:
-      - { name: transferId, in: path, required: true, schema: { type: integer } }
-    post:
-      tags: [transfers]
-      operationId: confirmTransfer
-      responses:
-        '200':
-          description: Confirmed; other suggestions for the same lines are rejected
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/TransferLink' }
-        '401': { $ref: '#/components/responses/Problem' }
-        '404': { $ref: '#/components/responses/Problem' }
-        '409': { $ref: '#/components/responses/Problem' }
-  /api/transfers/{transferId}/reject:
-    parameters:
-      - { name: transferId, in: path, required: true, schema: { type: integer } }
-    post:
-      tags: [transfers]
-      operationId: rejectTransfer
-      responses:
-        '200':
-          description: Rejected; this pair is never suggested again
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/TransferLink' }
-        '401': { $ref: '#/components/responses/Problem' }
-        '404': { $ref: '#/components/responses/Problem' }
+  /api/transfers:
+    get:
+      tags: [transfers]
+      operationId: listTransfers
+      parameters:
+        - { name: state, in: query, schema: { $ref: '#/components/schemas/TransferState' } }
+      responses:
+        '200':
+          description: Transfer links with both sides
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/TransferLink' }
+        '401': { $ref: '#/components/responses/Problem' }
+    post:
+      tags: [transfers]
+      operationId: createTransferLink
+      description: Pair two lines by hand.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [kind, from, to]
+              properties:
+                kind: { $ref: '#/components/schemas/TransferKind' }
+                from: { $ref: '#/components/schemas/LineRef' }
+                to: { $ref: '#/components/schemas/LineRef' }
+      responses:
+        '201':
+          description: Confirmed link
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TransferLink' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+  /api/transfers/{transferId}/confirm:
+    parameters:
+      - { name: transferId, in: path, required: true, schema: { type: integer } }
+    post:
+      tags: [transfers]
+      operationId: confirmTransfer
+      responses:
+        '200':
+          description: Confirmed; other suggestions for the same lines are rejected
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TransferLink' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+  /api/transfers/{transferId}/reject:
+    parameters:
+      - { name: transferId, in: path, required: true, schema: { type: integer } }
+    post:
+      tags: [transfers]
+      operationId: rejectTransfer
+      responses:
+        '200':
+          description: Rejected; this pair is never suggested again
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TransferLink' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
 
-  /api/coverage:
-    get:
-      tags: [months]
-      operationId: getCoverage
-      responses:
-        '200':
-          description: Per account, imported up to which date
-          content:
-            application/json:
-              schema:
-                type: array
-                items: { $ref: '#/components/schemas/Coverage' }
-        '401': { $ref: '#/components/responses/Problem' }
-  /api/months:
-    get:
-      tags: [months]
-      operationId: listMonths
-      responses:
-        '200':
-          description: Months with state and readiness
-          content:
-            application/json:
-              schema:
-                type: array
-                items: { $ref: '#/components/schemas/MonthState' }
-        '401': { $ref: '#/components/responses/Problem' }
-  /api/months/{yearMonth}/checklist:
-    parameters:
-      - $ref: '#/components/parameters/YearMonth'
-    get:
-      tags: [months]
-      operationId: getCloseChecklist
-      responses:
-        '200':
-          description: Closing checklist (D-081)
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/CloseChecklist' }
-        '401': { $ref: '#/components/responses/Problem' }
-  /api/months/{yearMonth}/close:
-    parameters:
-      - $ref: '#/components/parameters/YearMonth'
-    post:
-      tags: [months]
-      operationId: closeMonth
-      description: Allowed only when every spending account is covered or exempt (code month_not_covered). Ends an open import session.
-      responses:
-        '200':
-          description: Closed
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/MonthState' }
-        '401': { $ref: '#/components/responses/Problem' }
-        '409': { $ref: '#/components/responses/Problem' }
-  /api/months/{yearMonth}/exemptions:
-    parameters:
-      - $ref: '#/components/parameters/YearMonth'
-    post:
-      tags: [months]
-      operationId: addCoverageExemption
-      description: Mark a dormant card as "no statement this cycle".
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [accountId]
-              properties:
-                accountId: { type: integer }
-                reason: { type: string, maxLength: 100 }
-      responses:
-        '204': { description: Recorded }
-        '400': { $ref: '#/components/responses/Problem' }
-        '401': { $ref: '#/components/responses/Problem' }
-  /api/import-sessions:
-    get:
-      tags: [months]
-      operationId: listImportSessions
-      responses:
-        '200':
-          description: Sessions with durations, newest first
-          content:
-            application/json:
-              schema:
-                type: array
-                items: { $ref: '#/components/schemas/ImportSession' }
-        '401': { $ref: '#/components/responses/Problem' }
-    post:
-      tags: [months]
-      operationId: startImportSession
-      description: Also started automatically by the first upload when none is open.
-      requestBody:
-        required: false
-        content:
-          application/json:
-            schema:
-              type: object
-              properties:
-                targetMonth: { $ref: '#/components/schemas/YearMonth' }
-      responses:
-        '201':
-          description: Started
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/ImportSession' }
-        '401': { $ref: '#/components/responses/Problem' }
-        '409': { $ref: '#/components/responses/Problem' }
-  /api/import-sessions/{sessionId}/end:
-    parameters:
-      - { name: sessionId, in: path, required: true, schema: { type: integer } }
-    post:
-      tags: [months]
-      operationId: endImportSession
-      responses:
-        '200':
-          description: Ended
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/ImportSession' }
-        '401': { $ref: '#/components/responses/Problem' }
-        '404': { $ref: '#/components/responses/Problem' }
+  /api/coverage:
+    get:
+      tags: [months]
+      operationId: getCoverage
+      responses:
+        '200':
+          description: Per account, imported up to which date
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Coverage' }
+        '401': { $ref: '#/components/responses/Problem' }
+  /api/months:
+    get:
+      tags: [months]
+      operationId: listMonths
+      responses:
+        '200':
+          description: Months with state and readiness
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/MonthState' }
+        '401': { $ref: '#/components/responses/Problem' }
+  /api/months/{yearMonth}/checklist:
+    parameters:
+      - $ref: '#/components/parameters/YearMonth'
+    get:
+      tags: [months]
+      operationId: getCloseChecklist
+      responses:
+        '200':
+          description: Closing checklist (D-081)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CloseChecklist' }
+        '401': { $ref: '#/components/responses/Problem' }
+  /api/months/{yearMonth}/close:
+    parameters:
+      - $ref: '#/components/parameters/YearMonth'
+    post:
+      tags: [months]
+      operationId: closeMonth
+      description: Allowed only when every spending account is covered or exempt (code month_not_covered). Ends an open import session.
+      responses:
+        '200':
+          description: Closed
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MonthState' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+  /api/months/{yearMonth}/exemptions:
+    parameters:
+      - $ref: '#/components/parameters/YearMonth'
+    post:
+      tags: [months]
+      operationId: addCoverageExemption
+      description: Mark a dormant card as "no statement this cycle".
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [accountId]
+              properties:
+                accountId: { type: integer }
+                reason: { type: string, maxLength: 100 }
+      responses:
+        '204': { description: Recorded }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+  /api/import-sessions:
+    get:
+      tags: [months]
+      operationId: listImportSessions
+      responses:
+        '200':
+          description: Sessions with durations, newest first
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/ImportSession' }
+        '401': { $ref: '#/components/responses/Problem' }
+    post:
+      tags: [months]
+      operationId: startImportSession
+      description: Also started automatically by the first upload when none is open.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                targetMonth: { $ref: '#/components/schemas/YearMonth' }
+      responses:
+        '201':
+          description: Started
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ImportSession' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+  /api/import-sessions/{sessionId}/end:
+    parameters:
+      - { name: sessionId, in: path, required: true, schema: { type: integer } }
+    post:
+      tags: [months]
+      operationId: endImportSession
+      responses:
+        '200':
+          description: Ended
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ImportSession' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
 
-  /api/analytics/spending:
-    get:
-      tags: [analytics]
-      operationId: getMonthlySpending
-      parameters:
-        - { name: month, in: query, required: true, schema: { $ref: '#/components/schemas/YearMonth' } }
-      responses:
-        '200':
-          description: Spending for one month by category and bucket
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/MonthlySpending' }
-        '401': { $ref: '#/components/responses/Problem' }
-  /api/analytics/spending/trend:
-    get:
-      tags: [analytics]
-      operationId: getSpendingTrend
-      parameters:
-        - { name: from, in: query, required: true, schema: { $ref: '#/components/schemas/YearMonth' } }
-        - { name: to, in: query, required: true, schema: { $ref: '#/components/schemas/YearMonth' } }
-      responses:
-        '200':
-          description: One point per month
-          content:
-            application/json:
-              schema:
-                type: array
-                items: { $ref: '#/components/schemas/SpendingTrendPoint' }
-        '401': { $ref: '#/components/responses/Problem' }
+  /api/analytics/spending:
+    get:
+      tags: [analytics]
+      operationId: getMonthlySpending
+      parameters:
+        - { name: month, in: query, required: true, schema: { $ref: '#/components/schemas/YearMonth' } }
+      responses:
+        '200':
+          description: Spending for one month by category and bucket
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MonthlySpending' }
+        '401': { $ref: '#/components/responses/Problem' }
+  /api/analytics/spending/trend:
+    get:
+      tags: [analytics]
+      operationId: getSpendingTrend
+      parameters:
+        - { name: from, in: query, required: true, schema: { $ref: '#/components/schemas/YearMonth' } }
+        - { name: to, in: query, required: true, schema: { $ref: '#/components/schemas/YearMonth' } }
+      responses:
+        '200':
+          description: One point per month
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/SpendingTrendPoint' }
+        '401': { $ref: '#/components/responses/Problem' }
 
-  /api/settings:
-    get:
-      tags: [settings]
-      operationId: getSettings
-      responses:
-        '200':
-          description: Settings
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/Settings' }
-        '401': { $ref: '#/components/responses/Problem' }
-    patch:
-      tags: [settings]
-      operationId: updateSettings
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: '#/components/schemas/Settings' }
-      responses:
-        '200':
-          description: Updated
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/Settings' }
-        '400': { $ref: '#/components/responses/Problem' }
-        '401': { $ref: '#/components/responses/Problem' }
+  /api/settings:
+    get:
+      tags: [settings]
+      operationId: getSettings
+      responses:
+        '200':
+          description: Settings
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Settings' }
+        '401': { $ref: '#/components/responses/Problem' }
+    patch:
+      tags: [settings]
+      operationId: updateSettings
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/Settings' }
+      responses:
+        '200':
+          description: Updated
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Settings' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
 components:
-  securitySchemes:
-    session:
-      type: apiKey
-      in: cookie
-      name: tt_session
+  securitySchemes:
+    session:
+      type: apiKey
+      in: cookie
+      name: tt_session
 
-  parameters:
-    AccountId:
-      name: accountId
-      in: path
-      required: true
-      schema: { type: integer }
-    DocumentId:
-      name: documentId
-      in: path
-      required: true
-      schema: { type: integer }
-    LineKey:
-      name: lineKey
-      in: path
-      required: true
-      schema: { $ref: '#/components/schemas/LineKey' }
-    YearMonth:
-      name: yearMonth
-      in: path
-      required: true
-      schema: { $ref: '#/components/schemas/YearMonth' }
+  parameters:
+    AccountId:
+      name: accountId
+      in: path
+      required: true
+      schema: { type: integer }
+    DocumentId:
+      name: documentId
+      in: path
+      required: true
+      schema: { type: integer }
+    LineKey:
+      name: lineKey
+      in: path
+      required: true
+      schema: { $ref: '#/components/schemas/LineKey' }
+    YearMonth:
+      name: yearMonth
+      in: path
+      required: true
+      schema: { $ref: '#/components/schemas/YearMonth' }
 
-  responses:
-    Problem:
-      description: Error
-      content:
-        application/problem+json:
-          schema: { $ref: '#/components/schemas/Problem' }
+  responses:
+    Problem:
+      description: Error
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
 
-  schemas:
-    Money:
-      type: string
-      pattern: '^-?\d{1,16}\.\d{2}$'
-      description: Two decimals as a string. Currency comes from the account.
-      examples: ['41250.00', '-195.00']
-    NullableMoney:
-      type: [string, 'null']
-      pattern: '^-?\d{1,16}\.\d{2}$'
-    YearMonth:
-      type: string
-      pattern: '^\d{4}-(0[1-9]|1[0-2])$'
-    LineKey:
-      type: string
-      pattern: '^[0-9a-f]{64}$'
-    Currency:
-      type: string
-      pattern: '^[A-Z]{3}$'
-    Bucket:
-      type: string
-      enum: [need, want, none]
-    NullableBucket:
-      type: [string, 'null']
-      enum: [need, want, none, null]
-    AppliesFrom:
-      description: null = apply to all past data; a date = apply only from that date (D-060).
-      type: [string, 'null']
-      format: date
-    AccountKind:
-      type: string
-      enum: [savings, credit_card, cash, epf, ppf, fd, rd, investment, us_broker, loan, money_lent, clearing]
-    Institution:
-      type: string
-      enum: [sbi, axis, sbi_card, icici, indmoney, cdsl, epfo, ppf_bank, self]
-    CategoryKind:
-      type: string
-      enum: [income, expense, tax, equity, suspense]
-    EntryKind:
-      type: string
-      enum: [spend, income, transfer, card_payment, investment, refund, opening_balance, adjustment, unclassified]
-    Channel:
-      type: string
-      enum: [upi, imps, neft, rtgs, ach, atm, card, rd, cheque, interest, charge, other]
-    DocType:
-      type: string
-      enum: [sbi_statement, axis_statement, axis_card, sbi_card, icici_card, cdsl_cas, payslip, form16, epf_passbook, ppf_statement, indmoney_lrs, indmoney_wallet, indmoney_holdings, unknown]
-    DocumentStatus:
-      type: string
-      enum: [received, parsing, parsed, committed, rejected, undone]
-    JobStatus:
-      type: string
-      enum: [pending, running, done, failed]
-    TransferKind:
-      type: string
-      enum: [own_account, card_payment, investment, lrs, loan_given, loan_repaid]
-    TransferState:
-      type: string
-      enum: [unmatched, suggested, confirmed, rejected]
-    LabelSource:
-      type: string
-      enum: [manual, rule, none]
+  schemas:
+    Money:
+      type: string
+      pattern: '^-?\d{1,16}\.\d{2}$'
+      description: Two decimals as a string. Currency comes from the account.
+      examples: ['41250.00', '-195.00']
+    NullableMoney:
+      type: [string, 'null']
+      pattern: '^-?\d{1,16}\.\d{2}$'
+    YearMonth:
+      type: string
+      pattern: '^\d{4}-(0[1-9]|1[0-2])$'
+    LineKey:
+      type: string
+      pattern: '^[0-9a-f]{64}$'
+    Currency:
+      type: string
+      pattern: '^[A-Z]{3}$'
+    Bucket:
+      type: string
+      enum: [need, want, none]
+    NullableBucket:
+      type: [string, 'null']
+      enum: [need, want, none, null]
+    AppliesFrom:
+      description: null = apply to all past data; a date = apply only from that date (D-060).
+      type: [string, 'null']
+      format: date
+    AccountKind:
+      type: string
+      enum: [savings, credit_card, cash, epf, ppf, fd, rd, investment, us_broker, loan, money_lent, clearing]
+    Institution:
+      type: string
+      enum: [sbi, axis, sbi_card, icici, indmoney, cdsl, epfo, ppf_bank, self]
+    CategoryKind:
+      type: string
+      enum: [income, expense, tax, equity, suspense]
+    EntryKind:
+      type: string
+      enum: [spend, income, transfer, card_payment, investment, refund, opening_balance, adjustment, unclassified]
+    Channel:
+      type: string
+      enum: [upi, imps, neft, rtgs, ach, atm, card, rd, cheque, interest, charge, other]
+    DocType:
+      type: string
+      enum: [sbi_statement, axis_statement, axis_card, sbi_card, icici_card, cdsl_cas, payslip, form16, epf_passbook, ppf_statement, indmoney_lrs, indmoney_wallet, indmoney_holdings, unknown]
+    DocumentStatus:
+      type: string
+      enum: [received, parsing, parsed, committed, rejected, undone]
+    JobStatus:
+      type: string
+      enum: [pending, running, done, failed]
+    TransferKind:
+      type: string
+      enum: [own_account, card_payment, investment, lrs, loan_given, loan_repaid]
+    TransferState:
+      type: string
+      enum: [unmatched, suggested, confirmed, rejected]
+    LabelSource:
+      type: string
+      enum: [manual, rule, none]
 
-    Problem:
-      type: object
-      required: [type, title, status, code]
-      properties:
-        type: { type: string }
-        title: { type: string }
-        status: { type: integer }
-        detail: { type: string }
-        code:
-          type: string
-          description: |
-            Stable snake_case code. Known codes: locked, wrong_passphrase, too_many_attempts,
-            validation_failed, not_found, conflict, wrong_password, no_text_layer, unknown_layout,
-            running_balance, opening_closing, account_not_matched, unbalanced_entry,
-            splits_do_not_sum, month_not_covered, already_committed, not_parsed, payload_too_large,
-            schema_behind (503 on every path except /api/session* and /api/health*).
-        check: { type: string }
-        location: { type: string, description: 'e.g. "page 3, row 14"' }
-        expected: { type: string }
-        found: { type: string }
-        errors:
-          type: object
-          additionalProperties:
-            type: array
-            items: { type: string }
+    Problem:
+      type: object
+      required: [type, title, status, code]
+      properties:
+        type: { type: string }
+        title: { type: string }
+        status: { type: integer }
+        detail: { type: string }
+        code:
+          type: string
+          description: |
+            Stable snake_case code. Known codes: locked, wrong_passphrase, too_many_attempts,
+            validation_failed, not_found, conflict, wrong_password, no_text_layer, unknown_layout,
+            running_balance, opening_closing, account_not_matched, unbalanced_entry,
+            splits_do_not_sum, month_not_covered, already_committed, not_parsed, payload_too_large,
+            schema_behind (503 on every path except /api/session* and /api/health*).
+        check: { type: string }
+        location: { type: string, description: 'e.g. "page 3, row 14"' }
+        expected: { type: string }
+        found: { type: string }
+        errors:
+          type: object
+          additionalProperties:
+            type: array
+            items: { type: string }
 
-    SessionState:
-      type: object
-      required: [unlocked, idleExpiresAt, lockedOutUntil]
-      properties:
-        unlocked: { type: boolean }
-        idleExpiresAt: { type: [string, 'null'], format: date-time }
-        lockedOutUntil: { type: [string, 'null'], format: date-time }
+    SessionState:
+      type: object
+      required: [unlocked, idleExpiresAt, lockedOutUntil]
+      properties:
+        unlocked: { type: boolean }
+        idleExpiresAt: { type: [string, 'null'], format: date-time }
+        lockedOutUntil: { type: [string, 'null'], format: date-time }
 
-    HealthComponent:
-      type: object
-      required: [name, status, message, fix]
-      properties:
-        name: { type: string, enum: [database, jobs, backups, external_drive, document_store, disk_space, restore_test] }
-        status: { type: string, enum: [ok, warn, down] }
-        message: { type: string }
-        fix: { type: [string, 'null'], description: 'How to fix it, in plain words' }
-    Health:
-      type: object
-      required: [components, lastImportAt, lastBackupAt, lastExternalCopyAt, lastRestoreVerifiedAt, failedJobs, appVersion]
-      properties:
-        components:
-          type: array
-          items: { $ref: '#/components/schemas/HealthComponent' }
-        lastImportAt: { type: [string, 'null'], format: date-time }
-        lastBackupAt: { type: [string, 'null'], format: date-time }
-        lastExternalCopyAt: { type: [string, 'null'], format: date-time }
-        lastRestoreVerifiedAt: { type: [string, 'null'], format: date-time }
-        failedJobs: { type: integer }
-        appVersion: { type: string }
-    DiagnosticBundle:
-      type: object
-      required: [appVersion, generatedAt, parsers, jobs, tableCounts, logLines]
-      properties:
-        appVersion: { type: string }
-        generatedAt: { type: string, format: date-time }
-        parsers:
-          type: array
-          items:
-            type: object
-            required: [name, version]
-            properties:
-              name: { type: string }
-              version: { type: string }
-        jobs:
-          type: array
-          items:
-            type: object
-            required: [id, kind, status, errorCode]
-            properties:
-              id: { type: integer }
-              kind: { type: string }
-              status: { $ref: '#/components/schemas/JobStatus' }
-              errorCode: { type: [string, 'null'] }
-        tableCounts:
-          type: object
-          additionalProperties: { type: integer }
-        logLines:
-          type: array
-          maxItems: 200
-          items: { type: string }
-    BackupRun:
-      type: object
-      required: [id, reason, status, startedAt, finishedAt, sizeBytes, copiedToExternal, restoreVerifiedAt]
-      properties:
-        id: { type: integer }
-        reason: { type: string, enum: [scheduled, pre_import, pre_migrate, manual] }
-        status: { type: string, enum: [running, done, failed] }
-        startedAt: { type: string, format: date-time }
-        finishedAt: { type: [string, 'null'], format: date-time }
-        sizeBytes: { type: [integer, 'null'] }
-        copiedToExternal: { type: boolean }
-        restoreVerifiedAt: { type: [string, 'null'], format: date-time }
+    HealthComponent:
+      type: object
+      required: [name, status, message, fix]
+      properties:
+        name: { type: string, enum: [database, jobs, backups, external_drive, document_store, disk_space, restore_test] }
+        status: { type: string, enum: [ok, warn, down] }
+        message: { type: string }
+        fix: { type: [string, 'null'], description: 'How to fix it, in plain words' }
+    Health:
+      type: object
+      required: [components, lastImportAt, lastBackupAt, lastExternalCopyAt, lastRestoreVerifiedAt, failedJobs, appVersion]
+      properties:
+        components:
+          type: array
+          items: { $ref: '#/components/schemas/HealthComponent' }
+        lastImportAt: { type: [string, 'null'], format: date-time }
+        lastBackupAt: { type: [string, 'null'], format: date-time }
+        lastExternalCopyAt: { type: [string, 'null'], format: date-time }
+        lastRestoreVerifiedAt: { type: [string, 'null'], format: date-time }
+        failedJobs: { type: integer }
+        appVersion: { type: string }
+    DiagnosticBundle:
+      type: object
+      required: [appVersion, generatedAt, parsers, jobs, tableCounts, logLines]
+      properties:
+        appVersion: { type: string }
+        generatedAt: { type: string, format: date-time }
+        parsers:
+          type: array
+          items:
+            type: object
+            required: [name, version]
+            properties:
+              name: { type: string }
+              version: { type: string }
+        jobs:
+          type: array
+          items:
+            type: object
+            required: [id, kind, status, errorCode]
+            properties:
+              id: { type: integer }
+              kind: { type: string }
+              status: { $ref: '#/components/schemas/JobStatus' }
+              errorCode: { type: [string, 'null'] }
+        tableCounts:
+          type: object
+          additionalProperties: { type: integer }
+        logLines:
+          type: array
+          maxItems: 200
+          items: { type: string }
+    BackupRun:
+      type: object
+      required: [id, reason, status, startedAt, finishedAt, sizeBytes, copiedToExternal, restoreVerifiedAt]
+      properties:
+        id: { type: integer }
+        reason: { type: string, enum: [scheduled, pre_import, pre_migrate, manual] }
+        status: { type: string, enum: [running, done, failed] }
+        startedAt: { type: string, format: date-time }
+        finishedAt: { type: [string, 'null'], format: date-time }
+        sizeBytes: { type: [integer, 'null'] }
+        copiedToExternal: { type: boolean }
+        restoreVerifiedAt: { type: [string, 'null'], format: date-time }
 
-    Account:
-      type: object
-      required: [id, kind, name, institution, maskedIdentifier, currency, openingDate, openingBalance, balance, balanceAsOf, isSpendingAccount, statementDueDay, coveredTo, archived]
-      properties:
-        id: { type: integer }
-        kind: { $ref: '#/components/schemas/AccountKind' }
-        name: { type: string }
-        institution: { $ref: '#/components/schemas/Institution' }
-        maskedIdentifier: { type: [string, 'null'], pattern: '^\d{4}$' }
-        currency: { $ref: '#/components/schemas/Currency' }
-        openingDate: { type: string, format: date }
-        openingBalance: { $ref: '#/components/schemas/Money' }
-        balance: { $ref: '#/components/schemas/Money' }
-        balanceAsOf: { type: [string, 'null'], format: date }
-        isSpendingAccount: { type: boolean }
-        statementDueDay: { type: [integer, 'null'], minimum: 1, maximum: 31 }
-        coveredTo: { type: [string, 'null'], format: date }
-        archived: { type: boolean }
-    AccountInput:
-      type: object
-      required: [kind, name, institution, openingDate, openingBalance]
-      properties:
-        kind: { $ref: '#/components/schemas/AccountKind' }
-        name: { type: string, minLength: 1, maxLength: 100 }
-        institution: { $ref: '#/components/schemas/Institution' }
-        maskedIdentifier: { type: string, pattern: '^\d{4}$' }
-        currency: { $ref: '#/components/schemas/Currency' }
-        openingDate: { type: string, format: date }
-        openingBalance: { $ref: '#/components/schemas/Money' }
-        statementDueDay: { type: integer, minimum: 1, maximum: 31 }
-    AccountPatch:
-      type: object
-      properties:
-        name: { type: string, minLength: 1, maxLength: 100 }
-        maskedIdentifier: { type: string, pattern: '^\d{4}$' }
-        openingBalance: { $ref: '#/components/schemas/Money' }
-        statementDueDay: { type: [integer, 'null'], minimum: 1, maximum: 31 }
-        archived: { type: boolean }
+    Account:
+      type: object
+      required: [id, kind, name, institution, maskedIdentifier, currency, openingDate, openingBalance, balance, balanceAsOf, isSpendingAccount, statementDueDay, coveredTo, archived]
+      properties:
+        id: { type: integer }
+        kind: { $ref: '#/components/schemas/AccountKind' }
+        name: { type: string }
+        institution: { $ref: '#/components/schemas/Institution' }
+        maskedIdentifier: { type: [string, 'null'], pattern: '^\d{4}$' }
+        currency: { $ref: '#/components/schemas/Currency' }
+        openingDate: { type: string, format: date }
+        openingBalance: { $ref: '#/components/schemas/Money' }
+        balance: { $ref: '#/components/schemas/Money' }
+        balanceAsOf: { type: [string, 'null'], format: date }
+        isSpendingAccount: { type: boolean }
+        statementDueDay: { type: [integer, 'null'], minimum: 1, maximum: 31 }
+        coveredTo: { type: [string, 'null'], format: date }
+        archived: { type: boolean }
+    AccountInput:
+      type: object
+      required: [kind, name, institution, openingDate, openingBalance]
+      properties:
+        kind: { $ref: '#/components/schemas/AccountKind' }
+        name: { type: string, minLength: 1, maxLength: 100 }
+        institution: { $ref: '#/components/schemas/Institution' }
+        maskedIdentifier: { type: string, pattern: '^\d{4}$' }
+        currency: { $ref: '#/components/schemas/Currency' }
+        openingDate: { type: string, format: date }
+        openingBalance: { $ref: '#/components/schemas/Money' }
+        statementDueDay: { type: integer, minimum: 1, maximum: 31 }
+    AccountPatch:
+      type: object
+      properties:
+        name: { type: string, minLength: 1, maxLength: 100 }
+        maskedIdentifier: { type: string, pattern: '^\d{4}$' }
+        openingBalance: { $ref: '#/components/schemas/Money' }
+        statementDueDay: { type: [integer, 'null'], minimum: 1, maximum: 31 }
+        archived: { type: boolean }
 
-    Category:
-      type: object
-      required: [id, kind, name, parentId, defaultBucket, isSystem, archived]
-      properties:
-        id: { type: integer }
-        kind: { $ref: '#/components/schemas/CategoryKind' }
-        name: { type: string }
-        parentId: { type: [integer, 'null'] }
-        defaultBucket: { $ref: '#/components/schemas/Bucket' }
-        isSystem: { type: boolean }
-        archived: { type: boolean }
-    CategoryInput:
-      type: object
-      required: [kind, name, defaultBucket]
-      properties:
-        kind: { type: string, enum: [income, expense] }
-        name: { type: string, minLength: 1, maxLength: 60 }
-        parentId: { type: integer }
-        defaultBucket: { $ref: '#/components/schemas/Bucket' }
+    Category:
+      type: object
+      required: [id, kind, name, parentId, defaultBucket, isSystem, archived]
+      properties:
+        id: { type: integer }
+        kind: { $ref: '#/components/schemas/CategoryKind' }
+        name: { type: string }
+        parentId: { type: [integer, 'null'] }
+        defaultBucket: { $ref: '#/components/schemas/Bucket' }
+        isSystem: { type: boolean }
+        archived: { type: boolean }
+    CategoryInput:
+      type: object
+      required: [kind, name, defaultBucket]
+      properties:
+        kind: { type: string, enum: [income, expense] }
+        name: { type: string, minLength: 1, maxLength: 60 }
+        parentId: { type: integer }
+        defaultBucket: { $ref: '#/components/schemas/Bucket' }
 
-    Document:
-      type: object
-      required: [id, docType, accountId, originalFilename, pageCount, status, rejectCode, rejectDetail, parserName, parserVersion, receivedAt, committedAt, jobId]
-      properties:
-        id: { type: integer }
-        docType: { $ref: '#/components/schemas/DocType' }
-        accountId: { type: [integer, 'null'] }
-        originalFilename: { type: string }
-        pageCount: { type: [integer, 'null'] }
-        status: { $ref: '#/components/schemas/DocumentStatus' }
-        rejectCode: { type: [string, 'null'] }
-        rejectDetail: { type: [string, 'null'], description: 'Check, place and both values' }
-        parserName: { type: [string, 'null'] }
-        parserVersion: { type: [string, 'null'] }
-        receivedAt: { type: string, format: date-time }
-        committedAt: { type: [string, 'null'], format: date-time }
-        jobId: { type: [integer, 'null'] }
-    UploadResult:
-      type: object
-      required: [fileName, outcome, documentId, jobId]
-      properties:
-        fileName: { type: string }
-        outcome: { type: string, enum: [queued, duplicate_file, unsupported] }
-        documentId: { type: [integer, 'null'] }
-        jobId: { type: [integer, 'null'] }
-    ImportPreview:
-      type: object
-      required: [documentId, docType, accountId, candidateAccountIds, periodStart, periodEnd, openingBalance, closingBalance, totalLines, newLines, existingLines, possibleDuplicates, checks, overlapsClosedMonth]
-      properties:
-        documentId: { type: integer }
-        docType: { $ref: '#/components/schemas/DocType' }
-        accountId: { type: [integer, 'null'], description: null when the masked number matched no single account }
-        candidateAccountIds:
-          type: array
-          items: { type: integer }
-        periodStart: { type: string, format: date }
-        periodEnd: { type: string, format: date }
-        openingBalance: { $ref: '#/components/schemas/Money' }
-        closingBalance: { $ref: '#/components/schemas/Money' }
-        totalLines: { type: integer }
-        newLines: { type: integer }
-        existingLines: { type: integer }
-        possibleDuplicates:
-          type: array
-          items:
-            type: object
-            required: [lineIndex, line, matches]
-            properties:
-              lineIndex: { type: integer }
-              line: { $ref: '#/components/schemas/PreviewLine' }
-              matches:
-                type: array
-                items: { $ref: '#/components/schemas/Line' }
-        checks:
-          type: array
-          items:
-            type: object
-            required: [name, passed]
-            properties:
-              name: { type: string, description: 'e.g. running_balance, opening_closing' }
-              passed: { type: boolean }
-        overlapsClosedMonth:
-          type: [string, 'null']
-          description: YearMonth that would be marked changed_after_close (D-081)
-    PreviewLine:
-      type: object
-      required: [postingDate, amount, direction, reference, description, page, rowOnPage]
-      properties:
-        postingDate: { type: string, format: date }
-        amount: { $ref: '#/components/schemas/Money' }
-        direction: { type: string, enum: [D, C] }
-        reference: { type: [string, 'null'] }
-        description: { type: string }
-        page: { type: integer }
-        rowOnPage: { type: integer }
-    ImportResult:
-      type: object
-      required: [documentId, status, linesAdded, linesAlreadyPresent, linesRemoved, reopenedMonths]
-      properties:
-        documentId: { type: integer }
-        status: { $ref: '#/components/schemas/DocumentStatus' }
-        linesAdded: { type: integer }
-        linesAlreadyPresent: { type: integer }
-        linesRemoved: { type: integer }
-        reopenedMonths:
-          type: array
-          items: { $ref: '#/components/schemas/YearMonth' }
+    Document:
+      type: object
+      required: [id, docType, accountId, originalFilename, pageCount, status, rejectCode, rejectDetail, parserName, parserVersion, receivedAt, committedAt, jobId]
+      properties:
+        id: { type: integer }
+        docType: { $ref: '#/components/schemas/DocType' }
+        accountId: { type: [integer, 'null'] }
+        originalFilename: { type: string }
+        pageCount: { type: [integer, 'null'] }
+        status: { $ref: '#/components/schemas/DocumentStatus' }
+        rejectCode: { type: [string, 'null'] }
+        rejectDetail: { type: [string, 'null'], description: 'Check, place and both values' }
+        parserName: { type: [string, 'null'] }
+        parserVersion: { type: [string, 'null'] }
+        receivedAt: { type: string, format: date-time }
+        committedAt: { type: [string, 'null'], format: date-time }
+        jobId: { type: [integer, 'null'] }
+    UploadResult:
+      type: object
+      required: [fileName, outcome, documentId, jobId]
+      properties:
+        fileName: { type: string }
+        outcome: { type: string, enum: [queued, duplicate_file, unsupported] }
+        documentId: { type: [integer, 'null'] }
+        jobId: { type: [integer, 'null'] }
+    ImportPreview:
+      type: object
+      required: [documentId, docType, accountId, candidateAccountIds, periodStart, periodEnd, openingBalance, closingBalance, totalLines, newLines, existingLines, possibleDuplicates, checks, overlapsClosedMonth]
+      properties:
+        documentId: { type: integer }
+        docType: { $ref: '#/components/schemas/DocType' }
+        accountId: { type: [integer, 'null'], description: null when the masked number matched no single account }
+        candidateAccountIds:
+          type: array
+          items: { type: integer }
+        periodStart: { type: string, format: date }
+        periodEnd: { type: string, format: date }
+        openingBalance: { $ref: '#/components/schemas/Money' }
+        closingBalance: { $ref: '#/components/schemas/Money' }
+        totalLines: { type: integer }
+        newLines: { type: integer }
+        existingLines: { type: integer }
+        possibleDuplicates:
+          type: array
+          items:
+            type: object
+            required: [lineIndex, line, matches]
+            properties:
+              lineIndex: { type: integer }
+              line: { $ref: '#/components/schemas/PreviewLine' }
+              matches:
+                type: array
+                items: { $ref: '#/components/schemas/Line' }
+        checks:
+          type: array
+          items:
+            type: object
+            required: [name, passed]
+            properties:
+              name: { type: string, description: 'e.g. running_balance, opening_closing' }
+              passed: { type: boolean }
+        overlapsClosedMonth:
+          type: [string, 'null']
+          description: YearMonth that would be marked changed_after_close (D-081)
+    PreviewLine:
+      type: object
+      required: [postingDate, amount, direction, reference, description, page, rowOnPage]
+      properties:
+        postingDate: { type: string, format: date }
+        amount: { $ref: '#/components/schemas/Money' }
+        direction: { type: string, enum: [D, C] }
+        reference: { type: [string, 'null'] }
+        description: { type: string }
+        page: { type: integer }
+        rowOnPage: { type: integer }
+    ImportResult:
+      type: object
+      required: [documentId, status, linesAdded, linesAlreadyPresent, linesRemoved, reopenedMonths]
+      properties:
+        documentId: { type: integer }
+        status: { $ref: '#/components/schemas/DocumentStatus' }
+        linesAdded: { type: integer }
+        linesAlreadyPresent: { type: integer }
+        linesRemoved: { type: integer }
+        reopenedMonths:
+          type: array
+          items: { $ref: '#/components/schemas/YearMonth' }
 
-    Job:
-      type: object
-      required: [id, kind, subjectId, status, attempts, errorCode, errorDetail, startedAt, finishedAt]
-      properties:
-        id: { type: integer }
-        kind: { type: string, enum: [parse_document, llm_extract, cas_parse, backup, rederive] }
-        subjectId: { type: [integer, 'null'] }
-        status: { $ref: '#/components/schemas/JobStatus' }
-        attempts: { type: integer }
-        errorCode: { type: [string, 'null'] }
-        errorDetail: { type: [string, 'null'] }
-        startedAt: { type: [string, 'null'], format: date-time }
-        finishedAt: { type: [string, 'null'], format: date-time }
-    JobRef:
-      type: object
-      required: [jobId]
-      properties:
-        jobId: { type: integer }
+    Job:
+      type: object
+      required: [id, kind, subjectId, status, attempts, errorCode, errorDetail, startedAt, finishedAt]
+      properties:
+        id: { type: integer }
+        kind: { type: string, enum: [parse_document, llm_extract, cas_parse, backup, rederive] }
+        subjectId: { type: [integer, 'null'] }
+        status: { $ref: '#/components/schemas/JobStatus' }
+        attempts: { type: integer }
+        errorCode: { type: [string, 'null'] }
+        errorDetail: { type: [string, 'null'] }
+        startedAt: { type: [string, 'null'], format: date-time }
+        finishedAt: { type: [string, 'null'], format: date-time }
+    JobRef:
+      type: object
+      required: [jobId]
+      properties:
+        jobId: { type: integer }
 
-    LineRef:
-      type: object
-      required: [accountId, lineKey]
-      properties:
-        accountId: { type: integer }
-        lineKey: { $ref: '#/components/schemas/LineKey' }
-    Line:
-      type: object
-      required: [accountId, lineKey, postingDate, amount, direction, reference, description, runningBalance, channel, upiKind, counterpartyName, counterpartyVpa, labelSource, ruleId, entryKind, counterpartyId, categoryId, bucket, note, decideLater, splits, entryId, transferState]
-      properties:
-        accountId: { type: integer }
-        lineKey: { $ref: '#/components/schemas/LineKey' }
-        postingDate: { type: string, format: date }
-        amount: { $ref: '#/components/schemas/Money' }
-        direction: { type: string, enum: [D, C] }
-        reference: { type: [string, 'null'] }
-        description: { type: string }
-        runningBalance: { $ref: '#/components/schemas/NullableMoney' }
-        channel: { $ref: '#/components/schemas/Channel' }
-        upiKind: { type: [string, 'null'], enum: [P2A, P2M, CR, DR, null] }
-        counterpartyName: { type: [string, 'null'] }
-        counterpartyVpa: { type: [string, 'null'] }
-        labelSource: { $ref: '#/components/schemas/LabelSource' }
-        ruleId: { type: [integer, 'null'] }
-        entryKind: { $ref: '#/components/schemas/EntryKind' }
-        counterpartyId: { type: [integer, 'null'] }
-        categoryId: { type: [integer, 'null'] }
-        bucket: { $ref: '#/components/schemas/NullableBucket' }
-        note: { type: [string, 'null'] }
-        decideLater: { type: boolean }
-        splits:
-          type: array
-          items: { $ref: '#/components/schemas/Split' }
-        entryId: { type: [integer, 'null'], format: int64 }
-        transferState:
-          type: [string, 'null']
-          enum: [unmatched, suggested, confirmed, rejected, null]
-    Split:
-      type: object
-      required: [amount]
-      properties:
-        categoryId: { type: [integer, 'null'] }
-        accountId: { type: [integer, 'null'], description: e.g. a money_lent account for a friend's share }
-        amount: { $ref: '#/components/schemas/Money' }
-        bucket: { $ref: '#/components/schemas/NullableBucket' }
-    LabelInput:
-      type: object
-      properties:
-        entryKind: { $ref: '#/components/schemas/EntryKind' }
-        counterpartyId: { type: [integer, 'null'] }
-        categoryId: { type: [integer, 'null'] }
-        bucket: { $ref: '#/components/schemas/NullableBucket' }
-        note: { type: [string, 'null'], maxLength: 400 }
-        decideLater: { type: boolean }
-        splits:
-          type: array
-          description: When present, must sum to the line amount (code splits_do_not_sum).
-          items: { $ref: '#/components/schemas/Split' }
-    UnknownPayeeGroup:
-      type: object
-      required: [groupKey, matchField, pattern, displayGuess, lineCount, totalOut, totalIn, upiKind, suggestedCounterpartyId, sample]
-      properties:
-        groupKey: { type: string }
-        matchField: { type: string, enum: [vpa_prefix, name_prefix, reference_exact, descriptor_contains] }
-        pattern: { type: string }
-        displayGuess: { type: string }
-        lineCount: { type: integer }
-        totalOut: { $ref: '#/components/schemas/Money' }
-        totalIn: { $ref: '#/components/schemas/Money' }
-        upiKind: { type: [string, 'null'] }
-        suggestedCounterpartyId: { type: [integer, 'null'] }
-        sample:
-          type: array
-          maxItems: 5
-          items: { $ref: '#/components/schemas/Line' }
+    LineRef:
+      type: object
+      required: [accountId, lineKey]
+      properties:
+        accountId: { type: integer }
+        lineKey: { $ref: '#/components/schemas/LineKey' }
+    Line:
+      type: object
+      required: [accountId, lineKey, postingDate, amount, direction, reference, description, runningBalance, channel, upiKind, counterpartyName, counterpartyVpa, labelSource, ruleId, entryKind, counterpartyId, categoryId, bucket, note, decideLater, splits, entryId, transferState]
+      properties:
+        accountId: { type: integer }
+        lineKey: { $ref: '#/components/schemas/LineKey' }
+        postingDate: { type: string, format: date }
+        amount: { $ref: '#/components/schemas/Money' }
+        direction: { type: string, enum: [D, C] }
+        reference: { type: [string, 'null'] }
+        description: { type: string }
+        runningBalance: { $ref: '#/components/schemas/NullableMoney' }
+        channel: { $ref: '#/components/schemas/Channel' }
+        upiKind: { type: [string, 'null'], enum: [P2A, P2M, CR, DR, null] }
+        counterpartyName: { type: [string, 'null'] }
+        counterpartyVpa: { type: [string, 'null'] }
+        labelSource: { $ref: '#/components/schemas/LabelSource' }
+        ruleId: { type: [integer, 'null'] }
+        entryKind: { $ref: '#/components/schemas/EntryKind' }
+        counterpartyId: { type: [integer, 'null'] }
+        categoryId: { type: [integer, 'null'] }
+        bucket: { $ref: '#/components/schemas/NullableBucket' }
+        note: { type: [string, 'null'] }
+        decideLater: { type: boolean }
+        splits:
+          type: array
+          items: { $ref: '#/components/schemas/Split' }
+        entryId: { type: [integer, 'null'], format: int64 }
+        transferState:
+          type: [string, 'null']
+          enum: [unmatched, suggested, confirmed, rejected, null]
+    Split:
+      type: object
+      required: [amount]
+      properties:
+        categoryId: { type: [integer, 'null'] }
+        accountId: { type: [integer, 'null'], description: e.g. a money_lent account for a friend's share }
+        amount: { $ref: '#/components/schemas/Money' }
+        bucket: { $ref: '#/components/schemas/NullableBucket' }
+    LabelInput:
+      type: object
+      properties:
+        entryKind: { $ref: '#/components/schemas/EntryKind' }
+        counterpartyId: { type: [integer, 'null'] }
+        categoryId: { type: [integer, 'null'] }
+        bucket: { $ref: '#/components/schemas/NullableBucket' }
+        note: { type: [string, 'null'], maxLength: 400 }
+        decideLater: { type: boolean }
+        splits:
+          type: array
+          description: When present, must sum to the line amount (code splits_do_not_sum).
+          items: { $ref: '#/components/schemas/Split' }
+    UnknownPayeeGroup:
+      type: object
+      required: [groupKey, matchField, pattern, displayGuess, lineCount, totalOut, totalIn, upiKind, suggestedCounterpartyId, sample]
+      properties:
+        groupKey: { type: string }
+        matchField: { type: string, enum: [vpa_prefix, name_prefix, reference_exact, descriptor_contains] }
+        pattern: { type: string }
+        displayGuess: { type: string }
+        lineCount: { type: integer }
+        totalOut: { $ref: '#/components/schemas/Money' }
+        totalIn: { $ref: '#/components/schemas/Money' }
+        upiKind: { type: [string, 'null'] }
+        suggestedCounterpartyId: { type: [integer, 'null'] }
+        sample:
+          type: array
+          maxItems: 5
+          items: { $ref: '#/components/schemas/Line' }
 
-    Posting:
-      type: object
-      required: [id, accountId, categoryId, amount, originalAmount, originalCurrency, fxRate, bucket, memo]
-      properties:
-        id: { type: integer, format: int64 }
-        accountId: { type: [integer, 'null'] }
-        categoryId: { type: [integer, 'null'] }
-        amount: { $ref: '#/components/schemas/Money' }
-        originalAmount: { $ref: '#/components/schemas/NullableMoney' }
-        originalCurrency: { type: [string, 'null'] }
-        fxRate: { type: [string, 'null'], description: 'Decimal string, up to 6 places' }
-        bucket: { $ref: '#/components/schemas/Bucket' }
-        memo: { type: [string, 'null'] }
-    Entry:
-      type: object
-      required: [id, entryDate, kind, origin, description, source, documentId, reversesEntryId, postings]
-      properties:
-        id: { type: integer, format: int64 }
-        entryDate: { type: string, format: date }
-        kind: { $ref: '#/components/schemas/EntryKind' }
-        origin: { type: string, enum: [derived, manual] }
-        description: { type: string }
-        source:
-          oneOf:
-            - $ref: '#/components/schemas/LineRef'
-            - type: 'null'
-        documentId: { type: [integer, 'null'] }
-        reversesEntryId: { type: [integer, 'null'], format: int64 }
-        postings:
-          type: array
-          minItems: 2
-          items: { $ref: '#/components/schemas/Posting' }
-    ManualEntryInput:
-      type: object
-      required: [entryDate, kind, description, postings]
-      properties:
-        entryDate: { type: string, format: date }
-        kind: { type: string, enum: [adjustment, opening_balance, transfer, spend, income] }
-        description: { type: string, minLength: 1, maxLength: 200 }
-        reversesEntryId: { type: integer, format: int64 }
-        postings:
-          type: array
-          minItems: 2
-          items:
-            type: object
-            required: [amount]
-            description: Exactly one of accountId or categoryId.
-            properties:
-              accountId: { type: integer }
-              categoryId: { type: integer }
-              amount: { $ref: '#/components/schemas/Money' }
-              bucket: { $ref: '#/components/schemas/Bucket' }
-              memo: { type: string, maxLength: 200 }
+    Posting:
+      type: object
+      required: [id, accountId, categoryId, amount, originalAmount, originalCurrency, fxRate, bucket, memo]
+      properties:
+        id: { type: integer, format: int64 }
+        accountId: { type: [integer, 'null'] }
+        categoryId: { type: [integer, 'null'] }
+        amount: { $ref: '#/components/schemas/Money' }
+        originalAmount: { $ref: '#/components/schemas/NullableMoney' }
+        originalCurrency: { type: [string, 'null'] }
+        fxRate: { type: [string, 'null'], description: 'Decimal string, up to 6 places' }
+        bucket: { $ref: '#/components/schemas/Bucket' }
+        memo: { type: [string, 'null'] }
+    Entry:
+      type: object
+      required: [id, entryDate, kind, origin, description, source, documentId, reversesEntryId, postings]
+      properties:
+        id: { type: integer, format: int64 }
+        entryDate: { type: string, format: date }
+        kind: { $ref: '#/components/schemas/EntryKind' }
+        origin: { type: string, enum: [derived, manual] }
+        description: { type: string }
+        source:
+          oneOf:
+            - $ref: '#/components/schemas/LineRef'
+            - type: 'null'
+        documentId: { type: [integer, 'null'] }
+        reversesEntryId: { type: [integer, 'null'], format: int64 }
+        postings:
+          type: array
+          minItems: 2
+          items: { $ref: '#/components/schemas/Posting' }
+    ManualEntryInput:
+      type: object
+      required: [entryDate, kind, description, postings]
+      properties:
+        entryDate: { type: string, format: date }
+        kind: { type: string, enum: [adjustment, opening_balance, transfer, spend, income] }
+        description: { type: string, minLength: 1, maxLength: 200 }
+        reversesEntryId: { type: integer, format: int64 }
+        postings:
+          type: array
+          minItems: 2
+          items:
+            type: object
+            required: [amount]
+            description: Exactly one of accountId or categoryId.
+            properties:
+              accountId: { type: integer }
+              categoryId: { type: integer }
+              amount: { $ref: '#/components/schemas/Money' }
+              bucket: { $ref: '#/components/schemas/Bucket' }
+              memo: { type: string, maxLength: 200 }
 
-    CounterpartyKind:
-      type: string
-      enum: [person, merchant, own_account, employer, government, institution, other]
-    Counterparty:
-      type: object
-      required: [id, displayName, kind, ownAccountId, defaultCategoryId, defaultBucket, defaultEntryKind, archived]
-      properties:
-        id: { type: integer }
-        displayName: { type: string }
-        kind: { $ref: '#/components/schemas/CounterpartyKind' }
-        ownAccountId: { type: [integer, 'null'] }
-        defaultCategoryId: { type: [integer, 'null'] }
-        defaultBucket: { $ref: '#/components/schemas/NullableBucket' }
-        defaultEntryKind:
-          type: [string, 'null']
-          enum: [spend, income, transfer, card_payment, investment, refund, null]
-        archived: { type: boolean }
-    CounterpartyInput:
-      type: object
-      required: [displayName, kind]
-      properties:
-        displayName: { type: string, minLength: 1, maxLength: 100 }
-        kind: { $ref: '#/components/schemas/CounterpartyKind' }
-        ownAccountId: { type: [integer, 'null'] }
-        defaultCategoryId: { type: [integer, 'null'] }
-        defaultBucket: { $ref: '#/components/schemas/NullableBucket' }
-        defaultEntryKind:
-          type: [string, 'null']
-          enum: [spend, income, transfer, card_payment, investment, refund, null]
-    CounterpartyPatch:
-      type: object
-      properties:
-        displayName: { type: string, minLength: 1, maxLength: 100 }
-        kind: { $ref: '#/components/schemas/CounterpartyKind' }
-        ownAccountId: { type: [integer, 'null'] }
-        defaultCategoryId: { type: [integer, 'null'] }
-        defaultBucket: { $ref: '#/components/schemas/NullableBucket' }
-        defaultEntryKind:
-          type: [string, 'null']
-          enum: [spend, income, transfer, card_payment, investment, refund, null]
-        appliesFrom: { $ref: '#/components/schemas/AppliesFrom' }
-        archived: { type: boolean }
-    RuleMatchField:
-      type: string
-      enum: [vpa_prefix, vpa_exact, name_prefix, name_contains, descriptor_contains, reference_exact, channel]
-    CounterpartyRule:
-      type: object
-      required: [id, counterpartyId, matchField, pattern, accountId, direction, priority, effectiveFrom, retired, isSystem]
-      properties:
-        id: { type: integer }
-        counterpartyId: { type: integer }
-        matchField: { $ref: '#/components/schemas/RuleMatchField' }
-        pattern: { type: string }
-        accountId: { type: [integer, 'null'] }
-        direction: { type: [string, 'null'], enum: [D, C, null] }
-        priority: { type: integer }
-        effectiveFrom: { type: [string, 'null'], format: date }
-        retired: { type: boolean }
-        isSystem: { type: boolean }
-    CounterpartyRuleInput:
-      type: object
-      required: [counterpartyId, matchField, pattern, appliesFrom]
-      properties:
-        counterpartyId: { type: integer }
-        matchField: { $ref: '#/components/schemas/RuleMatchField' }
-        pattern: { type: string, minLength: 1, maxLength: 100 }
-        accountId: { type: [integer, 'null'] }
-        direction: { type: [string, 'null'], enum: [D, C, null] }
-        priority: { type: integer, default: 100 }
-        appliesFrom: { $ref: '#/components/schemas/AppliesFrom' }
-    RulePreview:
-      type: object
-      required: [matchedLines, matchedAmount, overriddenByManual, sample]
-      properties:
-        matchedLines: { type: integer }
-        matchedAmount: { $ref: '#/components/schemas/Money' }
-        overriddenByManual: { type: integer }
-        sample:
-          type: array
-          maxItems: 20
-          items: { $ref: '#/components/schemas/Line' }
+    CounterpartyKind:
+      type: string
+      enum: [person, merchant, own_account, employer, government, institution, other]
+    Counterparty:
+      type: object
+      required: [id, displayName, kind, ownAccountId, defaultCategoryId, defaultBucket, defaultEntryKind, archived]
+      properties:
+        id: { type: integer }
+        displayName: { type: string }
+        kind: { $ref: '#/components/schemas/CounterpartyKind' }
+        ownAccountId: { type: [integer, 'null'] }
+        defaultCategoryId: { type: [integer, 'null'] }
+        defaultBucket: { $ref: '#/components/schemas/NullableBucket' }
+        defaultEntryKind:
+          type: [string, 'null']
+          enum: [spend, income, transfer, card_payment, investment, refund, null]
+        archived: { type: boolean }
+    CounterpartyInput:
+      type: object
+      required: [displayName, kind]
+      properties:
+        displayName: { type: string, minLength: 1, maxLength: 100 }
+        kind: { $ref: '#/components/schemas/CounterpartyKind' }
+        ownAccountId: { type: [integer, 'null'] }
+        defaultCategoryId: { type: [integer, 'null'] }
+        defaultBucket: { $ref: '#/components/schemas/NullableBucket' }
+        defaultEntryKind:
+          type: [string, 'null']
+          enum: [spend, income, transfer, card_payment, investment, refund, null]
+    CounterpartyPatch:
+      type: object
+      properties:
+        displayName: { type: string, minLength: 1, maxLength: 100 }
+        kind: { $ref: '#/components/schemas/CounterpartyKind' }
+        ownAccountId: { type: [integer, 'null'] }
+        defaultCategoryId: { type: [integer, 'null'] }
+        defaultBucket: { $ref: '#/components/schemas/NullableBucket' }
+        defaultEntryKind:
+          type: [string, 'null']
+          enum: [spend, income, transfer, card_payment, investment, refund, null]
+        appliesFrom: { $ref: '#/components/schemas/AppliesFrom' }
+        archived: { type: boolean }
+    RuleMatchField:
+      type: string
+      enum: [vpa_prefix, vpa_exact, name_prefix, name_contains, descriptor_contains, reference_exact, channel]
+    CounterpartyRule:
+      type: object
+      required: [id, counterpartyId, matchField, pattern, accountId, direction, priority, effectiveFrom, retired, isSystem]
+      properties:
+        id: { type: integer }
+        counterpartyId: { type: integer }
+        matchField: { $ref: '#/components/schemas/RuleMatchField' }
+        pattern: { type: string }
+        accountId: { type: [integer, 'null'] }
+        direction: { type: [string, 'null'], enum: [D, C, null] }
+        priority: { type: integer }
+        effectiveFrom: { type: [string, 'null'], format: date }
+        retired: { type: boolean }
+        isSystem: { type: boolean }
+    CounterpartyRuleInput:
+      type: object
+      required: [counterpartyId, matchField, pattern, appliesFrom]
+      properties:
+        counterpartyId: { type: integer }
+        matchField: { $ref: '#/components/schemas/RuleMatchField' }
+        pattern: { type: string, minLength: 1, maxLength: 100 }
+        accountId: { type: [integer, 'null'] }
+        direction: { type: [string, 'null'], enum: [D, C, null] }
+        priority: { type: integer, default: 100 }
+        appliesFrom: { $ref: '#/components/schemas/AppliesFrom' }
+    RulePreview:
+      type: object
+      required: [matchedLines, matchedAmount, overriddenByManual, sample]
+      properties:
+        matchedLines: { type: integer }
+        matchedAmount: { $ref: '#/components/schemas/Money' }
+        overriddenByManual: { type: integer }
+        sample:
+          type: array
+          maxItems: 20
+          items: { $ref: '#/components/schemas/Line' }
 
-    TransferLink:
-      type: object
-      required: [id, kind, state, matchedOn, from, to, waitingDays]
-      properties:
-        id: { type: integer }
-        kind: { $ref: '#/components/schemas/TransferKind' }
-        state: { $ref: '#/components/schemas/TransferState' }
-        matchedOn: { type: [string, 'null'], enum: [upi_ref, window, manual, null] }
-        from: { $ref: '#/components/schemas/Line' }
-        to:
-          oneOf:
-            - $ref: '#/components/schemas/Line'
-            - type: 'null'
-        waitingDays: { type: [integer, 'null'], description: Days since the from line while unmatched }
+    TransferLink:
+      type: object
+      required: [id, kind, state, matchedOn, from, to, waitingDays]
+      properties:
+        id: { type: integer }
+        kind: { $ref: '#/components/schemas/TransferKind' }
+        state: { $ref: '#/components/schemas/TransferState' }
+        matchedOn: { type: [string, 'null'], enum: [upi_ref, window, manual, null] }
+        from: { $ref: '#/components/schemas/Line' }
+        to:
+          oneOf:
+            - $ref: '#/components/schemas/Line'
+            - type: 'null'
+        waitingDays: { type: [integer, 'null'], description: Days since the from line while unmatched }
 
-    Coverage:
-      type: object
-      required: [accountId, accountName, isSpendingAccount, coveredTo, nextDueHint]
-      properties:
-        accountId: { type: integer }
-        accountName: { type: string }
-        isSpendingAccount: { type: boolean }
-        coveredTo: { type: [string, 'null'], format: date }
-        nextDueHint: { type: [string, 'null'] }
-    MonthState:
-      type: object
-      required: [yearMonth, state, readyToClose, closedAt, reopenedAt]
-      properties:
-        yearMonth: { $ref: '#/components/schemas/YearMonth' }
-        state: { type: string, enum: [open, closed, changed_after_close] }
-        readyToClose: { type: boolean }
-        closedAt: { type: [string, 'null'], format: date-time }
-        reopenedAt: { type: [string, 'null'], format: date-time }
-    CloseChecklist:
-      type: object
-      required: [yearMonth, accounts, unlabelledCount, unlabelledAmount, unlabelledShare, pendingTransfers, canClose]
-      properties:
-        yearMonth: { $ref: '#/components/schemas/YearMonth' }
-        accounts:
-          type: array
-          items:
-            type: object
-            required: [accountId, accountName, coveredTo, status, gap, ledgerBalance, statementClosingBalance, balancesMatch]
-            properties:
-              accountId: { type: integer }
-              accountName: { type: string }
-              coveredTo: { type: [string, 'null'], format: date }
-              status: { type: string, enum: [covered, gap, exempt] }
-              gap: { type: [string, 'null'], description: 'e.g. "15 Nov to 30 Nov missing"' }
-              ledgerBalance: { $ref: '#/components/schemas/Money' }
-              statementClosingBalance: { $ref: '#/components/schemas/NullableMoney' }
-              balancesMatch: { type: [boolean, 'null'] }
-        unlabelledCount: { type: integer }
-        unlabelledAmount: { $ref: '#/components/schemas/Money' }
-        unlabelledShare: { type: number, minimum: 0, maximum: 1 }
-        pendingTransfers: { type: integer }
-        canClose: { type: boolean }
-    ImportSession:
-      type: object
-      required: [id, startedAt, endedAt, durationMinutes, targetMonth, documentsCount]
-      properties:
-        id: { type: integer }
-        startedAt: { type: string, format: date-time }
-        endedAt: { type: [string, 'null'], format: date-time }
-        durationMinutes: { type: [number, 'null'] }
-        targetMonth: { type: [string, 'null'], pattern: '^\d{4}-(0[1-9]|1[0-2])$' }
-        documentsCount: { type: integer }
+    Coverage:
+      type: object
+      required: [accountId, accountName, isSpendingAccount, coveredTo, nextDueHint]
+      properties:
+        accountId: { type: integer }
+        accountName: { type: string }
+        isSpendingAccount: { type: boolean }
+        coveredTo: { type: [string, 'null'], format: date }
+        nextDueHint: { type: [string, 'null'] }
+    MonthState:
+      type: object
+      required: [yearMonth, state, readyToClose, closedAt, reopenedAt]
+      properties:
+        yearMonth: { $ref: '#/components/schemas/YearMonth' }
+        state: { type: string, enum: [open, closed, changed_after_close] }
+        readyToClose: { type: boolean }
+        closedAt: { type: [string, 'null'], format: date-time }
+        reopenedAt: { type: [string, 'null'], format: date-time }
+    CloseChecklist:
+      type: object
+      required: [yearMonth, accounts, unlabelledCount, unlabelledAmount, unlabelledShare, pendingTransfers, canClose]
+      properties:
+        yearMonth: { $ref: '#/components/schemas/YearMonth' }
+        accounts:
+          type: array
+          items:
+            type: object
+            required: [accountId, accountName, coveredTo, status, gap, ledgerBalance, statementClosingBalance, balancesMatch]
+            properties:
+              accountId: { type: integer }
+              accountName: { type: string }
+              coveredTo: { type: [string, 'null'], format: date }
+              status: { type: string, enum: [covered, gap, exempt] }
+              gap: { type: [string, 'null'], description: 'e.g. "15 Nov to 30 Nov missing"' }
+              ledgerBalance: { $ref: '#/components/schemas/Money' }
+              statementClosingBalance: { $ref: '#/components/schemas/NullableMoney' }
+              balancesMatch: { type: [boolean, 'null'] }
+        unlabelledCount: { type: integer }
+        unlabelledAmount: { $ref: '#/components/schemas/Money' }
+        unlabelledShare: { type: number, minimum: 0, maximum: 1 }
+        pendingTransfers: { type: integer }
+        canClose: { type: boolean }
+    ImportSession:
+      type: object
+      required: [id, startedAt, endedAt, durationMinutes, targetMonth, documentsCount]
+      properties:
+        id: { type: integer }
+        startedAt: { type: string, format: date-time }
+        endedAt: { type: [string, 'null'], format: date-time }
+        durationMinutes: { type: [number, 'null'] }
+        targetMonth: { type: [string, 'null'], pattern: '^\d{4}-(0[1-9]|1[0-2])$' }
+        documentsCount: { type: integer }
 
-    BucketTotals:
-      type: object
-      required: [need, want, savings, unclassified]
-      properties:
-        need: { $ref: '#/components/schemas/Money' }
-        want: { $ref: '#/components/schemas/Money' }
-        savings: { $ref: '#/components/schemas/Money' }
-        unclassified: { $ref: '#/components/schemas/Money' }
-    MonthlySpending:
-      type: object
-      required: [month, monthState, isPartial, asOf, total, incomeBase, byBucket, byCategory, unlabelled, cashShare]
-      properties:
-        month: { $ref: '#/components/schemas/YearMonth' }
-        monthState: { type: string, enum: [open, closed, changed_after_close] }
-        isPartial: { type: boolean, description: Some spending account is not covered to month end }
-        asOf: { type: [string, 'null'], format: date, description: Earliest coverage date among spending accounts }
-        total: { $ref: '#/components/schemas/Money' }
-        incomeBase: { $ref: '#/components/schemas/Money' }
-        byBucket: { $ref: '#/components/schemas/BucketTotals' }
-        byCategory:
-          type: array
-          items:
-            type: object
-            required: [categoryId, name, bucket, amount, count]
-            properties:
-              categoryId: { type: integer }
-              name: { type: string }
-              bucket: { $ref: '#/components/schemas/Bucket' }
-              amount: { $ref: '#/components/schemas/Money' }
-              count: { type: integer }
-        unlabelled:
-          type: object
-          required: [amount, share, count]
-          properties:
-            amount: { $ref: '#/components/schemas/Money' }
-            share: { type: number, minimum: 0, maximum: 1 }
-            count: { type: integer }
-        cashShare: { type: number, minimum: 0, maximum: 1, description: '"Cash, not itemised" / total spend (D-058)' }
-    SpendingTrendPoint:
-      allOf:
-        - $ref: '#/components/schemas/BucketTotals'
-        - type: object
-          required: [month, isPartial]
-          properties:
-            month: { $ref: '#/components/schemas/YearMonth' }
-            isPartial: { type: boolean }
+    BucketTotals:
+      type: object
+      required: [need, want, savings, unclassified]
+      properties:
+        need: { $ref: '#/components/schemas/Money' }
+        want: { $ref: '#/components/schemas/Money' }
+        savings: { $ref: '#/components/schemas/Money' }
+        unclassified: { $ref: '#/components/schemas/Money' }
+    MonthlySpending:
+      type: object
+      required: [month, monthState, isPartial, asOf, total, incomeBase, byBucket, byCategory, unlabelled, cashShare]
+      properties:
+        month: { $ref: '#/components/schemas/YearMonth' }
+        monthState: { type: string, enum: [open, closed, changed_after_close] }
+        isPartial: { type: boolean, description: Some spending account is not covered to month end }
+        asOf: { type: [string, 'null'], format: date, description: Earliest coverage date among spending accounts }
+        total: { $ref: '#/components/schemas/Money' }
+        incomeBase: { $ref: '#/components/schemas/Money' }
+        byBucket: { $ref: '#/components/schemas/BucketTotals' }
+        byCategory:
+          type: array
+          items:
+            type: object
+            required: [categoryId, name, bucket, amount, count]
+            properties:
+              categoryId: { type: integer }
+              name: { type: string }
+              bucket: { $ref: '#/components/schemas/Bucket' }
+              amount: { $ref: '#/components/schemas/Money' }
+              count: { type: integer }
+        unlabelled:
+          type: object
+          required: [amount, share, count]
+          properties:
+            amount: { $ref: '#/components/schemas/Money' }
+            share: { type: number, minimum: 0, maximum: 1 }
+            count: { type: integer }
+        cashShare: { type: number, minimum: 0, maximum: 1, description: '"Cash, not itemised" / total spend (D-058)' }
+    SpendingTrendPoint:
+      allOf:
+        - $ref: '#/components/schemas/BucketTotals'
+        - type: object
+          required: [month, isPartial]
+          properties:
+            month: { $ref: '#/components/schemas/YearMonth' }
+            isPartial: { type: boolean }
 
-    Settings:
-      type: object
-      properties:
-        split503020:
-          type: object
-          required: [need, want, savings]
-          description: Must add up to 100.
-          properties:
-            need: { type: integer, minimum: 0, maximum: 100 }
-            want: { type: integer, minimum: 0, maximum: 100 }
-            savings: { type: integer, minimum: 0, maximum: 100 }
-        sessionIdleMinutes: { type: integer, minimum: 5, maximum: 240 }
-        externalBackupPath: { type: [string, 'null'] }
+    Settings:
+      type: object
+      properties:
+        split503020:
+          type: object
+          required: [need, want, savings]
+          description: Must add up to 100.
+          properties:
+            need: { type: integer, minimum: 0, maximum: 100 }
+            want: { type: integer, minimum: 0, maximum: 100 }
+            savings: { type: integer, minimum: 0, maximum: 100 }
+        sessionIdleMinutes: { type: integer, minimum: 5, maximum: 240 }
+        externalBackupPath: { type: [string, 'null'] }
