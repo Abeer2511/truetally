@@ -313,9 +313,9 @@ The app never runs `Database.Migrate()` against real data (D-061). You apply a r
 4. *(Skip on first install if the service has not been started yet.)* Stop the service (elevated): `Stop-Service TrueTally`.
 5. Apply it as `tt_admin`:
    ```powershell
-   sqlcmd -S .\TRUETALLY -U tt_admin -d TrueTally -b -i artifacts\migrate-<timestamp>.sql
+   sqlcmd -S .\TRUETALLY -U tt_admin -d TrueTally -I -b -i artifacts\migrate-<timestamp>.sql
    ```
-   `-b` stops at the first error. The script is idempotent, so you can run it again after a fix.
+   `-I` enables `QUOTED_IDENTIFIER` (required for filtered indexes) and `-b` stops at the first error. The script is idempotent, so you can run it again after a fix.
 6. Record what was applied:
    ```powershell
    Set-Content artifacts\last-applied-migration.txt "<newest migration name printed in step 2>"

@@ -53,6 +53,29 @@ try {
         throw "Expected generated SQL script at '$scriptPath' was missing or empty."
     }
 
+    $rawSql = [System.IO.File]::ReadAllText($scriptPath)
+    $newline = if ($rawSql.Contains("`r`n")) { "`r`n" } else { "`n" }
+
+    # SQL Server requires CREATE [OR ALTER] TRIGGER/VIEW/PROC/FUNCTION to start its own batch,
+    # while EF Core --idempotent wraps raw Sql() statements inside IF NOT EXISTS (...) BEGIN ... END.
+    # Wrapping those DDL blocks in EXEC(N'...') preserves idempotency and batch/variable isolation.
+    $ddlPattern = '(?ms)(^BEGIN\r?\n)([ \t]*CREATE\s+(?:OR\s+ALTER\s+)?(?:TRIGGER|VIEW|PROC(?:EDURE)?|FUNCTION)\b.*?)(^END;)'
+    $normalizedSql = [System.Text.RegularExpressions.Regex]::Replace(
+        $rawSql,
+        $ddlPattern,
+        [System.Text.RegularExpressions.MatchEvaluator] {
+            param($m)
+            $ddl = $m.Groups[2].Value.TrimEnd("`r", "`n")
+            $escapedDdl = $ddl.Replace("'", "''")
+            return "$($m.Groups[1].Value)    EXEC(N'$escapedDdl');$newline$($m.Groups[3].Value)"
+        })
+
+    if (-not $normalizedSql.TrimStart().StartsWith('SET QUOTED_IDENTIFIER ON', [System.StringComparison]::OrdinalIgnoreCase)) {
+        $normalizedSql = "SET QUOTED_IDENTIFIER ON;$newline" + "GO$newline$newline$normalizedSql"
+    }
+
+    [System.IO.File]::WriteAllText($scriptPath, $normalizedSql, [System.Text.UTF8Encoding]::new($false))
+
     Write-Output 'Migrations in build:'
     foreach ($m in $migrations) {
         Write-Output "  - $m"
