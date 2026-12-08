@@ -4,8 +4,6 @@ import { useQuery } from "@tanstack/react-query";
 import {
   BookOpen,
   CalendarRange,
-  ChevronLeft,
-  ChevronRight,
   HeartPulse,
   Inbox,
   Landmark,
@@ -17,15 +15,11 @@ import {
 } from "lucide-react";
 import { fetchHealth } from "@/api/client";
 import { useLockMutation } from "@/features/auth/useSession";
-import {
-  buildYearMonthOptions,
-  formatTimestamp,
-  formatYearMonthLabel,
-  shiftYearMonth,
-} from "@/lib/dates";
+import { formatTimestamp } from "@/lib/dates";
 import { cn } from "@/lib/utils";
 import { Button } from "@/ui/button";
 import { useSelectedMonth } from "./MonthContext";
+import { MonthYearPicker } from "./MonthYearPicker";
 
 const NAV_ITEMS = [
   { to: "/", label: "Dashboard", icon: LayoutDashboard, end: true },
@@ -43,7 +37,6 @@ export function AppShell() {
   const closeDrawerButtonRef = useRef<HTMLButtonElement | null>(null);
 
   const { selectedMonth, setSelectedMonth } = useSelectedMonth();
-  const monthOptions = buildYearMonthOptions(selectedMonth);
   const lockMutation = useLockMutation();
 
   const healthQuery = useQuery({
@@ -185,38 +178,7 @@ export function AppShell() {
               <Menu className="size-icon-sm" strokeWidth={1.5} aria-hidden="true" />
             </Button>
 
-            <div className="flex items-center gap-1" role="group" aria-label="Month picker">
-              <Button
-                type="button"
-                variant="outline"
-                size="icon"
-                aria-label="Previous month"
-                onClick={() => setSelectedMonth(shiftYearMonth(selectedMonth, -1))}
-              >
-                <ChevronLeft className="size-icon-sm" strokeWidth={1.5} aria-hidden="true" />
-              </Button>
-              <select
-                aria-label="Selected month"
-                value={selectedMonth}
-                onChange={(event) => setSelectedMonth(event.target.value)}
-                className="tt-transition-action h-8 rounded-md border border-border bg-card px-3 text-sm font-medium text-foreground outline-none focus-visible:border-primary focus-visible:ring-2 focus-visible:ring-primary/30"
-              >
-                {monthOptions.map((month) => (
-                  <option key={month} value={month}>
-                    {formatYearMonthLabel(month)}
-                  </option>
-                ))}
-              </select>
-              <Button
-                type="button"
-                variant="outline"
-                size="icon"
-                aria-label="Next month"
-                onClick={() => setSelectedMonth(shiftYearMonth(selectedMonth, 1))}
-              >
-                <ChevronRight className="size-icon-sm" strokeWidth={1.5} aria-hidden="true" />
-              </Button>
-            </div>
+            <MonthYearPicker value={selectedMonth} onChange={setSelectedMonth} />
           </div>
 
           <div className="flex flex-wrap items-center gap-4 text-xs text-secondary-foreground">
