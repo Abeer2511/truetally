@@ -4,9 +4,9 @@ Status only. Decisions live in `docs/decisions.md`; tasks live in `docs/implemen
 
 ## Current
 
-- **Stage:** Stage 1 (Foundations) backend, real-machine install, and DS-01 design system complete (`S1-16`, `S1-17`, and DS-01 done; S1-18 UI and S1-19 acceptance remain).
-- **Next agent task:** S1-18 Tokens, app shell, unlock and Health screens.
-- **Blocked:** S2-11 waits for S1-18, S2-08, and S2-09.
+- **Stage:** Stage 1 (Foundations) agent tasks complete (`S1-18` UI complete; `S1-19` Stage 1 acceptance and owner visual confirmation remain).
+- **Next agent task:** S2-01 PdfProbe tool.
+- **Blocked:** S2-11 waits for S2-08 and S2-09.
 
 ## Open checks (him)
 
@@ -22,6 +22,8 @@ Status only. Decisions live in `docs/decisions.md`; tasks live in `docs/implemen
 ## Log
 
 Newest first. One entry per finished task: date, task ID, what changed, tests added, anything he must do.
+
+- 2026-12-08: S1-18 Tokens, app shell, unlock and Health screens. Tokens & CSS: populated `web/src/styles/tokens.css` from `docs/design-system.md` (light-only palette, 4px spacing scale, layout widths, Geist typography, radii, and motion curve/durations), restricted Tailwind v4 `@theme inline` in `web/src/styles/index.css` to those tokens only (clearing default palettes, arbitrary spacing multipliers, dark mode, shadows, and looping animations), and updated `web/src/ui/button.tsx` + added `web/src/ui/status-badge.tsx`. Utilities & API: added string-only Indian money formatting in `web/src/lib/money.ts` (zero JS `number` conversion), date/month/size helpers in `web/src/lib/dates.ts`, JSON bundle download helper in `web/src/lib/download.ts`, and `ApiError`/session-lock handling + typed OpenAPI endpoints in `web/src/api/client.ts`. Screens & shell: added `web/src/features/auth/useSession.ts` and `UnlockScreen.tsx` (passphrase gate, `wrong_passphrase` / `too_many_attempts` lockout display, auto-lock on `401 locked`), `MonthContext.tsx` and `AppShell.tsx` (256px sidebar + keyboard-accessible mobile drawer, 7 routes, 56px top bar with month picker, last import, last backup, and Lock button), `HealthPage.tsx` (7 system checks, `Back up now` with job polling, diagnostic bundle JSON download, `Copied to external drive` checkbox via `PATCH /api/backups/{backupId}`, backup history, and failed job retry), plain `AccountsPage.tsx`, `StagePlaceholderPage.tsx`, and `App.tsx` routing. Note: no new npm packages added (DoD rule 6; CSS transitions used for S1-18, while `motion` and `@visx` stay deferred until chart/polish tasks). Tests added: `web/src/lib/money.test.ts` (6 tests), `web/src/app/App.test.tsx` (3 tests), `web/src/features/health/HealthPage.test.tsx` (2 tests); all checks pass (`npm --prefix web run typecheck`, `npm --prefix web test`: 11/11, `npm --prefix web run build`, `dotnet build`: 0 warnings, `dotnet test`: 43 Core, 37 Data, 88 Api). Next for him: review and commit, verify the shell against `docs/design-system.md` on his machine (in dev against LocalDB or after deploying), and complete `S1-19` (Stage 1 acceptance).
 
 - 2026-12-08: DS-01 Design system. Added `PRODUCT.md` and the owner-approved `docs/design-system.md` covering the statement-to-ledger workbench direction, tokens, typography, spacing, shell, widgets, charts, and motion. Updated D-111–D-114 to record reference usage, motion behavior, and the modular `@visx` chart choice after reviewing official project documentation; updated D-112 to make the design-system document the token source of truth. No tests added (documentation-only); proposed text contrast checked at 4.63:1 or higher. Next for him: review and commit these docs, then ask for S1-18.
 

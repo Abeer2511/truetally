@@ -1,0 +1,466 @@
+import { useEffect, useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Download, HardDrive, RefreshCw } from "lucide-react";
+import {
+  ApiError,
+  fetchBackups,
+  fetchDiagnosticBundle,
+  fetchHealth,
+  fetchJob,
+  fetchJobs,
+  retryJob,
+  startBackup,
+  updateBackupExternalCopy,
+  type HealthComponent,
+} from "@/api/client";
+import { formatBytes, formatTimestamp } from "@/lib/dates";
+import { downloadJsonFile } from "@/lib/download";
+import { Button } from "@/ui/button";
+import { StatusBadge, type StatusTone } from "@/ui/status-badge";
+
+const COMPONENT_LABELS: Record<HealthComponent["name"], string> = {
+  database: "Database",
+  jobs: "Background jobs",
+  backups: "Local & mirror backups",
+  external_drive: "External drive copy",
+  data_key: "Backup encryption key",
+  disk_space: "Disk space",
+  restore_test: "Monthly restore test",
+};
+
+const STATUS_LABELS: Record<HealthComponent["status"], string> = {
+  ok: "OK",
+  warn: "Attention",
+  down: "Down",
+};
+
+function getErrorText(error: unknown): string {
+  if (error instanceof ApiError) {
+    return error.message;
+  }
+  if (error instanceof Error) {
+    return error.message;
+  }
+  return "Request failed.";
+}
+
+function getBackupStatusTone(status: string): StatusTone {
+  switch (status) {
+    case "done":
+      return "ok";
+    case "running":
+      return "info";
+    case "failed":
+      return "down";
+    default:
+      return "neutral";
+  }
+}
+
+export function HealthPage() {
+  const queryClient = useQueryClient();
+  const [activeBackupJobId, setActiveBackupJobId] = useState<number | null>(null);
+  const [backupNotice, setBackupNotice] = useState<{ tone: StatusTone; text: string } | null>(null);
+  const [bundleError, setBundleError] = useState<string | null>(null);
+  const [bundleDownloading, setBundleDownloading] = useState(false);
+
+  const healthQuery = useQuery({
+    queryKey: ["health"],
+    queryFn: fetchHealth,
+    retry: false,
+  });
+
+  const backupsQuery = useQuery({
+    queryKey: ["backups"],
+    queryFn: fetchBackups,
+    retry: false,
+  });
+
+  const jobsQuery = useQuery({
+    queryKey: ["jobs"],
+    queryFn: () => fetchJobs(),
+    retry: false,
+  });
+
+  const activeJobQuery = useQuery({
+    queryKey: ["job", activeBackupJobId],
+    queryFn: () => fetchJob(activeBackupJobId!),
+    enabled: activeBackupJobId !== null,
+    refetchInterval: (query) => {
+      const status = query.state.data?.status;
+      return status === "done" || status === "failed" ? false : 1000;
+    },
+    retry: false,
+  });
+
+  useEffect(() => {
+    const job = activeJobQuery.data;
+    if (!job || activeBackupJobId === null) {
+      return;
+    }
+
+    if (job.status === "done") {
+      setActiveBackupJobId(null);
+      setBackupNotice({ tone: "ok", text: `Backup job #${job.id} completed.` });
+      void queryClient.invalidateQueries({ queryKey: ["health"] });
+      void queryClient.invalidateQueries({ queryKey: ["backups"] });
+      void queryClient.invalidateQueries({ queryKey: ["jobs"] });
+    } else if (job.status === "failed") {
+      setActiveBackupJobId(null);
+      const reason = job.errorCode ? ` (${job.errorCode})` : "";
+      setBackupNotice({ tone: "down", text: `Backup job #${job.id} failed${reason}.` });
+      void queryClient.invalidateQueries({ queryKey: ["health"] });
+      void queryClient.invalidateQueries({ queryKey: ["backups"] });
+      void queryClient.invalidateQueries({ queryKey: ["jobs"] });
+    }
+  }, [activeJobQuery.data, activeBackupJobId, queryClient]);
+
+  const startBackupMutation = useMutation({
+    mutationFn: startBackup,
+    onSuccess: (jobRef) => {
+      setActiveBackupJobId(jobRef.jobId);
+      setBackupNotice({ tone: "info", text: `Backup job #${jobRef.jobId} queued...` });
+      void queryClient.invalidateQueries({ queryKey: ["jobs"] });
+    },
+    onError: (error) => {
+      setBackupNotice({ tone: "down", text: getErrorText(error) });
+    },
+  });
+
+  const confirmExternalMutation = useMutation({
+    mutationFn: ({ backupId, copiedToExternal }: { backupId: number; copiedToExternal: boolean }) =>
+      updateBackupExternalCopy(backupId, copiedToExternal),
+    onSuccess: async () => {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["backups"] }),
+        queryClient.invalidateQueries({ queryKey: ["health"] }),
+      ]);
+    },
+  });
+
+  const retryJobMutation = useMutation({
+    mutationFn: (jobId: number) => retryJob(jobId),
+    onSuccess: async () => {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["jobs"] }),
+        queryClient.invalidateQueries({ queryKey: ["health"] }),
+      ]);
+    },
+  });
+
+  async function handleDownloadBundle() {
+    setBundleError(null);
+    setBundleDownloading(true);
+    try {
+      const bundle = await fetchDiagnosticBundle();
+      const dateStamp = new Date().toISOString().slice(0, 10);
+      downloadJsonFile(`truetally-diagnostics-${dateStamp}.json`, bundle);
+    } catch (error) {
+      setBundleError(getErrorText(error));
+    } finally {
+      setBundleDownloading(false);
+    }
+  }
+
+  function handleRefreshAll() {
+    void queryClient.invalidateQueries({ queryKey: ["health"] });
+    void queryClient.invalidateQueries({ queryKey: ["backups"] });
+    void queryClient.invalidateQueries({ queryKey: ["jobs"] });
+  }
+
+  const backups = backupsQuery.data ?? [];
+  const latestDoneBackup = backups.find((run) => run.status === "done") ?? null;
+  const jobs = jobsQuery.data ?? [];
+  const visibleJobs = jobs.filter((job) => job.status !== "done").slice(0, 10);
+
+  return (
+    <div className="tt-reveal flex flex-col gap-6">
+      <header className="flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <h1 className="text-title font-medium text-foreground">Health</h1>
+          <p className="mt-1 text-sm text-secondary-foreground">
+            Service status, backups, external copy confirmation, and diagnostics
+            {healthQuery.data ? ` · v${healthQuery.data.appVersion}` : ""}.
+          </p>
+        </div>
+        <Button type="button" variant="outline" onClick={handleRefreshAll}>
+          <RefreshCw className="size-icon-sm" strokeWidth={1.5} aria-hidden="true" />
+          <span>Refresh</span>
+        </Button>
+      </header>
+
+      {/* Actions & external copy confirmation */}
+      <section
+        aria-labelledby="backup-actions-heading"
+        className="rounded-lg border border-border bg-card p-5"
+      >
+        <h2 id="backup-actions-heading" className="text-base font-medium text-foreground">
+          Backups and diagnostics
+        </h2>
+
+        <div className="mt-4 flex flex-wrap items-center gap-3">
+          <Button
+            type="button"
+            disabled={startBackupMutation.isPending || activeBackupJobId !== null}
+            onClick={() => {
+              setBackupNotice(null);
+              void startBackupMutation.mutateAsync();
+            }}
+          >
+            <HardDrive className="size-icon-sm" strokeWidth={1.5} aria-hidden="true" />
+            <span>
+              {startBackupMutation.isPending || activeBackupJobId !== null
+                ? "Backing up..."
+                : "Back up now"}
+            </span>
+          </Button>
+
+          <Button
+            type="button"
+            variant="outline"
+            disabled={bundleDownloading}
+            onClick={() => {
+              void handleDownloadBundle();
+            }}
+          >
+            <Download className="size-icon-sm" strokeWidth={1.5} aria-hidden="true" />
+            <span>
+              {bundleDownloading ? "Preparing bundle..." : "Download diagnostic bundle"}
+            </span>
+          </Button>
+        </div>
+
+        {backupNotice ? (
+          <div className="mt-3 flex items-center gap-2" role="status">
+            <StatusBadge tone={backupNotice.tone} label={backupNotice.tone === "ok" ? "Done" : backupNotice.tone === "down" ? "Error" : "Running"} />
+            <span className="text-sm text-secondary-foreground">{backupNotice.text}</span>
+          </div>
+        ) : null}
+
+        {bundleError ? (
+          <p className="mt-3 text-sm text-destructive" role="alert">
+            Diagnostic bundle failed: {bundleError}
+          </p>
+        ) : null}
+
+        <div className="mt-5 border-t border-border pt-4">
+          <label
+            htmlFor="external-copy-checkbox"
+            className="flex items-start gap-3 text-sm text-foreground"
+          >
+            <input
+              id="external-copy-checkbox"
+              type="checkbox"
+              className="mt-1 size-4 accent-primary"
+              checked={latestDoneBackup?.copiedToExternal ?? false}
+              disabled={!latestDoneBackup || confirmExternalMutation.isPending}
+              onChange={(event) => {
+                if (!latestDoneBackup) {
+                  return;
+                }
+                void confirmExternalMutation.mutateAsync({
+                  backupId: latestDoneBackup.id,
+                  copiedToExternal: event.target.checked,
+                });
+              }}
+            />
+            <span className="flex flex-col gap-1">
+              <span className="font-medium">Copied to external drive</span>
+              <span className="text-xs text-muted-foreground">
+                {latestDoneBackup
+                  ? `Latest completed backup #${latestDoneBackup.id} (${formatTimestamp(
+                      latestDoneBackup.finishedAt ?? latestDoneBackup.startedAt,
+                    )}, ${formatBytes(latestDoneBackup.sizeBytes)})${
+                      latestDoneBackup.externalConfirmedAt
+                        ? ` · Confirmed ${formatTimestamp(latestDoneBackup.externalConfirmedAt)}`
+                        : ""
+                    }`
+                  : "Run a completed backup first before confirming an external copy."}
+              </span>
+            </span>
+          </label>
+
+          {confirmExternalMutation.error ? (
+            <p className="mt-2 text-sm text-destructive" role="alert">
+              Could not update external copy confirmation: {getErrorText(confirmExternalMutation.error)}
+            </p>
+          ) : null}
+        </div>
+      </section>
+
+      {/* Health summary & components */}
+      <section aria-labelledby="components-heading" className="rounded-lg border border-border bg-card p-5">
+        <div className="flex flex-wrap items-baseline justify-between gap-2">
+          <h2 id="components-heading" className="text-base font-medium text-foreground">
+            System checks
+          </h2>
+          {healthQuery.data ? (
+            <div className="flex flex-wrap gap-4 text-xs text-muted-foreground">
+              <span>
+                External copy:{" "}
+                <strong className="font-medium text-foreground tabular-nums">
+                  {formatTimestamp(healthQuery.data.lastExternalCopyAt)}
+                </strong>
+              </span>
+              <span>
+                Restore test:{" "}
+                <strong className="font-medium text-foreground tabular-nums">
+                  {formatTimestamp(healthQuery.data.lastRestoreVerifiedAt)}
+                </strong>
+              </span>
+            </div>
+          ) : null}
+        </div>
+
+        {healthQuery.isLoading ? (
+          <p className="mt-4 text-sm text-muted-foreground">Loading health status...</p>
+        ) : healthQuery.isError ? (
+          <p className="mt-4 text-sm text-destructive" role="alert">
+            Could not load health status: {getErrorText(healthQuery.error)}
+          </p>
+        ) : (
+          <ul className="mt-4 divide-y divide-border">
+            {healthQuery.data?.components.map((component) => (
+              <li
+                key={component.name}
+                className="flex flex-col gap-1 py-3 sm:flex-row sm:items-start sm:justify-between sm:gap-4"
+              >
+                <div className="flex flex-col gap-1">
+                  <div className="flex items-center gap-2">
+                    <StatusBadge
+                      tone={component.status}
+                      label={STATUS_LABELS[component.status]}
+                    />
+                    <span className="text-sm font-medium text-foreground">
+                      {COMPONENT_LABELS[component.name]}
+                    </span>
+                  </div>
+                  <p className="text-sm text-secondary-foreground">{component.message}</p>
+                  {component.fix ? (
+                    <p className="text-xs text-muted-foreground">Fix: {component.fix}</p>
+                  ) : null}
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+
+      {/* Failed / active jobs */}
+      {visibleJobs.length > 0 ? (
+        <section aria-labelledby="jobs-heading" className="rounded-lg border border-border bg-card p-5">
+          <h2 id="jobs-heading" className="text-base font-medium text-foreground">
+            Background jobs needing attention
+          </h2>
+          <div className="mt-4 overflow-x-auto">
+            <table className="w-full border-collapse text-left text-sm">
+              <thead>
+                <tr className="h-table-row-dense border-b border-border text-xs text-muted-foreground">
+                  <th className="pr-4 font-medium">Job</th>
+                  <th className="pr-4 font-medium">Kind</th>
+                  <th className="pr-4 font-medium">Status</th>
+                  <th className="pr-4 font-medium">Error</th>
+                  <th className="text-right font-medium">Action</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-border">
+                {visibleJobs.map((job) => (
+                  <tr key={job.id} className="h-table-row">
+                    <td className="pr-4 tabular-nums">#{job.id}</td>
+                    <td className="pr-4">{job.kind}</td>
+                    <td className="pr-4">
+                      <StatusBadge
+                        tone={
+                          job.status === "failed"
+                            ? "down"
+                            : job.status === "running"
+                              ? "info"
+                              : "neutral"
+                        }
+                        label={job.status}
+                      />
+                    </td>
+                    <td className="pr-4 text-xs text-secondary-foreground">
+                      {job.errorCode ?? "—"}
+                    </td>
+                    <td className="text-right">
+                      {job.status === "failed" ? (
+                        <Button
+                          type="button"
+                          size="xs"
+                          variant="outline"
+                          disabled={retryJobMutation.isPending}
+                          onClick={() => {
+                            void retryJobMutation.mutateAsync(job.id);
+                          }}
+                        >
+                          Retry
+                        </Button>
+                      ) : (
+                        <span className="text-xs text-muted-foreground">—</span>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      ) : null}
+
+      {/* Recent backups */}
+      <section aria-labelledby="backups-heading" className="rounded-lg border border-border bg-card p-5">
+        <h2 id="backups-heading" className="text-base font-medium text-foreground">
+          Recent backups
+        </h2>
+
+        {backupsQuery.isLoading ? (
+          <p className="mt-4 text-sm text-muted-foreground">Loading backup runs...</p>
+        ) : backupsQuery.isError ? (
+          <p className="mt-4 text-sm text-destructive" role="alert">
+            Could not load backup history: {getErrorText(backupsQuery.error)}
+          </p>
+        ) : backups.length === 0 ? (
+          <p className="mt-4 text-sm text-muted-foreground">No backups recorded yet.</p>
+        ) : (
+          <div className="mt-4 overflow-x-auto">
+            <table className="w-full border-collapse text-left text-sm">
+              <thead>
+                <tr className="h-table-row-dense border-b border-border text-xs text-muted-foreground">
+                  <th className="pr-4 font-medium">Started</th>
+                  <th className="pr-4 font-medium">Reason</th>
+                  <th className="pr-4 font-medium">Status</th>
+                  <th className="pr-4 text-right font-medium">Size</th>
+                  <th className="pr-4 font-medium">Mirror</th>
+                  <th className="pr-4 font-medium">External drive</th>
+                  <th className="font-medium">Restore test</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-border">
+                {backups.map((run) => (
+                  <tr key={run.id} className="h-table-row">
+                    <td className="pr-4 tabular-nums">{formatTimestamp(run.startedAt)}</td>
+                    <td className="pr-4">{run.reason}</td>
+                    <td className="pr-4">
+                      <StatusBadge tone={getBackupStatusTone(run.status)} label={run.status} />
+                    </td>
+                    <td className="pr-4 text-right tabular-nums">{formatBytes(run.sizeBytes)}</td>
+                    <td className="pr-4">{run.copiedToMirror ? "Copied" : "No"}</td>
+                    <td className="pr-4">
+                      {run.copiedToExternal
+                        ? formatTimestamp(run.externalConfirmedAt, "Confirmed")
+                        : "Not confirmed"}
+                    </td>
+                    <td className="tabular-nums">
+                      {formatTimestamp(run.restoreVerifiedAt, "Not yet")}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+    </div>
+  );
+}

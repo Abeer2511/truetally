@@ -186,7 +186,7 @@ Goal: an empty but real app. It runs as the service, is locked by the passphrase
 
   Done when the dev UI has something to show and the task refuses a non-LocalDB connection.
 
-- [ ] **S1-18 Tokens, app shell, unlock and Health screens.** Owner: agent. Depends: DS-01, S1-08, S1-14.
+- [x] **S1-18 Tokens, app shell, unlock and Health screens.** Owner: agent. Depends: DS-01, S1-08, S1-14.
   - `web/src/styles/tokens.css` from `docs/design-system.md`, with Tailwind configured to use only those tokens.
   - The shell from architecture §8: navigation, top bar with month picker, last import and last backup.
   - Unlock screen. A plain Health page with Back up now, the diagnostic bundle download, and a checkbox to confirm copying the latest backup to an external drive (`PATCH /api/backups/{backupId}`).
