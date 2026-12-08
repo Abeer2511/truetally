@@ -117,6 +117,28 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/JobRef' }
         '401': { $ref: '#/components/responses/Problem' }
+  /api/backups/{backupId}:
+    parameters:
+      - { name: backupId, in: path, required: true, schema: { type: integer } }
+    patch:
+      tags: [health]
+      operationId: updateBackupRun
+      description: Confirm or clear whether a completed backup run has been copied to an external drive (D-035).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/BackupRunPatch' }
+      responses:
+        '200':
+          description: Updated
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BackupRun' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
 
   /api/accounts:
     get:
@@ -1136,7 +1158,7 @@ components:
           items: { type: string }
     BackupRun:
       type: object
-      required: [id, reason, status, startedAt, finishedAt, sizeBytes, copiedToExternal, restoreVerifiedAt]
+      required: [id, reason, status, startedAt, finishedAt, sizeBytes, copiedToMirror, copiedToExternal, externalConfirmedAt, restoreVerifiedAt]
       properties:
         id: { type: integer }
         reason: { type: string, enum: [scheduled, pre_import, pre_migrate, manual] }
@@ -1144,8 +1166,15 @@ components:
         startedAt: { type: string, format: date-time }
         finishedAt: { type: [string, 'null'], format: date-time }
         sizeBytes: { type: [integer, 'null'] }
-        copiedToExternal: { type: boolean }
+        copiedToMirror: { type: boolean, description: Automatic copy to the configured secondary mirror folder succeeded. }
+        copiedToExternal: { type: boolean, description: Owner confirmed this backup was copied to an external drive. }
+        externalConfirmedAt: { type: [string, 'null'], format: date-time }
         restoreVerifiedAt: { type: [string, 'null'], format: date-time }
+    BackupRunPatch:
+      type: object
+      required: [copiedToExternal]
+      properties:
+        copiedToExternal: { type: boolean }
 
     Account:
       type: object
@@ -1652,4 +1681,6 @@ components:
             want: { type: integer, minimum: 0, maximum: 100 }
             savings: { type: integer, minimum: 0, maximum: 100 }
         sessionIdleMinutes: { type: integer, minimum: 5, maximum: 240 }
-        externalBackupPath: { type: [string, 'null'] }
+        externalBackupPath:
+          type: [string, 'null']
+          description: Automatic secondary backup mirror directory containing truetally-backup.marker (e.g. D:\TrueTally-backup).

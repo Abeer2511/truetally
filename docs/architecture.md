@@ -218,9 +218,9 @@ Order of a call:
 **Backups:**
 1. `BACKUP DATABASE … TO DISK = 'C:\TrueTally\data\backups\tmp.bak' WITH CHECKSUM, COPY_ONLY` (Express has no SQL Server Agent, so the app's timer runs it; a Task Scheduler entry is the fallback).
 2. The app encrypts the `.bak` with the same data key scheme, writes `truetally-<utc>.bak.enc`, deletes `tmp.bak`, and records `backup_runs`.
-3. If the external drive is connected (configured path, checked for a marker file `truetally-backup.marker`), it copies the newest encrypted backup there.
+3. If the configured secondary backup mirror (`externalBackupPath`, e.g. `D:\TrueTally-backup\` on a separate physical HDD, outside OneDrive) exists and contains `truetally-backup.marker`, the app automatically copies the newest encrypted backup there and records `copied_to_mirror = 1`. Normal folder access is kept as-is (with `truetally-svc` granted Modify) because `.bak.enc` and `recovery-key.json` are encrypted.
 4. Runs: daily at 21:00 if the machine is on, before every import commit, before every migration (by `migrate.ps1`'s checklist), and on demand.
-5. The dashboard shows "Last backup" and "Last copy to external drive"; the health page goes amber after 7 days without an external copy.
+5. Periodically (at least every 30 days), he manually copies the newest `truetally-*.bak.enc` (and `recovery-key.json`) from `D:\TrueTally-backup\` to an external drive / offline storage and checks the confirmation checkbox on the Health page (`PATCH /api/backups/{backupId}`, setting `copied_to_external = 1` and `external_confirmed_at`). The dashboard/Health shows "Last backup" and "Last copy to external drive"; Health warns if a configured mirror copy missed, and turns amber after 30 days without a confirmed external copy.
 6. **Monthly restore test** (`scripts/restore-test.ps1`, run by him): decrypt the latest backup, restore it under a scratch database name on the real instance, compare row counts and the sum of postings per account, drop the scratch database, record `restore_verified_at`.
 7. SQL Server reads and writes `.bak` files as its own identity (`NT SERVICE\MSSQL$TRUETALLY`), so that identity has Modify on `data\backups` only (runbooks §5).
 

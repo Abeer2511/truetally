@@ -51,10 +51,25 @@ public sealed class HealthDiagnosticsAndSchemaGuardTests
         await harness.Client.PatchAsJsonAsync("/api/settings", new { externalBackupPath = externalDir });
 
         var backupService = harness.Services.GetRequiredService<BackupService>();
-        await backupService.RunBackupAsync(BackupReasons.Manual);
+        var backupResult = await backupService.RunBackupAsync(BackupReasons.Manual);
+        backupResult.CopiedToMirror.ShouldBeTrue();
         var scratchName = $"tt_health_restore_{Guid.NewGuid():N}";
         var restoreRes = await backupService.RunRestoreTestAsync(scratchName);
         restoreRes.Matched.ShouldBeTrue();
+
+        // Mirror ran automatically, so backups is ok, while external_drive warns until manual confirmation.
+        var preConfirmHealth = await harness.Client.GetFromJsonAsync<HealthDto>("/api/health");
+        preConfirmHealth.ShouldNotBeNull();
+        preConfirmHealth.Components.Single(c => c.Name == "backups").Status.ShouldBe("ok");
+        preConfirmHealth.Components.Single(c => c.Name == "external_drive").Status.ShouldBe("warn");
+        preConfirmHealth.LastExternalCopyAt.ShouldBeNull();
+
+        using (var confirmResp = await harness.Client.PatchAsJsonAsync(
+            $"/api/backups/{backupResult.BackupRunId}",
+            new { copiedToExternal = true }))
+        {
+            confirmResp.StatusCode.ShouldBe(HttpStatusCode.OK);
+        }
 
         var health = await harness.Client.GetFromJsonAsync<HealthDto>("/api/health");
         health.ShouldNotBeNull();
@@ -72,8 +87,13 @@ public sealed class HealthDiagnosticsAndSchemaGuardTests
         health.Components.Single(c => c.Name == "disk_space").Status.ShouldBe("ok");
         health.Components.Single(c => c.Name == "restore_test").Status.ShouldBe("ok");
 
-        // Advance > 7 days without an external copy -> session expires too, then after unlock external_drive turns warn.
-        clock.Advance(TimeSpan.FromDays(8));
+        // At 29 days, external_drive is still ok; past 30 days without a new external copy, it turns warn.
+        clock.Advance(TimeSpan.FromDays(29));
+        await harness.UnlockAsync();
+        var stillFreshHealth = await harness.Client.GetFromJsonAsync<HealthDto>("/api/health");
+        stillFreshHealth!.Components.Single(c => c.Name == "external_drive").Status.ShouldBe("ok");
+
+        clock.Advance(TimeSpan.FromDays(2));
         await harness.UnlockAsync();
         var staleHealth = await harness.Client.GetFromJsonAsync<HealthDto>("/api/health");
         staleHealth!.Components.Single(c => c.Name == "external_drive").Status.ShouldBe("warn");
@@ -217,5 +237,34 @@ public sealed class HealthDiagnosticsAndSchemaGuardTests
 
         File.Exists(keyPath).ShouldBeFalse();
         LogScan.AssertClean(harness.LogSink);
+    }
+
+    [Fact]
+    public async Task Health_warns_on_backups_when_mirror_is_configured_without_marker_and_copy_is_skipped()
+    {
+        await using var dbOwner = new TemporaryLocalDbDatabase();
+        await dbOwner.InitializeAsync();
+
+        var clock = new FakeTimeProvider(new DateTimeOffset(2026, 12, 8, 10, 0, 0, TimeSpan.Zero));
+        await using var harness = await ApiTestHostHarness.StartAsync(
+            connectionString: dbOwner.ConnectionString,
+            timeProvider: clock);
+        await harness.UnlockAsync();
+
+        var mirrorWithoutMarker = Path.Combine(harness.TempRoot, "mirror_no_marker");
+        Directory.CreateDirectory(mirrorWithoutMarker);
+        await harness.Client.PatchAsJsonAsync("/api/settings", new { externalBackupPath = mirrorWithoutMarker });
+
+        var backupService = harness.Services.GetRequiredService<BackupService>();
+        var result = await backupService.RunBackupAsync(BackupReasons.Manual);
+        result.CopiedToMirror.ShouldBeFalse();
+
+        var health = await harness.Client.GetFromJsonAsync<HealthDto>("/api/health");
+        health.ShouldNotBeNull();
+        var backupsHealth = health.Components.Single(c => c.Name == "backups");
+        backupsHealth.Status.ShouldBe("warn");
+        backupsHealth.Message.ShouldContain("mirror");
+
+        LogScan.AssertClean(harness.LogSink, [mirrorWithoutMarker]);
     }
 }

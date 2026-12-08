@@ -117,6 +117,25 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/backups/{backupId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                backupId: number;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** @description Confirm or clear whether a completed backup run has been copied to an external drive (D-035). */
+        patch: operations["updateBackupRun"];
+        trace?: never;
+    };
     "/api/accounts": {
         parameters: {
             query?: never;
@@ -868,9 +887,17 @@ export interface components {
             /** Format: date-time */
             finishedAt: string | null;
             sizeBytes: number | null;
+            /** @description Automatic copy to the configured secondary mirror folder succeeded. */
+            copiedToMirror: boolean;
+            /** @description Owner confirmed this backup was copied to an external drive. */
             copiedToExternal: boolean;
             /** Format: date-time */
+            externalConfirmedAt: string | null;
+            /** Format: date-time */
             restoreVerifiedAt: string | null;
+        };
+        BackupRunPatch: {
+            copiedToExternal: boolean;
         };
         Account: {
             id: number;
@@ -1295,6 +1322,7 @@ export interface components {
                 savings: number;
             };
             sessionIdleMinutes?: number;
+            /** @description Automatic secondary backup mirror directory containing truetally-backup.marker (e.g. D:\TrueTally-backup). */
             externalBackupPath?: string | null;
         };
     };
@@ -1490,6 +1518,36 @@ export interface operations {
                 };
             };
             401: components["responses"]["Problem"];
+        };
+    };
+    updateBackupRun: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                backupId: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BackupRunPatch"];
+            };
+        };
+        responses: {
+            /** @description Updated */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BackupRun"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
         };
     };
     listAccounts: {

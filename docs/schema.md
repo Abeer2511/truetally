@@ -322,7 +322,9 @@ On startup, rows left `running` are set back to `pending`, except `llm_extract`,
 | file_name | varchar(120) null | name only, no path |
 | size_bytes | bigint null | |
 | sha256 | binary(32) null | of the encrypted file |
-| copied_to_external | bit not null default 0 | |
+| copied_to_mirror | bit not null default 0 | automatic copy to secondary mirror (`externalBackupPath`) succeeded |
+| copied_to_external | bit not null default 0 | owner confirmed copied to external/off-machine drive |
+| external_confirmed_at | datetimeoffset(3) null | when the owner confirmed external copy |
 | restore_verified_at | datetimeoffset(3) null | set by the monthly restore test |
 
 ### `settings`

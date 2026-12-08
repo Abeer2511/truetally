@@ -200,6 +200,7 @@ public static class TrueTallyApiHost
         services.TryAddEnumerable(ServiceDescriptor.Singleton<ITrueTallyTask, RecoverKeyTask>());
         services.TryAddEnumerable(ServiceDescriptor.Singleton<ITrueTallyTask, RestoreTestTask>());
         services.TryAddEnumerable(ServiceDescriptor.Singleton<ITrueTallyTask, DecryptBackupTask>());
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<ITrueTallyTask, SeedDevTask>());
     }
 
     private static IKeyProtector CreateDefaultKeyProtector() =>
@@ -231,8 +232,23 @@ public static class TrueTallyApiHost
         builder.Logging.AddSerilog(serilogLogger, dispose: true);
         builder.Services.AddSingleton<Serilog.ILogger>(serilogLogger);
 
-        RegisterCommonServices(builder.Services, builder.Configuration, builder.Environment, hostOptions);
-        hostOptions?.ConfigureServices?.Invoke(builder.Services, builder.Configuration);
+        try
+        {
+            RegisterCommonServices(builder.Services, builder.Configuration, builder.Environment, hostOptions);
+            hostOptions?.ConfigureServices?.Invoke(builder.Services, builder.Configuration);
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or ArgumentException)
+        {
+            serilogLogger.Error(
+                "Event {EventCode} task {TaskName} error {ErrorType}",
+                LogEvents.HostTaskFailed,
+                parsedTask.TaskName ?? "unknown",
+                ex.GetType().Name);
+            await Console.Error.WriteLineAsync($"Task host configuration failed ({ex.GetType().Name}).")
+                .ConfigureAwait(false);
+            serilogLogger.Dispose();
+            return 1;
+        }
 
         using var host = builder.Build();
         var logger = host.Services.GetRequiredService<Serilog.ILogger>();

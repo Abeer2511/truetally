@@ -612,7 +612,9 @@ internal static class Stage1ModelConfiguration
             b.Property(x => x.FileName).HasColumnName("file_name").HasColumnType("varchar(120)");
             b.Property(x => x.SizeBytes).HasColumnName("size_bytes").HasColumnType("bigint");
             b.Property(x => x.Sha256).HasColumnName("sha256").HasColumnType("binary(32)");
+            b.Property(x => x.CopiedToMirror).HasColumnName("copied_to_mirror").HasColumnType("bit").HasDefaultValue(false).ValueGeneratedNever().IsRequired();
             b.Property(x => x.CopiedToExternal).HasColumnName("copied_to_external").HasColumnType("bit").HasDefaultValue(false).ValueGeneratedNever().IsRequired();
+            b.Property(x => x.ExternalConfirmedAt).HasColumnName("external_confirmed_at").HasColumnType("datetimeoffset(3)");
             b.Property(x => x.RestoreVerifiedAt).HasColumnName("restore_verified_at").HasColumnType("datetimeoffset(3)");
             CheckSql.ConfigureTimestamps(b, x => x.CreatedAt, x => x.UpdatedAt);
         });

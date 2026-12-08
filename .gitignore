@@ -10,5 +10,6 @@ dist/
 *.pdf
 *.xlsx
 *.bak*
+recovery-key*.json
 !tests/**/Fixtures/**/*.words.json
 src/TrueTally.Api/Properties/launchSettings.json

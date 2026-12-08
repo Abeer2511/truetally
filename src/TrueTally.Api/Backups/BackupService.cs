@@ -15,7 +15,7 @@ public sealed record BackupRunResult(
     int BackupRunId,
     string FileName,
     long SizeBytes,
-    bool CopiedToExternal);
+    bool CopiedToMirror);
 
 public sealed class BackupService(
     IDbContextFactory<TrueTallyDbContext> dbFactory,
@@ -51,6 +51,7 @@ public sealed class BackupService(
                 Reason = reason,
                 StartedAt = startedAt,
                 Status = BackupStatuses.Running,
+                CopiedToMirror = false,
                 CopiedToExternal = false,
                 CreatedAt = startedAt,
                 UpdatedAt = startedAt,
@@ -104,7 +105,7 @@ public sealed class BackupService(
             var finalEncPath = Path.Combine(BackupsDirectory, fileName);
             File.Move(encTempPath, finalEncPath, overwrite: false);
 
-            var copiedExternal = await TryCopyToExternalDriveAsync(finalEncPath, fileName, cancellationToken)
+            var copiedMirror = await TryCopyToMirrorAsync(finalEncPath, fileName, cancellationToken)
                 .ConfigureAwait(false);
 
             var finishedAt = timeProvider.GetUtcNow();
@@ -116,7 +117,7 @@ public sealed class BackupService(
                 run.FileName = fileName;
                 run.SizeBytes = encSizeBytes;
                 run.Sha256 = encSha256;
-                run.CopiedToExternal = copiedExternal;
+                run.CopiedToMirror = copiedMirror;
                 run.UpdatedAt = finishedAt;
                 await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
             }
@@ -124,13 +125,13 @@ public sealed class BackupService(
             await EnforceRetentionAsync(cancellationToken).ConfigureAwait(false);
 
             logger.Information(
-                "Event {EventCode} backup {BackupRunId} bytes {SizeBytes} external {CopiedExternal}",
+                "Event {EventCode} backup {BackupRunId} bytes {SizeBytes} mirror {CopiedMirror}",
                 LogEvents.BackupCompleted,
                 runId,
                 encSizeBytes,
-                copiedExternal);
+                copiedMirror);
 
-            return new BackupRunResult(runId, fileName, encSizeBytes, copiedExternal);
+            return new BackupRunResult(runId, fileName, encSizeBytes, copiedMirror);
         }
         catch (Exception ex)
         {
@@ -314,33 +315,33 @@ public sealed class BackupService(
         return $"truetally-{stamp}-{runId}.bak.enc";
     }
 
-    private async Task<bool> TryCopyToExternalDriveAsync(
+    private async Task<bool> TryCopyToMirrorAsync(
         string localEncPath,
         string fileName,
         CancellationToken cancellationToken)
     {
-        string? externalPath;
+        string? mirrorPath;
         await using (var db = await dbFactory.CreateDbContextAsync(cancellationToken).ConfigureAwait(false))
         {
             var settings = await SettingsEndpoints.ReadSettingsAsync(db, cancellationToken).ConfigureAwait(false);
-            externalPath = settings.ExternalBackupPath;
+            mirrorPath = settings.ExternalBackupPath;
         }
 
-        if (string.IsNullOrWhiteSpace(externalPath)
-            || !Directory.Exists(externalPath)
-            || !File.Exists(Path.Combine(externalPath, MarkerFileName)))
+        if (string.IsNullOrWhiteSpace(mirrorPath)
+            || !Directory.Exists(mirrorPath)
+            || !File.Exists(Path.Combine(mirrorPath, MarkerFileName)))
         {
             return false;
         }
 
-        var destBackup = Path.Combine(externalPath, fileName);
-        var tempBackup = Path.Combine(externalPath, $"{fileName}.{Guid.NewGuid():N}.tmp");
+        var destBackup = Path.Combine(mirrorPath, fileName);
+        var tempBackup = Path.Combine(mirrorPath, $"{fileName}.{Guid.NewGuid():N}.tmp");
         try
         {
             await CopyFileAsync(localEncPath, tempBackup, cancellationToken).ConfigureAwait(false);
             File.Move(tempBackup, destBackup, overwrite: true);
 
-            logger.Information("Event {EventCode}", LogEvents.BackupCopiedExternal);
+            logger.Information("Event {EventCode}", LogEvents.BackupCopiedMirror);
             return true;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)

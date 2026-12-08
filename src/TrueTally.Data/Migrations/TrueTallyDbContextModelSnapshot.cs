@@ -218,11 +218,20 @@ namespace TrueTally.Data.Migrations
                         .HasDefaultValue(false)
                         .HasColumnName("copied_to_external");
 
+                    b.Property<bool>("CopiedToMirror")
+                        .HasColumnType("bit")
+                        .HasDefaultValue(false)
+                        .HasColumnName("copied_to_mirror");
+
                     b.Property<DateTimeOffset>("CreatedAt")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("datetimeoffset(3)")
                         .HasColumnName("created_at")
                         .HasDefaultValueSql("sysutcdatetime()");
+
+                    b.Property<DateTimeOffset?>("ExternalConfirmedAt")
+                        .HasColumnType("datetimeoffset(3)")
+                        .HasColumnName("external_confirmed_at");
 
                     b.Property<string>("FileName")
                         .HasColumnType("varchar(120)")

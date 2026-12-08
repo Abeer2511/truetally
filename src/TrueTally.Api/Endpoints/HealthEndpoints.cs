@@ -144,6 +144,13 @@ public static class HealthEndpoints
 
                 latestBackupFailed = string.Equals(latestRun?.Status, BackupStatuses.Failed, StringComparison.Ordinal);
 
+                var latestDoneRun = await db.BackupRuns
+                    .AsNoTracking()
+                    .Where(static b => b.Status == BackupStatuses.Done)
+                    .OrderByDescending(static b => b.Id)
+                    .FirstOrDefaultAsync(cancellationToken)
+                    .ConfigureAwait(false);
+
                 lastBackupAt = await db.BackupRuns
                     .AsNoTracking()
                     .Where(static b => b.Status == BackupStatuses.Done)
@@ -153,7 +160,7 @@ public static class HealthEndpoints
                 lastExternalCopyAt = await db.BackupRuns
                     .AsNoTracking()
                     .Where(static b => b.Status == BackupStatuses.Done && b.CopiedToExternal)
-                    .MaxAsync(static b => b.FinishedAt ?? (DateTimeOffset?)b.StartedAt, cancellationToken)
+                    .MaxAsync(static b => b.ExternalConfirmedAt ?? b.FinishedAt ?? (DateTimeOffset?)b.StartedAt, cancellationToken)
                     .ConfigureAwait(false);
 
                 lastRestoreVerifiedAt = await db.BackupRuns
@@ -188,31 +195,40 @@ public static class HealthEndpoints
                         "No local backup in the last 48 hours.",
                         "Click Back up now.");
                 }
+                else if (!string.IsNullOrWhiteSpace(externalBackupPath) && latestDoneRun is { CopiedToMirror: false })
+                {
+                    backupsComponent = new HealthComponentDto(
+                        "backups",
+                        "warn",
+                        "Latest local backup did not copy to the configured backup mirror.",
+                        $"Ensure your backup mirror folder exists with {BackupService.MarkerFileName} and truetally-svc write access, then click Back up now.");
+                }
                 else
                 {
                     backupsComponent = new HealthComponentDto(
                         "backups",
                         "ok",
-                        "Local encrypted backups are current.",
+                        string.IsNullOrWhiteSpace(externalBackupPath)
+                            ? "Local encrypted backups are current."
+                            : "Local encrypted backups and secondary mirror are current.",
                         null);
                 }
 
-                if (lastExternalCopyAt is { } lastExt && (now - lastExt) <= TimeSpan.FromDays(7))
+                if (lastExternalCopyAt is { } lastExt && (now - lastExt) <= TimeSpan.FromDays(30))
                 {
                     externalComponent = new HealthComponentDto(
                         "external_drive",
                         "ok",
-                        "External backup copy is recent.",
+                        "External backup copy confirmed within the last 30 days.",
                         null);
                 }
                 else
                 {
                     var extMsg = lastExternalCopyAt is null
-                        ? "No backup has been copied to an external drive yet."
-                        : "More than 7 days since the last external backup copy.";
-                    var extFix = string.IsNullOrWhiteSpace(externalBackupPath)
-                        ? $"Set External backup path in Settings, add {BackupService.MarkerFileName}, and click Back up now."
-                        : $"Connect the external backup drive (with {BackupService.MarkerFileName}) and click Back up now.";
+                        ? "No backup has been confirmed copied to an external drive yet."
+                        : "More than 30 days since the last external backup copy.";
+                    const string extFix =
+                        "Copy the latest .bak.enc and recovery-key.json to an external drive, then check Copied to external drive.";
                     externalComponent = new HealthComponentDto("external_drive", "warn", extMsg, extFix);
                 }
 

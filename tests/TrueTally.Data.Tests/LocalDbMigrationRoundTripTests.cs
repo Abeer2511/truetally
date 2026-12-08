@@ -28,6 +28,7 @@ public sealed class LocalDbMigrationRoundTripTests(LocalDbDatabaseFixture fixtur
         applied.ShouldContain(m => m.EndsWith("_Stage1Schema", StringComparison.Ordinal));
         applied.ShouldContain(m => m.EndsWith("_LedgerTriggers", StringComparison.Ordinal));
         applied.ShouldContain(m => m.EndsWith("_SimplifyDocumentStorage", StringComparison.Ordinal));
+        applied.ShouldContain(m => m.EndsWith("_AddBackupMirrorAndExternalConfirmation", StringComparison.Ordinal));
         pending.ShouldBeEmpty();
     }
 
@@ -45,6 +46,7 @@ public sealed class LocalDbMigrationRoundTripTests(LocalDbDatabaseFixture fixtur
             var stage1 = allMigrations.Single(m => m.EndsWith("_Stage1Schema", StringComparison.Ordinal));
             var triggers = allMigrations.Single(m => m.EndsWith("_LedgerTriggers", StringComparison.Ordinal));
             var simplify = allMigrations.Single(m => m.EndsWith("_SimplifyDocumentStorage", StringComparison.Ordinal));
+            var backupMirror = allMigrations.Single(m => m.EndsWith("_AddBackupMirrorAndExternalConfirmation", StringComparison.Ordinal));
 
             await migrator.MigrateAsync(initialEmpty);
             (await db.Database.GetAppliedMigrationsAsync()).ShouldBe([initialEmpty]);
@@ -60,11 +62,14 @@ public sealed class LocalDbMigrationRoundTripTests(LocalDbDatabaseFixture fixtur
             await migrator.MigrateAsync(simplify);
             (await db.Database.GetAppliedMigrationsAsync()).ShouldBe([initialEmpty, stage1, triggers, simplify]);
 
+            await migrator.MigrateAsync(backupMirror);
+            (await db.Database.GetAppliedMigrationsAsync()).ShouldBe([initialEmpty, stage1, triggers, simplify, backupMirror]);
+
             await migrator.MigrateAsync("0");
             (await db.Database.GetAppliedMigrationsAsync()).ShouldBeEmpty();
 
             await migrator.MigrateAsync();
-            (await db.Database.GetAppliedMigrationsAsync()).ShouldBe([initialEmpty, stage1, triggers, simplify]);
+            (await db.Database.GetAppliedMigrationsAsync()).ShouldBe([initialEmpty, stage1, triggers, simplify, backupMirror]);
         }
         finally
         {
@@ -175,6 +180,54 @@ public sealed class LocalDbMigrationRoundTripTests(LocalDbDatabaseFixture fixtur
                 .AsNoTracking()
                 .SingleAsync(c => c.SourceDocumentId == seededDoc.Id);
             savedContent.Content.ShouldBe([10, 20, 30, 40]);
+        }
+        finally
+        {
+            await isolatedFixture.DisposeAsync();
+        }
+    }
+
+    [Fact]
+    public async Task Add_backup_mirror_and_external_confirmation_migration_preserves_backup_runs_and_round_trips()
+    {
+        var isolatedFixture = new LocalDbDatabaseFixture();
+        try
+        {
+            await using var db = isolatedFixture.CreateDbContext();
+            var migrator = db.GetService<IMigrator>();
+
+            var allMigrations = db.Database.GetMigrations().ToList();
+            var simplify = allMigrations.Single(m => m.EndsWith("_SimplifyDocumentStorage", StringComparison.Ordinal));
+            var backupMirror = allMigrations.Single(m => m.EndsWith("_AddBackupMirrorAndExternalConfirmation", StringComparison.Ordinal));
+
+            await migrator.MigrateAsync(simplify);
+
+            await db.Database.ExecuteSqlRawAsync("""
+                INSERT INTO [tt].[backup_runs]
+                    ([reason], [started_at], [finished_at], [status], [file_name], [size_bytes], [copied_to_external])
+                VALUES
+                    ('manual', '2026-12-08T05:00:00Z', '2026-12-08T05:00:10Z', 'done', 'truetally-1.bak.enc', 4096, 1);
+                """);
+
+            await migrator.MigrateAsync(backupMirror);
+            (await ColumnExistsAsync(db, "backup_runs", "copied_to_mirror")).ShouldBeTrue();
+            (await ColumnExistsAsync(db, "backup_runs", "external_confirmed_at")).ShouldBeTrue();
+
+            var runAfterUp = await db.BackupRuns.AsNoTracking().SingleAsync();
+            runAfterUp.CopiedToMirror.ShouldBeFalse();
+            runAfterUp.CopiedToExternal.ShouldBeTrue();
+            runAfterUp.ExternalConfirmedAt.ShouldBeNull();
+
+            await migrator.MigrateAsync(simplify);
+            (await ColumnExistsAsync(db, "backup_runs", "copied_to_mirror")).ShouldBeFalse();
+            (await ColumnExistsAsync(db, "backup_runs", "external_confirmed_at")).ShouldBeFalse();
+            var countAfterDown = await db.Database
+                .SqlQueryRaw<int>("SELECT COUNT(*) AS [Value] FROM [tt].[backup_runs]")
+                .SingleAsync();
+            countAfterDown.ShouldBe(1);
+
+            await migrator.MigrateAsync(backupMirror);
+            (await db.BackupRuns.AsNoTracking().CountAsync()).ShouldBe(1);
         }
         finally
         {

@@ -346,6 +346,37 @@ public sealed class OpenApiContractTests
                     return await harness.Client.PostAsync("/api/backups", content: null);
                 },
             ],
+            ["updateBackupRun"] =
+            [
+                async () =>
+                {
+                    await harness.UnlockAsync();
+                    var dbFactory = harness.Services.GetRequiredService<IDbContextFactory<TrueTally.Data.TrueTallyDbContext>>();
+                    await using var dbCtx = await dbFactory.CreateDbContextAsync();
+                    var now = DateTimeOffset.UtcNow;
+                    var run = new TrueTally.Data.Entities.BackupRunEntity
+                    {
+                        Reason = BackupReasons.Manual,
+                        StartedAt = now,
+                        FinishedAt = now,
+                        Status = BackupStatuses.Done,
+                        FileName = "contract-test.bak.enc",
+                        SizeBytes = 128,
+                        CopiedToMirror = false,
+                        CopiedToExternal = false,
+                        CreatedAt = now,
+                        UpdatedAt = now,
+                    };
+                    dbCtx.BackupRuns.Add(run);
+                    await dbCtx.SaveChangesAsync();
+                    return await harness.Client.PatchAsJsonAsync($"/api/backups/{run.Id}", new { copiedToExternal = true });
+                },
+                async () =>
+                {
+                    await harness.UnlockAsync();
+                    return await harness.Client.PatchAsJsonAsync("/api/backups/999999", new { copiedToExternal = true });
+                },
+            ],
             ["lock"] =
             [
                 () => harness.Client.PostAsync("/api/session/lock", content: null),

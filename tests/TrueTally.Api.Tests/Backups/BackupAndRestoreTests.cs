@@ -69,7 +69,9 @@ public sealed class BackupAndRestoreTests
         backups.Count.ShouldBe(1);
         backups[0].Reason.ShouldBe(BackupReasons.Manual);
         backups[0].Status.ShouldBe(BackupStatuses.Done);
+        backups[0].CopiedToMirror.ShouldBeFalse();
         backups[0].CopiedToExternal.ShouldBeFalse();
+        backups[0].ExternalConfirmedAt.ShouldBeNull();
         backups[0].RestoreVerifiedAt.ShouldBeNull();
         backups[0].SizeBytes.ShouldNotBeNull();
         backups[0].SizeBytes!.Value.ShouldBeGreaterThan(0);
@@ -80,7 +82,7 @@ public sealed class BackupAndRestoreTests
         encFiles.Length.ShouldBe(1);
         Directory.GetFiles(externalDir, "*.bak.enc").ShouldBeEmpty();
 
-        // Add marker file -> next backup copies encrypted backup to external drive.
+        // Add marker file -> next backup mirrors automatically without marking manual external copy confirmed.
         await File.WriteAllTextAsync(Path.Combine(externalDir, BackupService.MarkerFileName), string.Empty);
         clock.Advance(TimeSpan.FromMinutes(2));
 
@@ -90,7 +92,9 @@ public sealed class BackupAndRestoreTests
 
         backups = await harness.Client.GetFromJsonAsync<List<BackupRunDto>>("/api/backups");
         backups!.Count.ShouldBe(2);
-        backups[0].CopiedToExternal.ShouldBeTrue();
+        backups[0].CopiedToMirror.ShouldBeTrue();
+        backups[0].CopiedToExternal.ShouldBeFalse();
+        backups[0].ExternalConfirmedAt.ShouldBeNull();
         Directory.GetFiles(externalDir, "*.bak.enc").Length.ShouldBe(1);
         Directory.Exists(Path.Combine(externalDir, "documents")).ShouldBeFalse();
 
@@ -122,6 +126,24 @@ public sealed class BackupAndRestoreTests
         // Verify restoreVerifiedAt updated on newest backup_runs row.
         backups = await harness.Client.GetFromJsonAsync<List<BackupRunDto>>("/api/backups");
         backups![0].RestoreVerifiedAt.ShouldBe(clock.GetUtcNow());
+
+        // Owner manually confirms (and can uncheck / re-confirm) copying the backup to an external drive.
+        clock.Advance(TimeSpan.FromMinutes(1));
+        using var confirmExt = await harness.Client.PatchAsJsonAsync($"/api/backups/{backups[0].Id}", new { copiedToExternal = true });
+        confirmExt.StatusCode.ShouldBe(HttpStatusCode.OK);
+        var confirmedRun = await confirmExt.Content.ReadFromJsonAsync<BackupRunDto>();
+        confirmedRun!.CopiedToExternal.ShouldBeTrue();
+        confirmedRun.ExternalConfirmedAt.ShouldBe(clock.GetUtcNow());
+
+        using var unconfirmExt = await harness.Client.PatchAsJsonAsync($"/api/backups/{backups[0].Id}", new { copiedToExternal = false });
+        unconfirmExt.StatusCode.ShouldBe(HttpStatusCode.OK);
+        var unconfirmedRun = await unconfirmExt.Content.ReadFromJsonAsync<BackupRunDto>();
+        unconfirmedRun!.CopiedToExternal.ShouldBeFalse();
+        unconfirmedRun.ExternalConfirmedAt.ShouldBeNull();
+
+        clock.Advance(TimeSpan.FromMinutes(1));
+        using var reconfirmExt = await harness.Client.PatchAsJsonAsync($"/api/backups/{backups[0].Id}", new { copiedToExternal = true });
+        reconfirmExt.StatusCode.ShouldBe(HttpStatusCode.OK);
 
         // Test decrypt-backup task on the encrypted backup file (and reject tampered file).
         var newestEnc = Path.Combine(backupsDir, Path.GetFileName(encFiles[0]));
@@ -269,6 +291,58 @@ public sealed class BackupAndRestoreTests
             var run = await db.BackupRuns.SingleAsync();
             run.RestoreVerifiedAt.ShouldBeNull();
         }
+
+        LogScan.AssertClean(harness.LogSink);
+    }
+
+    [Fact]
+    public async Task Patch_backup_run_validates_payload_missing_run_and_non_completed_status()
+    {
+        await using var dbOwner = new TemporaryLocalDbDatabase();
+        await dbOwner.InitializeAsync();
+
+        var clock = new FakeTimeProvider(new DateTimeOffset(2026, 12, 8, 10, 0, 0, TimeSpan.Zero));
+        await using var harness = await ApiTestHostHarness.StartAsync(
+            connectionString: dbOwner.ConnectionString,
+            timeProvider: clock);
+        await harness.UnlockAsync();
+
+        // 404 when backup run does not exist
+        using var missing = await harness.Client.PatchAsJsonAsync("/api/backups/999999", new { copiedToExternal = true });
+        missing.StatusCode.ShouldBe(HttpStatusCode.NotFound);
+
+        // 400 when copiedToExternal is missing or non-boolean
+        foreach (var badJson in new[] { "{}", """{"copiedToExternal":"true"}""", """{"copiedToExternal":null}""" })
+        {
+            using var badResp = await harness.Client.PatchAsync(
+                "/api/backups/1",
+                new StringContent(badJson, System.Text.Encoding.UTF8, "application/json"));
+            badResp.StatusCode.ShouldBe(HttpStatusCode.BadRequest, badJson);
+        }
+
+        // 409 when backup run is running or failed
+        var dbFactory = harness.Services.GetRequiredService<IDbContextFactory<TrueTallyDbContext>>();
+        int failedRunId;
+        await using (var db = await dbFactory.CreateDbContextAsync())
+        {
+            var run = new TrueTally.Data.Entities.BackupRunEntity
+            {
+                Reason = BackupReasons.Manual,
+                StartedAt = clock.GetUtcNow(),
+                FinishedAt = clock.GetUtcNow(),
+                Status = BackupStatuses.Failed,
+                CopiedToMirror = false,
+                CopiedToExternal = false,
+                CreatedAt = clock.GetUtcNow(),
+                UpdatedAt = clock.GetUtcNow(),
+            };
+            db.BackupRuns.Add(run);
+            await db.SaveChangesAsync();
+            failedRunId = run.Id;
+        }
+
+        using var conflict = await harness.Client.PatchAsJsonAsync($"/api/backups/{failedRunId}", new { copiedToExternal = true });
+        conflict.StatusCode.ShouldBe(HttpStatusCode.Conflict);
 
         LogScan.AssertClean(harness.LogSink);
     }

@@ -243,32 +243,36 @@ Invoke-RestMethod "$base/api/health" -WebSession $ttSession | ConvertTo-Json -De
 
 ---
 
-## 8. Recovery key and backup drive
+## 8. Recovery key and backup mirror / external drive
 
-Without this, a Windows reinstall makes every backup unreadable (D-035).
+Without `recovery-key.json` and your recovery passphrase, a Windows reinstall or OS drive failure makes every backup unreadable (D-035).
 
-1. Plug in the backup drive. Windows Home cannot turn on BitLocker To Go; the backups are app-encrypted (D-035).
-2. Create the marker file the app looks for:
+This machine keeps backups in three layers:
+- **Primary local (`C:\TrueTally\data\backups\` on OS SSD):** last 14 encrypted `.bak.enc` files, protected by the `truetally-svc` ACL.
+- **Automatic secondary mirror (`D:\TrueTally-backup\` on separate internal HDD, not OneDrive-synced):** receives a copy of every completed `.bak.enc` automatically. Normal access permissions are kept as-is (since the files are encrypted), with `truetally-svc` granted Modify so the service can write there.
+- **Manual external / offline copy:** whenever you copy the latest `.bak.enc` and `recovery-key.json` from `D:\TrueTally-backup\` onto an external disk or offline storage, check the confirmation checkbox in the Health screen (or call `PATCH /api/backups/{id}`).
+
+1. Create the mirror folder and marker file on `D:\` (outside OneDrive) and grant `truetally-svc` Modify permission without stripping existing access (elevated window):
    ```powershell
-   New-Item -ItemType Directory -Force E:\TrueTally | Out-Null   # use your drive letter
-   New-Item -ItemType File -Force E:\TrueTally\truetally-backup.marker | Out-Null
+   New-Item -ItemType Directory -Force D:\TrueTally-backup | Out-Null
+   New-Item -ItemType File -Force D:\TrueTally-backup\truetally-backup.marker | Out-Null
+   icacls D:\TrueTally-backup /grant "$env:COMPUTERNAME\truetally-svc:(OI)(CI)M"
    ```
-3. Create the recovery key. Choose a **recovery passphrase**, different from the unlock passphrase, and store it in your password manager as "TrueTally recovery passphrase".
+2. Create the recovery key. Choose a **recovery passphrase**, different from the unlock passphrase, and store it in your password manager as "TrueTally recovery passphrase":
    ```powershell
-   runas /user:truetally-svc /profile "C:\TrueTally\app\TrueTally.Api.exe --environment Production --task create-recovery-key --out E:\TrueTally\recovery-key.json"
+   runas /user:truetally-svc /profile "C:\TrueTally\app\TrueTally.Api.exe --environment Production --task create-recovery-key --out D:\TrueTally-backup\recovery-key.json"
    ```
-   The file holds the data key wrapped with the recovery passphrase (Argon2id/PBKDF2 → AES-GCM). It is useless without the passphrase.
-4. Configure the **External backup path** (`E:\TrueTally`) and run an on-demand backup using your unlocked `$ttSession` from section 7 (or from the UI once the Stage 1 screens are deployed):
+   The file holds the data key wrapped with the recovery passphrase (PBKDF2 → AES-GCM). It is useless without the passphrase.
+3. Configure `externalBackupPath` (`D:\TrueTally-backup`) and run an on-demand backup using your unlocked `$ttSession` from section 7 (or from the UI once S1-18 is deployed):
    ```powershell
-   Invoke-RestMethod -Method Patch "$base/api/settings" -ContentType 'application/json' -Body '{"externalBackupPath":"E:\\TrueTally"}' -WebSession $ttSession
+   Invoke-RestMethod -Method Patch "$base/api/settings" -ContentType 'application/json' -Body '{"externalBackupPath":"D:\\TrueTally-backup"}' -WebSession $ttSession
    $job = Invoke-RestMethod -Method Post "$base/api/backups" -WebSession $ttSession
    do { Start-Sleep -Seconds 2; $state = Invoke-RestMethod "$base/api/jobs/$($job.jobId)" -WebSession $ttSession } while ($state.status -in 'pending','running')
    $state.status
    ```
+4. When you later copy `recovery-key.json` and the newest `truetally-*.bak.enc` to your external drive, confirm it via the Health checkbox (or before S1-18 is deployed, using `$latest = (Invoke-RestMethod "$base/api/backups" -WebSession $ttSession)[0]; Invoke-RestMethod -Method Patch "$base/api/backups/$($latest.id)" -ContentType 'application/json' -Body '{"copiedToExternal":true}' -WebSession $ttSession`).
 
-The `runas` account needs write access to `E:\TrueTally`. If step 3 fails with *Access denied*, run this in an elevated window: `icacls E:\TrueTally /grant "$env:COMPUTERNAME\truetally-svc:(OI)(CI)M"`.
-
-**Check:** `Invoke-RestMethod "$base/api/backups" -WebSession $ttSession` shows the newest run with `status: "done"` and `copiedToExternal: true`, `GET /api/health` shows `external_drive` `"ok"` and `lastExternalCopyAt` set (and the Health UI shows `"Last copy to external drive"` once S1-18 is deployed), and `E:\TrueTally` contains `recovery-key.json` and one `truetally-*.bak.enc`.
+**Check:** `Invoke-RestMethod "$base/api/backups" -WebSession $ttSession` shows the newest run with `status: "done"` and `copiedToMirror: true`, `GET /api/health` shows `backups` `"ok"` (and `external_drive` `"ok"` once you confirm an external copy within 30 days), and `D:\TrueTally-backup` contains `recovery-key.json` and one `truetally-*.bak.enc`.
 
 ---
 
@@ -331,7 +335,7 @@ Automatic backups (architecture §6):
 - before every import commit;
 - on demand via Health / `POST /api/backups`.
 
-Fourteen local copies are kept. The newest is copied to the external drive whenever it is plugged in. Health turns amber after 7 days without an external copy.
+Fourteen local copies are kept in `C:\TrueTally\data\backups\`, and the newest is mirrored automatically to `D:\TrueTally-backup\` whenever `externalBackupPath` is configured and `truetally-backup.marker` is present. When you manually copy the newest `.bak.enc` to an external drive, check the confirmation checkbox on the Health page; Health turns amber after 30 days without a confirmed external copy.
 
 **Monthly restore test** (part of closing a month; takes about 2 minutes):
 ```powershell
@@ -438,14 +442,21 @@ Then delete `C:\Scratch\tt`.
 4. Delete `restore.bak`, then start the service.
 
 ### New machine or reinstalled Windows
-The DPAPI keys are gone, so you need the **recovery key file** and the **recovery passphrase**.
-1. Do sections 2 to 7 again.
-2. Copy the newest `truetally-*.bak.enc` and `recovery-key.json` to `C:\TrueTally\data\` (elevated).
-3. Re-wrap the data key under the new account's DPAPI:
+The repository on GitHub contains all code, schema migrations, scripts, and design docs — **never** passwords, keys, or backups.
+
+**What you bring from your password manager & backup storage (owner responsibility, D-035):**
+- **Password manager:** `TrueTally recovery passphrase` (mandatory for decrypting backups on a new machine), plus your unlock passphrase, `truetally-svc` password, and `tt_admin` SQL login password (or pick fresh ones for the new machine; note that `truetally-svc`'s old Windows password does **not** recover old DPAPI keys).
+- **Backup files (from `D:\TrueTally-backup\` or your external drive):** `recovery-key.json` and the newest `truetally-*.bak.enc`.
+
+**Steps on the new machine:**
+1. Clone the repository and do sections 2 to 7 again (new `truetally-svc`, SQL Server Express `TRUETALLY`, LocalDB, folders/ACLs, deploy, migrations, `--task set-passphrase`). Note: starting the service creates a fresh empty `C:\TrueTally\data\keys\data.key`; step 3 replaces it with the recovered backup key.
+2. Copy the newest `truetally-*.bak.enc` and `recovery-key.json` to `C:\TrueTally\data\` (elevated) and grant `truetally-svc` read access if needed.
+3. Re-wrap the original data key under the new account's DPAPI:
    ```powershell
    runas /user:truetally-svc /profile "C:\TrueTally\app\TrueTally.Api.exe --environment Production --task recover --recovery-key C:\TrueTally\data\recovery-key.json"
    ```
-   It asks for the recovery passphrase.
-4. Restore the database as in the previous procedure, from step 2.
+   It asks for your **TrueTally recovery passphrase**.
+4. Restore the database as in the previous procedure, from step 1 (`Stop-Service TrueTally` → `--task decrypt-backup` → `RESTORE DATABASE TrueTally ...` → delete `restore.bak` → `Start-Service TrueTally`).
+5. Recreate `D:\TrueTally-backup` (or configure your new secondary mirror path in Settings) and verify Health is green.
 
 **Check:** do this procedure once, as a drill, on a spare Windows user or a VM before the checkpoint starts. Record the date in `progress.md`.

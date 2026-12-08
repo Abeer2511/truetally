@@ -30,7 +30,8 @@ public static class LogEvents
     public const string BackupStarted = "backup.started";
     public const string BackupCompleted = "backup.completed";
     public const string BackupFailed = "backup.failed";
-    public const string BackupCopiedExternal = "backup.copied_external";
+    public const string BackupCopiedMirror = "backup.copied_mirror";
+    public const string BackupExternalConfirmed = "backup.external_confirmed";
     public const string BackupRestoreVerified = "backup.restore_verified";
 
     public const string AccountCreated = "account.created";

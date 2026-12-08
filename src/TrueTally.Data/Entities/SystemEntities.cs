@@ -39,7 +39,9 @@ public sealed class BackupRunEntity
     public string? FileName { get; set; }
     public long? SizeBytes { get; set; }
     public byte[]? Sha256 { get; set; }
+    public bool CopiedToMirror { get; set; }
     public bool CopiedToExternal { get; set; }
+    public DateTimeOffset? ExternalConfirmedAt { get; set; }
     public DateTimeOffset? RestoreVerifiedAt { get; set; }
     public DateTimeOffset CreatedAt { get; set; }
     public DateTimeOffset UpdatedAt { get; set; }

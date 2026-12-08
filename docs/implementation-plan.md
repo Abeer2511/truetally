@@ -181,7 +181,7 @@ Goal: an empty but real app. It runs as the service, is locked by the passphrase
 
   Done when all checks in those sections pass and the results are recorded in `progress.md` (edition, encryption, versions).
 
-- [ ] **S1-17 Development seed.** Owner: agent. Depends: S1-10.
+- [x] **S1-17 Development seed.** Owner: agent. Depends: S1-10.
   - `--task seed-dev` creates fake accounts (an SBI-like and an Axis-like savings account, a card and cash) in **LocalDB only**. The LocalDB guard from S1-02 applies to tasks too.
 
   Done when the dev UI has something to show and the task refuses a non-LocalDB connection.
@@ -189,13 +189,13 @@ Goal: an empty but real app. It runs as the service, is locked by the passphrase
 - [ ] **S1-18 Tokens, app shell, unlock and Health screens.** Owner: agent. Depends: DS-01, S1-08, S1-14.
   - `web/src/styles/tokens.css` from `docs/design-system.md`, with Tailwind configured to use only those tokens.
   - The shell from architecture §8: navigation, top bar with month picker, last import and last backup.
-  - Unlock screen. A plain Health page with Back up now and the diagnostic bundle download.
+  - Unlock screen. A plain Health page with Back up now, the diagnostic bundle download, and a checkbox to confirm copying the latest backup to an external drive (`PATCH /api/backups/{backupId}`).
   - No other screens are polished (D-092).
 
   Done when Vitest covers the unlock flow and money formatting (Indian grouping from decimal strings), and he confirms the shell looks like the design system on his machine.
 
 - [ ] **S1-19 Stage 1 acceptance.** Owner: him. Depends: S1-16, S1-18.
-  - Deploy. Unlock in the browser. Health is green. Back up now copies to the external drive. The restore test passes.
+  - Deploy. Unlock in the browser. Back up now mirrors to `D:\TrueTally-backup`, external-copy confirmation checkbox marks Health green, and the restore test passes.
   - From a normal window, `curl` to `/api/accounts` returns 401.
 
   Done when all of those hold, and the date is recorded in `progress.md`.
