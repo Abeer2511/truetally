@@ -206,13 +206,13 @@ Goal: an empty but real app. It runs as the service, is locked by the passphrase
 
 Goal: he imports real SBI statements and sees a need/want spending chart, within a week of stage 2 starting (D-094).
 
-- [ ] **S2-01 PdfProbe tool.** Owner: agent. Depends: S1-01.
+- [x] **S2-01 PdfProbe tool.** Owner: agent. Depends: S1-01.
   - `tools/TrueTally.PdfProbe` as in runbooks §13.1. It never asks for a password.
   - Prints whether the file is still encrypted (and how), whether PdfPig opened it without a password, pages, words per page, column x-clusters and header words. It prints **no row content**.
 
   Done when, run on a synthetic PDF made in the test, the output contains no word from the rows.
 
-- [ ] **S2-02 Probe a real SBI statement.** Owner: him. Depends: S2-01.
+- [x] **S2-02 Probe a real SBI statement.** Owner: him. Depends: S2-01.
   - Runbooks §12, then §13.1 on the **browser-saved** copy. Paste the output to the agent and record 'Browser-saved SBI PDF keeps a text layer with columns: yes/no' in `progress.md`. If **no**: stop. A decision is needed (for example `qpdf --decrypt` on his machine instead of the browser). The agent proposes options and he decides; the decision is recorded in decisions.md.
 
 - [ ] **S2-03 Word layout model and Scrubber.** Owner: agent. Depends: S2-01.

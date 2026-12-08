@@ -4,9 +4,9 @@ Status only. Decisions live in `docs/decisions.md`; tasks live in `docs/implemen
 
 ## Current
 
-- **Stage:** Stage 1 (Foundations) agent tasks complete (`S1-18` UI complete; `S1-19` Stage 1 acceptance and owner visual confirmation remain).
-- **Next agent task:** S2-01 PdfProbe tool.
-- **Blocked:** S2-11 waits for S2-08 and S2-09.
+- **Stage:** Stage 2 (`S2-01` PdfProbe and `S2-02` SBI probe complete; `S1-19` Stage 1 acceptance awaits owner on `127.0.0.1:7410`).
+- **Next agent task:** S2-03 Word layout model and Scrubber.
+- **Blocked:** S2-04 waits for S2-03; S2-11 waits for S2-08 and S2-09.
 
 ## Open checks (him)
 
@@ -14,7 +14,7 @@ Status only. Decisions live in `docs/decisions.md`; tasks live in `docs/implemen
 |---|---|---|
 | Windows edition (Home or Pro) and disk encryption state (runbooks §1) | S1-16 | Home; Device Encryption on (2026-12-07) |
 | SQL Server Express and LocalDB major versions match (runbooks §1, D-014) | S1-16 | SQL Server 2025 Express (17.0.1000.7) and LocalDB 2025 (17.0.4025.3), both major v17 (2026-12-08) |
-| Browser-saved SBI PDF keeps a text layer with columns (runbooks §12, §13.1) | S2-02 | — |
+| Browser-saved SBI PDF keeps a text layer with columns (runbooks §12, §13.1) | S2-02 | Yes — 10 pages with live text words and distinct transaction table column headers (`Date`, `Transaction Reference`, `Ref.No./Chq.No.`, `Credit`, `Debit`, `Balance`) (2026-12-08) |
 | casparser reads a browser-saved CDSL CAS | stage 4 | — |
 | Disaster recovery drill on a spare user or VM (runbooks §15) | before stage 5 | — |
 | Review the Proposed decisions in `docs/decisions.md` and the seed categories in `docs/schema.md` | S1-04 | Accepted as written (2026-12-07) |
@@ -22,6 +22,10 @@ Status only. Decisions live in `docs/decisions.md`; tasks live in `docs/implemen
 ## Log
 
 Newest first. One entry per finished task: date, task ID, what changed, tests added, anything he must do.
+
+- 2026-12-08: S2-02 Probe a real SBI statement. Owner ran `PdfProbe` on a browser-saved copy (`Encrypted: no`, `OpenedWithoutPassword: yes`, 10 pages, text layer intact with transaction columns `Date [24.4..45.6]`, `Transaction Reference [125.9..227.1]`, `Ref.No./Chq.No. [297.3..370.7]`, `Credit [396.7..423.3]`, `Debit [468.3..491.7]`, `Balance [531.9..568.1]` after earlier account/MOD summary pages). Browser-saved SBI PDF keeps a text layer with columns: yes. Next for him: delete `C:\Scratch\tt`, review and commit, and ask for `S2-03` (`Word layout model and Scrubber`) or complete `S1-19` on `127.0.0.1:7410`.
+
+- 2026-12-08: S2-01 PdfProbe tool. Added `PdfProbeAnalyzer` and `PdfProbeReport` in `src/TrueTally.Importers/PdfProbeAnalyzer.cs` (reads PDFs with PdfPig without asking for a password, inspects `/Encrypt` metadata for encryption method such as `AES-256`/`AES-128`/`RC4`, reports page count, words per page, table-region column x-clusters, and safe non-digit header words while printing zero row or account-holder content), implemented `PdfProbeCli` in `tools/TrueTally.PdfProbe/Program.cs`, and referenced `TrueTally.PdfProbe` from `tests/TrueTally.Importers.Tests/TrueTally.Importers.Tests.csproj`. Tests added: `tests/TrueTally.Importers.Tests/PdfProbeTests.cs` (4 tests covering a synthetic multi-page statement PDF with zero row/account-holder words in output, a synthetic AES-256 encrypted PDF, a blank PDF, and invalid CLI args; full suite: 43 Core, 4 Importers, 37 Data, 88 Api passing, `dotnet build` 0 warnings). Next for him: review and commit; complete `S1-19` if not yet recorded, run `S2-02` (`runbooks.md` §12 and §13.1 on a browser-saved SBI statement) and paste the `PdfProbe` output, or ask for `S2-03` (`Word layout model and Scrubber`).
 
 - 2026-12-08: S1-18 Tokens, app shell, unlock and Health screens. Tokens & CSS: populated `web/src/styles/tokens.css` from `docs/design-system.md` (light-only palette, 4px spacing scale, layout widths, Geist typography, radii, and motion curve/durations), restricted Tailwind v4 `@theme inline` in `web/src/styles/index.css` to those tokens only (clearing default palettes, arbitrary spacing multipliers, dark mode, shadows, and looping animations), and updated `web/src/ui/button.tsx` + added `web/src/ui/status-badge.tsx`. Utilities & API: added string-only Indian money formatting in `web/src/lib/money.ts` (zero JS `number` conversion), date/month/size helpers in `web/src/lib/dates.ts`, JSON bundle download helper in `web/src/lib/download.ts`, and `ApiError`/session-lock handling + typed OpenAPI endpoints in `web/src/api/client.ts`. Screens & shell: added `web/src/features/auth/useSession.ts` and `UnlockScreen.tsx` (passphrase gate, `wrong_passphrase` / `too_many_attempts` lockout display, auto-lock on `401 locked`), `MonthContext.tsx`, `MonthYearPicker.tsx` (bounded 12-month grid with year stepper and prev/next buttons), and `AppShell.tsx` (256px sidebar + keyboard-accessible mobile drawer, 7 routes, 56px top bar with month-year picker, last import, last backup, and Lock button), `HealthPage.tsx` (7 system checks, `Back up now` with job polling, diagnostic bundle JSON download, `Copied to external drive` checkbox via `PATCH /api/backups/{backupId}`, backup history, and failed job retry), plain `AccountsPage.tsx`, `StagePlaceholderPage.tsx`, and `App.tsx` routing. Note: no new npm packages added (DoD rule 6; CSS transitions used for S1-18, while `motion` and `@visx` stay deferred until chart/polish tasks). Tests added: `web/src/lib/money.test.ts` (6 tests), `web/src/app/MonthYearPicker.test.tsx` (3 tests), `web/src/app/App.test.tsx` (3 tests), `web/src/features/health/HealthPage.test.tsx` (2 tests); all checks pass (`npm --prefix web run typecheck`, `npm --prefix web test`: 14/14, `npm --prefix web run build`, `dotnet build`: 0 warnings, `dotnet test`: 43 Core, 37 Data, 88 Api). Next for him: review and commit, then complete `S1-19` (Stage 1 acceptance) or ask for `S2-01` (`PdfProbe`).
 
