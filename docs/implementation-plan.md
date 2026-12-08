@@ -20,7 +20,7 @@ How to use this file:
 
 ## Prerequisite: done in the design session, not in Antigravity
 
-- [ ] **DS-01 Design system.** Owner: him, in the Copilot design session. Steps:
+- [x] **DS-01 Design system.** Owner: him, in the Copilot design session. Steps:
   1. Write `PRODUCT.md`.
   2. Run unslop and impeccable on the three references in `docs/design/reference/`.
   3. Write `docs/design-system.md`: tokens, type, spacing, the chart library, shell layout and component rules.

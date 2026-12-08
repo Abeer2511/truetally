@@ -4,9 +4,9 @@ Status only. Decisions live in `docs/decisions.md`; tasks live in `docs/implemen
 
 ## Current
 
-- **Stage:** Stage 1 (Foundations) backend & real-machine install complete (`S1-16` and `S1-17` done; only `S1-18` UI and `S1-19` acceptance remain).
-- **Next agent task:** S2-01 PdfProbe tool (or S1-18 once DS-01 `docs/design-system.md` is ready).
-- **Blocked:** S1-18 and S2-11 wait for DS-01 (`docs/design-system.md`).
+- **Stage:** Stage 1 (Foundations) backend, real-machine install, and DS-01 design system complete (`S1-16`, `S1-17`, and DS-01 done; S1-18 UI and S1-19 acceptance remain).
+- **Next agent task:** S1-18 Tokens, app shell, unlock and Health screens.
+- **Blocked:** S2-11 waits for S1-18, S2-08, and S2-09.
 
 ## Open checks (him)
 
@@ -22,6 +22,8 @@ Status only. Decisions live in `docs/decisions.md`; tasks live in `docs/implemen
 ## Log
 
 Newest first. One entry per finished task: date, task ID, what changed, tests added, anything he must do.
+
+- 2026-12-08: DS-01 Design system. Added `PRODUCT.md` and the owner-approved `docs/design-system.md` covering the statement-to-ledger workbench direction, tokens, typography, spacing, shell, widgets, charts, and motion. Updated D-111–D-114 to record reference usage, motion behavior, and the modular `@visx` chart choice after reviewing official project documentation; updated D-112 to make the design-system document the token source of truth. No tests added (documentation-only); proposed text contrast checked at 4.63:1 or higher. Next for him: review and commit these docs, then ask for S1-18.
 
 - 2026-12-08: S1-16 First install on the real machine completed. Owner completed runbooks §1–§8 on `ABEER-PC` (Windows 10 Home with Device Encryption on; SQL Server 2025 Express `17.0.1000.7` and LocalDB 2025 `17.0.4025.3`; `truetally-svc` service account, ACLs, outbound firewall block rule, migrations up to `20261208052209_AddBackupMirrorAndExternalConfirmation`, deployed release build, `D:\TrueTally-backup` mirror with `truetally-backup.marker`, `recovery-key.json`, and verified backup + health). Next for him: review and commit these status updates, then ask for `S2-01` (`PdfProbe` tool) or `S1-18` once `DS-01` (`docs/design-system.md`) is ready.
 
