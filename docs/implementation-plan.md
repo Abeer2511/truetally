@@ -194,7 +194,7 @@ Goal: an empty but real app. It runs as the service, is locked by the passphrase
 
   Done when Vitest covers the unlock flow and money formatting (Indian grouping from decimal strings), and he confirms the shell looks like the design system on his machine.
 
-- [ ] **S1-19 Stage 1 acceptance.** Owner: him. Depends: S1-16, S1-18.
+- [x] **S1-19 Stage 1 acceptance.** Owner: him. Depends: S1-16, S1-18.
   - Deploy. Unlock in the browser. Back up now mirrors to `D:\TrueTally-backup`, external-copy confirmation checkbox marks Health green, and the restore test passes.
   - From a normal window, `curl` to `/api/accounts` returns 401.
 

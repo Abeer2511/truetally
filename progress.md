@@ -4,7 +4,7 @@ Status only. Decisions live in `docs/decisions.md`; tasks live in `docs/implemen
 
 ## Current
 
-- **Stage:** Stage 2 (`S2-01` PdfProbe and `S2-02` SBI probe complete; `S1-19` Stage 1 acceptance awaits owner on `127.0.0.1:7410`).
+- **Stage:** Stage 1 (Foundations) complete (`S1-19` accepted 2026-12-08); Stage 2 (`S2-01` PdfProbe and `S2-02` SBI probe complete).
 - **Next agent task:** S2-03 Word layout model and Scrubber.
 - **Blocked:** S2-04 waits for S2-03; S2-11 waits for S2-08 and S2-09.
 
@@ -22,6 +22,8 @@ Status only. Decisions live in `docs/decisions.md`; tasks live in `docs/implemen
 ## Log
 
 Newest first. One entry per finished task: date, task ID, what changed, tests added, anything he must do.
+
+- 2026-12-08: S1-19 Stage 1 acceptance completed. Owner deployed commit `38f321a` via `scripts/deploy.ps1`, unlocked in Chrome on `http://127.0.0.1:7410`, triggered `Back up now` on Health (`Backup job #2 completed.` with `Mirror: Copied` to `D:\TrueTally-backup`), confirmed `Copied to external drive` (`External drive copy: OK`), ran `scripts/restore-test.ps1 -Credential $cred` (`Restore test passed`), and verified `curl.exe -s -i http://127.0.0.1:7410/api/accounts` returns `HTTP/1.1 401 Unauthorized` with `Cache-Control: no-store` and `"code":"locked"`. Next for him: review and commit `S1-19` doc updates, and ask for `S2-03` (`Word layout model and Scrubber`).
 
 - 2026-12-08: S2-02 Probe a real SBI statement. Owner ran `PdfProbe` on a browser-saved copy (`Encrypted: no`, `OpenedWithoutPassword: yes`, 10 pages, text layer intact with transaction columns `Date [24.4..45.6]`, `Transaction Reference [125.9..227.1]`, `Ref.No./Chq.No. [297.3..370.7]`, `Credit [396.7..423.3]`, `Debit [468.3..491.7]`, `Balance [531.9..568.1]` after earlier account/MOD summary pages). Browser-saved SBI PDF keeps a text layer with columns: yes. Next for him: delete `C:\Scratch\tt`, review and commit, and ask for `S2-03` (`Word layout model and Scrubber`) or complete `S1-19` on `127.0.0.1:7410`.
 
