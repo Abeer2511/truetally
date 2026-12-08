@@ -4,7 +4,7 @@ Status only. Decisions live in `docs/decisions.md`; tasks live in `docs/implemen
 
 ## Current
 
-- **Stage:** Stage 1 (Foundations) in progress; S1-17 complete (`S1-16` §1–§7 done on `ABEER-PC`, §8 & §11 deferred).
+- **Stage:** Stage 1 (Foundations) backend & real-machine install complete (`S1-16` and `S1-17` done; only `S1-18` UI and `S1-19` acceptance remain).
 - **Next agent task:** S2-01 PdfProbe tool (or S1-18 once DS-01 `docs/design-system.md` is ready).
 - **Blocked:** S1-18 and S2-11 wait for DS-01 (`docs/design-system.md`).
 
@@ -22,6 +22,8 @@ Status only. Decisions live in `docs/decisions.md`; tasks live in `docs/implemen
 ## Log
 
 Newest first. One entry per finished task: date, task ID, what changed, tests added, anything he must do.
+
+- 2026-12-08: S1-16 First install on the real machine completed. Owner completed runbooks §1–§8 on `ABEER-PC` (Windows 10 Home with Device Encryption on; SQL Server 2025 Express `17.0.1000.7` and LocalDB 2025 `17.0.4025.3`; `truetally-svc` service account, ACLs, outbound firewall block rule, migrations up to `20261208052209_AddBackupMirrorAndExternalConfirmation`, deployed release build, `D:\TrueTally-backup` mirror with `truetally-backup.marker`, `recovery-key.json`, and verified backup + health). Next for him: review and commit these status updates, then ask for `S2-01` (`PdfProbe` tool) or `S1-18` once `DS-01` (`docs/design-system.md`) is ready.
 
 - 2026-12-08: Three-tier backup mirror (`D:\TrueTally-backup`) and manual external-copy confirmation (owner decision). Docs: updated `D-035`/`D-041` in `docs/decisions.md`, `docs/architecture.md` §6, `docs/runbooks.md` §8/§10/§11/§15 (including `-I` flag, new-machine transition, and owner-held secrets notes), `docs/deviation.md`, `docs/implementation-plan.md` (`S1-18`, `S1-19`), and `.gitignore` (`recovery-key*.json`). Scripts: updated `scripts/migrate.ps1` to wrap `CREATE [OR ALTER] TRIGGER/VIEW/PROC/FUNCTION` DDL blocks inside `IF NOT EXISTS (...) BEGIN ... END` in `EXEC(N'...')` and prepend `SET QUOTED_IDENTIFIER ON; GO` so `--idempotent` scripts execute cleanly in `sqlcmd` on both fresh installs and upgrades. Contract: updated `docs/api/openapi.yaml` (added `PATCH /api/backups/{backupId}` `updateBackupRun`, `BackupRunPatch`, and `copiedToMirror`/`externalConfirmedAt` on `BackupRun`) and regenerated `web/src/api/schema.d.ts`. Schema: added `CopiedToMirror`/`ExternalConfirmedAt` to `BackupRunEntity`, `Stage1ModelConfiguration`, `docs/schema.md`, and additive migration `src/TrueTally.Data/Migrations/20261208052209_AddBackupMirrorAndExternalConfirmation.cs`. API: added `LogEvents.BackupCopiedMirror` and `LogEvents.BackupExternalConfirmed` (`TrueTally.Core`), updated `BackupService` to mirror automatically into `externalBackupPath` (`copiedToMirror`) without marking `copiedToExternal`, added `PATCH /api/backups/{backupId}` in `BackupEndpoints` (with `audit_log` + log event), and updated `HealthEndpoints` (`backups` warns if configured mirror missed; `external_drive` uses 30-day manual confirmation window). Tests: updated `OpenApiContractTests`, `BackupAndRestoreTests`, `HealthDiagnosticsAndSchemaGuardTests`, and `LocalDbMigrationRoundTripTests` (43 Core, 37 Data, 88 Api, 1 Web passing; `PSScriptAnalyzer` clean; `migrate.ps1` SQL verified against fresh and idempotent re-run on LocalDB via `sqlcmd`). Next for him: review and commit; regenerate and run `.\scripts\migrate.ps1` (`sqlcmd -I`) + `deploy.ps1`, then run `runbooks.md` §8 against `D:\TrueTally-backup` to finish `S1-16`.
 

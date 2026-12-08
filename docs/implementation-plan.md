@@ -176,7 +176,7 @@ Goal: an empty but real app. It runs as the service, is locked by the passphrase
   - the egress guard passes on all TrueTally assemblies and detects `HttpClient` in the test assembly;
   - SPA responses carry the CSP header.
 
-- [ ] **S1-16 First install on the real machine.** Owner: him. Depends: S1-08, S1-12, S1-13, S1-14, S1-15, S1-20.
+- [x] **S1-16 First install on the real machine.** Owner: him. Depends: S1-08, S1-12, S1-13, S1-14, S1-15, S1-20.
   - Runbooks §1–§8, in order.
 
   Done when all checks in those sections pass and the results are recorded in `progress.md` (edition, encryption, versions).
