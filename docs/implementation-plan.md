@@ -215,7 +215,7 @@ Goal: he imports real SBI statements and sees a need/want spending chart, within
 - [x] **S2-02 Probe a real SBI statement.** Owner: him. Depends: S2-01.
   - Runbooks §12, then §13.1 on the **browser-saved** copy. Paste the output to the agent and record 'Browser-saved SBI PDF keeps a text layer with columns: yes/no' in `progress.md`. If **no**: stop. A decision is needed (for example `qpdf --decrypt` on his machine instead of the browser). The agent proposes options and he decides; the decision is recorded in decisions.md.
 
-- [ ] **S2-03 Word layout model and Scrubber.** Owner: agent. Depends: S2-01.
+- [x] **S2-03 Word layout model and Scrubber.** Owner: agent. Depends: S2-01.
   - `WordDocument` (pages → words with text, x, y, width, height, font size) in `TrueTally.Importers`, plus `PdfWordReader` (PdfPig → WordDocument; a file that needs a password gives `password_protected`) and a JSON reader and writer for it.
   - `tools/TrueTally.Scrubber`, per runbooks §13.2 and D-077:
     - fakes values of the same shape;

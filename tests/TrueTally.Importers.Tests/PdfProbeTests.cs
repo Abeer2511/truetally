@@ -191,7 +191,7 @@ public sealed class PdfProbeTests
         page.AddText(colBalance, 9, new PdfPoint(515, y), font);
     }
 
-    private static byte[] BuildMinimalEncryptedAes256Pdf()
+    internal static byte[] BuildMinimalEncryptedAes256Pdf()
     {
         var objects = new List<string>
         {

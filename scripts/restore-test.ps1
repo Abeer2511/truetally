@@ -16,7 +16,13 @@ if (-not (Test-Path $exePath)) {
 }
 
 if ($null -eq $Credential) {
-    $Credential = Get-Credential -UserName "$env:COMPUTERNAME\truetally-svc" -Message 'Enter password for truetally-svc'
+    $userAccount = "$env:COMPUTERNAME\truetally-svc"
+    $securePassword = Read-Host -AsSecureString "Enter password for $userAccount"
+    if ($null -eq $securePassword -or $securePassword.Length -eq 0) {
+        throw 'A non-empty password for truetally-svc is required.'
+    }
+
+    $Credential = [PSCredential]::new($userAccount, $securePassword)
 }
 
 if ($null -eq $Credential -or [string]::IsNullOrWhiteSpace($Credential.UserName) -or $null -eq $Credential.Password -or $Credential.Password.Length -eq 0) {

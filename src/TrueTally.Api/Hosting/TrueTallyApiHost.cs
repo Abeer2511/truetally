@@ -402,7 +402,16 @@ public static class TrueTallyApiHost
                     return next(context);
                 });
                 spaBranch.UseDefaultFiles();
-                spaBranch.UseStaticFiles();
+                spaBranch.UseStaticFiles(new StaticFileOptions
+                {
+                    OnPrepareResponse = static ctx =>
+                    {
+                        if (ctx.File.Name.Equals("index.html", StringComparison.OrdinalIgnoreCase))
+                        {
+                            ctx.Context.Response.Headers.CacheControl = "no-cache";
+                        }
+                    },
+                });
                 spaBranch.Use(async (context, next) =>
                 {
                     await next(context).ConfigureAwait(false);
@@ -419,6 +428,7 @@ public static class TrueTallyApiHost
                         {
                             context.Response.StatusCode = StatusCodes.Status200OK;
                             context.Response.ContentType = "text/html; charset=utf-8";
+                            context.Response.Headers.CacheControl = "no-cache";
                             context.Response.ContentLength = indexFile.Length;
                             if (HttpMethods.IsGet(context.Request.Method))
                             {

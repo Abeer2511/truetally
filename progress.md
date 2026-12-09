@@ -4,9 +4,9 @@ Status only. Decisions live in `docs/decisions.md`; tasks live in `docs/implemen
 
 ## Current
 
-- **Stage:** Stage 1 (Foundations) complete (`S1-19` accepted 2026-12-08); Stage 2 (`S2-01` PdfProbe and `S2-02` SBI probe complete).
-- **Next agent task:** S2-03 Word layout model and Scrubber.
-- **Blocked:** S2-04 waits for S2-03; S2-11 waits for S2-08 and S2-09.
+- **Stage:** Stage 2 (`S2-01`, `S2-02`, and `S2-03` complete; `S2-04` SBI fixtures await owner).
+- **Next agent task:** S2-05 SBI parser (blocked on S2-04).
+- **Blocked:** S2-05 waits for S2-04; S2-11 waits for S2-08 and S2-09.
 
 ## Open checks (him)
 
@@ -22,6 +22,8 @@ Status only. Decisions live in `docs/decisions.md`; tasks live in `docs/implemen
 ## Log
 
 Newest first. One entry per finished task: date, task ID, what changed, tests added, anything he must do.
+
+- 2026-12-08: S2-03 Word layout model and Scrubber (+ two host/script polish fixes). Word layout & PDF reader: added `WordBox`, `WordPage`, `WordDocument`, and `WordDocumentJson` in `src/TrueTally.Importers/WordLayoutModel.cs`, plus `PdfWordReader` and coded `PdfWordReadException` (`password_protected`, `no_text_layer`, `invalid_pdf`) in `src/TrueTally.Importers/PdfWordReader.cs`. Scrubber: implemented `StatementScrubber` (`tools/TrueTally.Scrubber/StatementScrubber.cs`) and `ScrubberCli` (`tools/TrueTally.Scrubber/Program.cs`) supporting `--bank sbi|axis`, preserving word positions/font sizes, faking names/VPAs/emails/PANs/digits without colliding with original tokens, mapping 12-digit UPI refs consistently, scaling non-zero amounts, and recomputing running balances and opening/closing/summary totals in decimal. Polish fixes: set `Cache-Control: no-cache` on `index.html` and SPA fallback responses in `src/TrueTally.Api/Hosting/TrueTallyApiHost.cs`, and replaced `Get-Credential` with `Read-Host -AsSecureString` in `scripts/restore-test.ps1` and `docs/runbooks.md` §11. Tests added/updated: `tests/TrueTally.Importers.Tests/PdfWordReaderTests.cs` (4 tests), `tests/TrueTally.Importers.Tests/ScrubberTests.cs` (3 tests covering SBI & Axis layout preservation, row count, running balance reconciliation, consistent UPI ref mapping, zero leaked originals, and CLI error cases), and `tests/TrueTally.Api.Tests/Hosting/ApiHostBasicsTests.cs` (`Cache-Control: no-cache` assertions); `PSScriptAnalyzer` clean on `scripts/restore-test.ps1`; full suite passes (`dotnet build` 0 warnings; `dotnet test`: 43 Core, 11 Importers, 37 Data, 88 Api). Next for him: review and commit, then run `S2-04` (`runbooks.md` §13.2) to create and review 2–3 scrubbed SBI fixtures under `tests/TrueTally.Importers.Tests/Fixtures/sbi/`.
 
 - 2026-12-08: S1-19 Stage 1 acceptance completed. Owner deployed commit `38f321a` via `scripts/deploy.ps1`, unlocked in Chrome on `http://127.0.0.1:7410`, triggered `Back up now` on Health (`Backup job #2 completed.` with `Mirror: Copied` to `D:\TrueTally-backup`), confirmed `Copied to external drive` (`External drive copy: OK`), ran `scripts/restore-test.ps1 -Credential $cred` (`Restore test passed`), and verified `curl.exe -s -i http://127.0.0.1:7410/api/accounts` returns `HTTP/1.1 401 Unauthorized` with `Cache-Control: no-store` and `"code":"locked"`. Next for him: review and commit `S1-19` doc updates, and ask for `S2-03` (`Word layout model and Scrubber`).
 

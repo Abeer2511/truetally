@@ -341,7 +341,7 @@ Fourteen local copies are kept in `C:\TrueTally\data\backups\`, and the newest i
 ```powershell
 .\scripts\restore-test.ps1
 ```
-The script prompts for `truetally-svc`'s password via `Get-Credential` and launches `TrueTally.Api.exe --environment Production --task restore-test` directly under `truetally-svc` with its user profile loaded, failing cleanly if the task exits non-zero or does not report confirmation. The task:
+The script prompts for `truetally-svc`'s password in the terminal via `Read-Host -AsSecureString` and launches `TrueTally.Api.exe --environment Production --task restore-test` directly under `truetally-svc` with its user profile loaded, failing cleanly if the task exits non-zero or does not report confirmation. The task:
 1. decrypts the newest backup;
 2. restores it as `TrueTally_RestoreTest`;
 3. compares row counts per table and the posting sum per account with the live database;

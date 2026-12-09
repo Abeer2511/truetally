@@ -232,15 +232,19 @@ public sealed class ApiHostBasicsTests : IDisposable
         rootResponse.Content.Headers.ContentType?.MediaType.ShouldBe("text/html");
         (await rootResponse.Content.ReadAsStringAsync()).ShouldContain("TrueTally SPA");
         AssertDoesNotHaveNoStore(rootResponse);
+        rootResponse.Headers.CacheControl?.NoCache.ShouldBeTrue();
 
         using var assetResponse = await harness.Client.GetAsync("/assets/app.js");
         assetResponse.StatusCode.ShouldBe(HttpStatusCode.OK);
         (await assetResponse.Content.ReadAsStringAsync()).ShouldContain("truetally");
+        (assetResponse.Headers.CacheControl?.NoCache ?? false).ShouldBeFalse();
 
         using var spaRouteResponse = await harness.Client.GetAsync("/accounts/42");
         spaRouteResponse.StatusCode.ShouldBe(HttpStatusCode.OK);
         spaRouteResponse.Content.Headers.ContentType?.MediaType.ShouldBe("text/html");
         (await spaRouteResponse.Content.ReadAsStringAsync()).ShouldContain("TrueTally SPA");
+        AssertDoesNotHaveNoStore(spaRouteResponse);
+        spaRouteResponse.Headers.CacheControl?.NoCache.ShouldBeTrue();
 
         using var missingAssetResponse = await harness.Client.GetAsync("/assets/missing.js");
         missingAssetResponse.StatusCode.ShouldBe(HttpStatusCode.NotFound);
