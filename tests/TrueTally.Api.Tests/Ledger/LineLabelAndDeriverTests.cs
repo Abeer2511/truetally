@@ -1,0 +1,225 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Text.Json;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Shouldly;
+using TrueTally.Api.Documents;
+using TrueTally.Api.Endpoints;
+using TrueTally.Api.Ledger;
+using TrueTally.Api.Tests.Documents;
+using TrueTally.Api.Tests.Logging;
+using TrueTally.Api.Tests.TestSupport;
+using TrueTally.Core;
+using TrueTally.Data;
+using TrueTally.Data.Entities;
+using TrueTally.Jobs;
+
+namespace TrueTally.Api.Tests.Ledger;
+
+public sealed class LineLabelAndDeriverTests
+{
+    [Fact]
+    public async Task Relabelling_re_derives_only_affected_entries_and_labels_survive_undo_and_reimport()
+    {
+        await using var dbOwner = new TemporaryLocalDbDatabase();
+        await dbOwner.InitializeAsync();
+
+        var clock = new FakeTimeProvider(new DateTimeOffset(2026, 12, 9, 10, 0, 0, TimeSpan.Zero));
+        await using var harness = await ApiTestHostHarness.StartAsync(
+            connectionString: dbOwner.ConnectionString,
+            timeProvider: clock);
+        await harness.UnlockAsync();
+
+        var accountId = await CreateAccountAsync(harness.Client, "SBI Savings", AccountKinds.Savings, Institutions.Sbi, "7710");
+        var lentAccountId = await CreateAccountAsync(harness.Client, "Friend Split", AccountKinds.MoneyLent, Institutions.Self, null);
+
+        var pdfBytes = DocumentEndpointsTests.BuildSyntheticSbiPdf(
+            maskedAccount: "XXXXXXX7710",
+            opening: 5000.00m,
+            rows:
+            [
+                ("01-11-26", "UPI/DR/100000000001/FRESH/SBIN/fresh@oksbi/Veg", "-", 0m, 400.00m, 4600.00m),
+                ("02-11-26", "UPI/DR/100000000002/CAFE/SBIN/cafe@oksbi/Lunch", "-", 0m, 1000.00m, 3600.00m),
+                ("03-11-26", "CREDIT INTEREST", "-", 250.00m, 0m, 3850.00m),
+            ],
+            closingDate: "30-11-26",
+            closing: 3850.00m);
+
+        var docId = await UploadParseAndCommitAsync(harness, pdfBytes, "sbi-nov.pdf", accountId);
+
+        var linesResponse = await harness.Client.GetFromJsonAsync<PagedResultDto<LineDto>>($"/api/lines?accountId={accountId}");
+        linesResponse.ShouldNotBeNull();
+        linesResponse.Items.Count.ShouldBe(3);
+
+        // Ordered newest first (03-11, 02-11, 01-11).
+        var creditLine = linesResponse.Items[0];
+        var cafeLine = linesResponse.Items[1];
+        var freshLine = linesResponse.Items[2];
+
+        var initialFreshEntryId = freshLine.EntryId!.Value;
+        var initialCafeEntryId = cafeLine.EntryId!.Value;
+        var initialCreditEntryId = creditLine.EntryId!.Value;
+
+        // Label ONLY freshLine: must replace ONLY initialFreshEntryId.
+        var setFreshResponse = await harness.Client.PutAsJsonAsync(
+            $"/api/lines/{accountId}/{freshLine.LineKey}/label",
+            new { entryKind = "spend", categoryId = 11, bucket = "want", note = "Organic greens" });
+        setFreshResponse.StatusCode.ShouldBe(HttpStatusCode.OK);
+        var updatedFresh = await setFreshResponse.Content.ReadFromJsonAsync<LineDto>();
+        updatedFresh.ShouldNotBeNull();
+        updatedFresh.LabelSource.ShouldBe("manual");
+        updatedFresh.EntryKind.ShouldBe(EntryKinds.Spend);
+        updatedFresh.CategoryId.ShouldBe(11);
+        updatedFresh.Bucket.ShouldBe(Buckets.Want);
+        updatedFresh.EntryId.ShouldNotBeNull();
+        updatedFresh.EntryId!.Value.ShouldNotBe(initialFreshEntryId);
+
+        // Unrelated lines keep their exact derived entry IDs.
+        var afterSingleLines = await harness.Client.GetFromJsonAsync<PagedResultDto<LineDto>>($"/api/lines?accountId={accountId}");
+        afterSingleLines!.Items.Single(l => l.LineKey == cafeLine.LineKey).EntryId.ShouldBe(initialCafeEntryId);
+        afterSingleLines.Items.Single(l => l.LineKey == creditLine.LineKey).EntryId.ShouldBe(initialCreditEntryId);
+
+        // Old derived entry was removed and postings across the whole ledger still sum to zero.
+        (await harness.Client.GetAsync($"/api/entries/{initialFreshEntryId}")).StatusCode.ShouldBe(HttpStatusCode.NotFound);
+        var fetchedFreshEntry = await harness.Client.GetFromJsonAsync<EntryDto>($"/api/entries/{updatedFresh.EntryId.Value}");
+        fetchedFreshEntry.ShouldNotBeNull();
+        fetchedFreshEntry.Source.ShouldBe(new LineRefDto(accountId, freshLine.LineKey));
+        fetchedFreshEntry.Postings.Sum(static p => decimal.Parse(p.Amount, System.Globalization.CultureInfo.InvariantCulture)).ShouldBe(0.00m);
+
+        // Bad splits return 400 with code splits_do_not_sum.
+        var badSplitsResponse = await harness.Client.PutAsJsonAsync(
+            $"/api/lines/{accountId}/{cafeLine.LineKey}/label",
+            new
+            {
+                entryKind = "spend",
+                splits = new object[]
+                {
+                    new { categoryId = 22, amount = "400.00", bucket = "want" },
+                    new { accountId = lentAccountId, amount = "500.00" },
+                },
+            });
+        badSplitsResponse.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+        using (var badDoc = JsonDocument.Parse(await badSplitsResponse.Content.ReadAsStringAsync()))
+        {
+            badDoc.RootElement.GetProperty("code").GetString().ShouldBe("splits_do_not_sum");
+        }
+
+        // Valid splits (600 Dining out + 400 MoneyLent = 1000.00) succeed and sum to zero.
+        var goodSplitsResponse = await harness.Client.PutAsJsonAsync(
+            $"/api/lines/{accountId}/{cafeLine.LineKey}/label",
+            new
+            {
+                entryKind = "spend",
+                splits = new object[]
+                {
+                    new { categoryId = 22, amount = "600.00", bucket = "want" },
+                    new { accountId = lentAccountId, amount = "400.00" },
+                },
+            });
+        goodSplitsResponse.StatusCode.ShouldBe(HttpStatusCode.OK);
+        var updatedCafe = await goodSplitsResponse.Content.ReadFromJsonAsync<LineDto>();
+        updatedCafe!.Splits.Count.ShouldBe(2);
+        var splitEntry = await harness.Client.GetFromJsonAsync<EntryDto>($"/api/entries/{updatedCafe.EntryId!.Value}");
+        splitEntry!.Postings.Count.ShouldBe(3);
+        splitEntry.Postings.Sum(static p => decimal.Parse(p.Amount, System.Globalization.CultureInfo.InvariantCulture)).ShouldBe(0.00m);
+
+        // Undo the import and immediately re-import: saved manual labels must survive and re-derive!
+        var undoResponse = await harness.Client.PostAsync($"/api/documents/{docId}/undo", content: null);
+        undoResponse.StatusCode.ShouldBe(HttpStatusCode.OK);
+
+        var recommitResponse = await harness.Client.PostAsJsonAsync($"/api/documents/{docId}/commit", new { accountId });
+        recommitResponse.StatusCode.ShouldBe(HttpStatusCode.OK);
+
+        var reimportedLines = await harness.Client.GetFromJsonAsync<PagedResultDto<LineDto>>($"/api/lines?accountId={accountId}");
+        reimportedLines!.Items.Single(l => l.LineKey == freshLine.LineKey).CategoryId.ShouldBe(11);
+        reimportedLines.Items.Single(l => l.LineKey == freshLine.LineKey).EntryKind.ShouldBe(EntryKinds.Spend);
+        reimportedLines.Items.Single(l => l.LineKey == cafeLine.LineKey).Splits.Count.ShouldBe(2);
+        reimportedLines.Items.Single(l => l.LineKey == cafeLine.LineKey).EntryKind.ShouldBe(EntryKinds.Spend);
+        reimportedLines.Items.Single(l => l.LineKey == creditLine.LineKey).EntryKind.ShouldBe(EntryKinds.Unclassified);
+
+        // Bulk label remaining credit line and fresh line, then clear fresh line label.
+        var bulkResponse = await harness.Client.PostAsJsonAsync(
+            "/api/labels/bulk",
+            new
+            {
+                lines = new[]
+                {
+                    new { accountId, lineKey = creditLine.LineKey },
+                },
+                label = new { entryKind = "income", categoryId = 4 },
+            });
+        bulkResponse.StatusCode.ShouldBe(HttpStatusCode.OK);
+        (await bulkResponse.Content.ReadFromJsonAsync<BulkLabelResultDto>())!.Updated.ShouldBe(1);
+
+        var clearResponse = await harness.Client.DeleteAsync($"/api/lines/{accountId}/{freshLine.LineKey}/label");
+        clearResponse.StatusCode.ShouldBe(HttpStatusCode.OK);
+        var clearedFresh = await clearResponse.Content.ReadFromJsonAsync<LineDto>();
+        clearedFresh!.LabelSource.ShouldBe("none");
+        clearedFresh.EntryKind.ShouldBe(EntryKinds.Unclassified);
+
+        // Verify filter queries & audit log entries in DB.
+        var unlabelledOnly = await harness.Client.GetFromJsonAsync<PagedResultDto<LineDto>>($"/api/lines?accountId={accountId}&labelState=unlabelled");
+        unlabelledOnly!.Items.Select(static l => l.LineKey).ShouldBe([freshLine.LineKey]);
+
+        var manualOnly = await harness.Client.GetFromJsonAsync<PagedResultDto<LineDto>>($"/api/lines?accountId={accountId}&labelState=manual");
+        manualOnly!.Items.Count.ShouldBe(2);
+
+        await using (var db = dbOwner.CreateContext())
+        {
+            var actions = await db.AuditLog.AsNoTracking().Select(static a => a.Action).ToListAsync();
+            actions.ShouldContain("label.set");
+            actions.ShouldContain("label.clear");
+            actions.ShouldContain("entry.replace");
+
+            var allPostingsSum = await db.Postings.AsNoTracking().SumAsync(static p => p.Amount);
+            allPostingsSum.ShouldBe(0.00m);
+        }
+
+        LogScan.AssertClean(harness.LogSink, ["Organic greens", "FRESH", "CAFE"]);
+    }
+
+    private static async Task<int> CreateAccountAsync(
+        HttpClient client,
+        string name,
+        string kind,
+        string institution,
+        string? maskedIdentifier)
+    {
+        var response = await client.PostAsJsonAsync("/api/accounts", new
+        {
+            kind,
+            name,
+            institution,
+            maskedIdentifier,
+            currency = "INR",
+            openingDate = "2026-10-01",
+            openingBalance = "5000.00",
+            isSpendingAccount = kind == AccountKinds.Savings,
+        });
+        response.StatusCode.ShouldBe(HttpStatusCode.Created);
+        using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        return doc.RootElement.GetProperty("id").GetInt32();
+    }
+
+    private static async Task<int> UploadParseAndCommitAsync(
+        ApiTestHostHarness harness,
+        byte[] pdfBytes,
+        string fileName,
+        int accountId)
+    {
+        using var form = new MultipartFormDataContent();
+        form.Add(new ByteArrayContent(pdfBytes), "files", fileName);
+        var upload = await harness.Client.PostAsync("/api/documents", form);
+        upload.StatusCode.ShouldBe(HttpStatusCode.Accepted);
+        using var uploadDoc = JsonDocument.Parse(await upload.Content.ReadAsStringAsync());
+        var documentId = uploadDoc.RootElement[0].GetProperty("documentId").GetInt32();
+
+        var runner = harness.Services.GetRequiredService<JobRunner>();
+        (await runner.ProcessNextPendingJobAsync()).ShouldBeTrue();
+
+        var commit = await harness.Client.PostAsJsonAsync($"/api/documents/{documentId}/commit", new { accountId });
+        commit.StatusCode.ShouldBe(HttpStatusCode.OK);
+        return documentId;
+    }
+}

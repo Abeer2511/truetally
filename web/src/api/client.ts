@@ -11,6 +11,30 @@ export type BackupRunPatch = components["schemas"]["BackupRunPatch"];
 export type Job = components["schemas"]["Job"];
 export type JobRef = components["schemas"]["JobRef"];
 export type Account = components["schemas"]["Account"];
+export type Category = components["schemas"]["Category"];
+export type DocumentItem = components["schemas"]["Document"];
+export type UploadResult = components["schemas"]["UploadResult"];
+export type ImportPreview = components["schemas"]["ImportPreview"];
+export type ImportResult = components["schemas"]["ImportResult"];
+export type LineItem = components["schemas"]["Line"];
+export type LineRef = components["schemas"]["LineRef"];
+export type LabelInput = components["schemas"]["LabelInput"];
+export type SplitItem = components["schemas"]["Split"];
+export type EntryItem = components["schemas"]["Entry"];
+export type MonthlySpending = components["schemas"]["MonthlySpending"];
+export type SpendingTrendPoint = components["schemas"]["SpendingTrendPoint"];
+
+export type LinesPage = NonNullable<
+  paths["/api/lines"]["get"]["responses"]["200"]["content"]["application/json"]
+>;
+
+export type LinesQuery = NonNullable<
+  paths["/api/lines"]["get"]["parameters"]["query"]
+>;
+
+export type CommitImportInput = NonNullable<
+  paths["/api/documents/{documentId}/commit"]["post"]["requestBody"]
+>["content"]["application/json"];
 
 function resolveBaseUrl(): string {
   if (typeof window !== "undefined" && window.location?.origin && window.location.origin !== "null") {
@@ -185,6 +209,114 @@ export async function retryJob(jobId: number): Promise<JobRef> {
 export async function fetchAccounts(includeArchived = false): Promise<Account[]> {
   const result = await api.GET("/api/accounts", {
     params: { query: { includeArchived } },
+  });
+  return unwrap(result);
+}
+
+export async function fetchCategories(): Promise<Category[]> {
+  const result = await api.GET("/api/categories");
+  return unwrap(result);
+}
+
+export async function fetchDocuments(status?: DocumentItem["status"]): Promise<DocumentItem[]> {
+  const result = await api.GET("/api/documents", status ? { params: { query: { status } } } : undefined);
+  return unwrap(result);
+}
+
+export async function uploadDocuments(files: File[]): Promise<UploadResult[]> {
+  const formData = new FormData();
+  for (const file of files) {
+    formData.append("files", file);
+  }
+
+  const result = await api.POST("/api/documents", {
+    body: { files: files as unknown as string[] },
+    bodySerializer: () => formData,
+  });
+  return unwrap(result);
+}
+
+export async function fetchImportPreview(
+  documentId: number,
+  sectionIndex?: number,
+): Promise<ImportPreview> {
+  const result = await api.GET("/api/documents/{documentId}/preview", {
+    params: {
+      path: { documentId },
+      query: sectionIndex === undefined ? undefined : { sectionIndex },
+    },
+  });
+  return unwrap(result);
+}
+
+export async function commitImport(
+  documentId: number,
+  body?: CommitImportInput,
+): Promise<ImportResult> {
+  const result = await api.POST("/api/documents/{documentId}/commit", {
+    params: { path: { documentId } },
+    body,
+  });
+  return unwrap(result);
+}
+
+export async function undoImport(documentId: number): Promise<ImportResult> {
+  const result = await api.POST("/api/documents/{documentId}/undo", {
+    params: { path: { documentId } },
+  });
+  return unwrap(result);
+}
+
+export async function fetchLines(query?: LinesQuery): Promise<LinesPage> {
+  const result = await api.GET("/api/lines", query ? { params: { query } } : undefined);
+  return unwrap(result);
+}
+
+export async function setLineLabel(
+  accountId: number,
+  lineKey: string,
+  body: LabelInput,
+): Promise<LineItem> {
+  const result = await api.PUT("/api/lines/{accountId}/{lineKey}/label", {
+    params: { path: { accountId, lineKey } },
+    body,
+  });
+  return unwrap(result);
+}
+
+export async function clearLineLabel(
+  accountId: number,
+  lineKey: string,
+): Promise<LineItem> {
+  const result = await api.DELETE("/api/lines/{accountId}/{lineKey}/label", {
+    params: { path: { accountId, lineKey } },
+  });
+  return unwrap(result);
+}
+
+export async function bulkLabelLines(
+  lines: LineRef[],
+  label: LabelInput,
+): Promise<{ updated: number }> {
+  const result = await api.POST("/api/labels/bulk", {
+    body: { lines, label },
+  });
+  return unwrap(result);
+}
+
+export async function fetchMonthlySpending(month: string): Promise<MonthlySpending> {
+  const result = await api.GET("/api/analytics/spending", {
+    params: { query: { month } },
+  });
+  return unwrap(result);
+}
+
+export async function fetchSpendingTrend(
+  from: string,
+  to: string,
+): Promise<SpendingTrendPoint[]> {
+  const result = await api.GET("/api/analytics/spending/trend", {
+    params: { query: { from, to } },
   });
   return unwrap(result);
 }

@@ -64,6 +64,25 @@ describe("Unlock flow and app shell", () => {
         });
       }
 
+      if (url.includes("/api/analytics/spending/trend") && method === "GET") {
+        return jsonResponse([]);
+      }
+
+      if (url.includes("/api/analytics/spending") && method === "GET") {
+        return jsonResponse({
+          month: "2026-12",
+          monthState: "open",
+          isPartial: false,
+          asOf: "2026-12-08",
+          total: "0.00",
+          incomeBase: "0.00",
+          byBucket: { need: "0.00", want: "0.00", savings: "0.00", unclassified: "0.00" },
+          byCategory: [],
+          unlabelled: { amount: "0.00", share: 0, count: 0 },
+          cashShare: 0,
+        });
+      }
+
       throw new Error(`Unexpected request: ${method} ${url}`);
     });
 

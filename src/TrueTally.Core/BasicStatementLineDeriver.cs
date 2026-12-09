@@ -5,7 +5,7 @@ namespace TrueTally.Core;
 /// </summary>
 public static class BasicStatementLineDeriver
 {
-    public const int MaxEntryDescriptionLength = 200;
+    public const int MaxEntryDescriptionLength = StatementLineDeriver.MaxEntryDescriptionLength;
 
     public static BuiltEntry BuildUnclassifiedEntry(
         long statementLineId,
@@ -15,29 +15,22 @@ public static class BasicStatementLineDeriver
         DateOnly postingDate,
         Money lineAmount,
         string direction,
-        string lineDescription)
-    {
-        var safeDescription = string.IsNullOrWhiteSpace(lineDescription)
-            ? SystemNames.UnclassifiedCategory
-            : lineDescription.Trim();
-
-        if (safeDescription.Length > MaxEntryDescriptionLength)
-        {
-            safeDescription = safeDescription[..MaxEntryDescriptionLength].TrimEnd();
-        }
-
-        var accountPosting = LedgerSignConventions.StatementLineAccountPosting(lineAmount, direction);
-        var suspensePosting = LedgerSignConventions.StatementLineSuspensePosting(lineAmount, direction);
-
-        return EntryBuilder
-            .Create(postingDate, EntryKinds.Unclassified, EntryOrigins.Derived, safeDescription)
-            .WithSourceLine(statementLineId)
-            .AddAccountPosting(accountId, accountKind, accountPosting)
-            .AddCategoryPosting(
-                unclassifiedCategoryId,
-                CategoryKinds.Suspense,
-                SystemNames.UnclassifiedCategory,
-                suspensePosting)
-            .Build();
-    }
+        string lineDescription) =>
+        StatementLineDeriver.Derive(new StatementLineDeriveInput(
+            StatementLineId: statementLineId,
+            AccountId: accountId,
+            AccountKind: accountKind,
+            PostingDate: postingDate,
+            LineAmount: lineAmount,
+            Direction: direction,
+            LineDescription: lineDescription,
+            EffectiveEntryKind: EntryKinds.Unclassified,
+            Category: null,
+            BucketOverride: null,
+            Splits: [],
+            System: new DerivedSystemContext(
+                UnclassifiedCategoryId: unclassifiedCategoryId,
+                SalaryClearingAccountId: 0,
+                CardPaymentsInTransitAccountId: 0,
+                TransfersInTransitAccountId: 0)));
 }

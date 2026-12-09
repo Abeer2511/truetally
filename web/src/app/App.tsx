@@ -4,7 +4,10 @@ import { AccountsPage } from "@/features/accounts/AccountsPage";
 import { UnlockScreen } from "@/features/auth/UnlockScreen";
 import { useSessionQuery } from "@/features/auth/useSession";
 import { HealthPage } from "@/features/health/HealthPage";
+import { ImportPage } from "@/features/import/ImportPage";
+import { LinesPage } from "@/features/lines/LinesPage";
 import { StagePlaceholderPage } from "@/features/placeholders/StagePlaceholderPage";
+import { SpendingPage } from "@/features/spending/SpendingPage";
 import { Button } from "@/ui/button";
 import { AppShell } from "./AppShell";
 import { MonthProvider } from "./MonthContext";
@@ -61,37 +64,11 @@ function SessionGate() {
     <MonthProvider>
       <Routes>
         <Route element={<AppShell />}>
-          <Route
-            path="/"
-            element={
-              <StagePlaceholderPage
-                title="Dashboard"
-                stage="Stage 2"
-                summary="Spending breakdown and trends arrive once statement import and classification are built in Stage 2."
-                showQuickLinks
-              />
-            }
-          />
-          <Route
-            path="/import"
-            element={
-              <StagePlaceholderPage
-                title="Import"
-                stage="Stage 2"
-                summary="Statement upload, preview, duplicate checks, and import undo are added in Stage 2."
-              />
-            }
-          />
-          <Route
-            path="/review"
-            element={
-              <StagePlaceholderPage
-                title="Review"
-                stage="Stage 2–3"
-                summary="Statement line labelling, unknown payees, and transfer matching are added in Stages 2 and 3."
-              />
-            }
-          />
+          <Route path="/" element={<SpendingPage />} />
+          <Route path="/spending" element={<SpendingPage />} />
+          <Route path="/import" element={<ImportPage />} />
+          <Route path="/review" element={<LinesPage />} />
+          <Route path="/lines" element={<LinesPage />} />
           <Route
             path="/ledger"
             element={

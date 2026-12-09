@@ -118,6 +118,8 @@ public sealed class OpenApiContractTests
         int? createdAccountId = null;
         int? createdCategoryId = null;
         int? uploadedDocumentId = null;
+        string? committedLineKey = null;
+        long? derivedEntryId = null;
 
         return new(StringComparer.Ordinal)
         {
@@ -403,7 +405,9 @@ public sealed class OpenApiContractTests
                         using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
                         uploadedDocumentId = doc.RootElement[0].GetProperty("documentId").GetInt32();
                         var runner = harness.Services.GetRequiredService<JobRunner>();
-                        await runner.ProcessNextPendingJobAsync();
+                        while (await runner.ProcessNextPendingJobAsync())
+                        {
+                        }
                     }
 
                     return response;
@@ -454,6 +458,150 @@ public sealed class OpenApiContractTests
                 {
                     await harness.UnlockAsync();
                     return await harness.Client.PostAsync($"/api/documents/{uploadedDocumentId!.Value}/undo", content: null);
+                },
+            ],
+            ["listLines"] =
+            [
+                async () =>
+                {
+                    await harness.UnlockAsync();
+                    // undoImport ran earlier in OpenAPI path order; re-commit so statement lines & entries exist.
+                    using var recommit = await harness.Client.PostAsJsonAsync(
+                        $"/api/documents/{uploadedDocumentId!.Value}/commit",
+                        new { accountId = createdAccountId!.Value });
+                    recommit.EnsureSuccessStatusCode();
+
+                    var response = await harness.Client.GetAsync($"/api/lines?accountId={createdAccountId!.Value}");
+                    if (response.StatusCode == HttpStatusCode.OK)
+                    {
+                        using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+                        var first = doc.RootElement.GetProperty("items")[0];
+                        committedLineKey = first.GetProperty("lineKey").GetString();
+                        derivedEntryId = first.GetProperty("entryId").GetInt64();
+                    }
+
+                    return response;
+                },
+            ],
+            ["setLabel"] =
+            [
+                async () =>
+                {
+                    await harness.UnlockAsync();
+                    var response = await harness.Client.PutAsJsonAsync(
+                        $"/api/lines/{createdAccountId!.Value}/{committedLineKey!}/label",
+                        new { entryKind = "spend", categoryId = 11, bucket = "need" });
+                    if (response.StatusCode == HttpStatusCode.OK)
+                    {
+                        using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+                        derivedEntryId = doc.RootElement.GetProperty("entryId").GetInt64();
+                    }
+
+                    return response;
+                },
+                async () =>
+                {
+                    await harness.UnlockAsync();
+                    return await harness.Client.PutAsJsonAsync(
+                        $"/api/lines/{createdAccountId!.Value}/{committedLineKey!}/label",
+                        new
+                        {
+                            entryKind = "spend",
+                            splits = new[]
+                            {
+                                new { categoryId = 11, amount = "1.00", bucket = "need" },
+                            },
+                        });
+                },
+                async () =>
+                {
+                    await harness.UnlockAsync();
+                    return await harness.Client.PutAsJsonAsync(
+                        $"/api/lines/{createdAccountId!.Value}/{new string('0', 64)}/label",
+                        new { decideLater = true });
+                },
+            ],
+            ["clearLabel"] =
+            [
+                async () =>
+                {
+                    await harness.UnlockAsync();
+                    var response = await harness.Client.DeleteAsync(
+                        $"/api/lines/{createdAccountId!.Value}/{committedLineKey!}/label");
+                    if (response.StatusCode == HttpStatusCode.OK)
+                    {
+                        using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+                        derivedEntryId = doc.RootElement.GetProperty("entryId").GetInt64();
+                    }
+
+                    return response;
+                },
+                async () =>
+                {
+                    await harness.UnlockAsync();
+                    return await harness.Client.DeleteAsync(
+                        $"/api/lines/{createdAccountId!.Value}/{new string('0', 64)}/label");
+                },
+            ],
+            ["bulkLabel"] =
+            [
+                async () =>
+                {
+                    await harness.UnlockAsync();
+                    return await harness.Client.PostAsJsonAsync(
+                        "/api/labels/bulk",
+                        new
+                        {
+                            lines = new[]
+                            {
+                                new { accountId = createdAccountId!.Value, lineKey = committedLineKey! },
+                            },
+                            label = new { entryKind = "spend", categoryId = 11 },
+                        });
+                },
+            ],
+            ["listEntries"] =
+            [
+                async () =>
+                {
+                    await harness.UnlockAsync();
+                    var response = await harness.Client.GetAsync($"/api/entries?accountId={createdAccountId!.Value}");
+                    if (response.StatusCode == HttpStatusCode.OK)
+                    {
+                        using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+                        derivedEntryId = doc.RootElement.GetProperty("items")[0].GetProperty("id").GetInt64();
+                    }
+
+                    return response;
+                },
+            ],
+            ["getEntry"] =
+            [
+                async () =>
+                {
+                    await harness.UnlockAsync();
+                    return await harness.Client.GetAsync($"/api/entries/{derivedEntryId!.Value}");
+                },
+                async () =>
+                {
+                    await harness.UnlockAsync();
+                    return await harness.Client.GetAsync("/api/entries/999999");
+                },
+            ],
+            ["getMonthlySpending"] =
+            [
+                async () =>
+                {
+                    await harness.UnlockAsync();
+                    return await harness.Client.GetAsync("/api/analytics/spending?month=2026-11");
+                },
+            ],
+            ["getSpendingTrend"] =
+            [
+                async () =>
+                {
+                    await harness.UnlockAsync();
+                    return await harness.Client.GetAsync("/api/analytics/spending/trend?from=2026-10&to=2026-11");
                 },
             ],
             ["lock"] =

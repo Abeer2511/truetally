@@ -11,6 +11,7 @@ using TrueTally.Api.Backups;
 using TrueTally.Api.Documents;
 using TrueTally.Api.Endpoints;
 using TrueTally.Api.Http;
+using TrueTally.Api.Ledger;
 using TrueTally.Api.Logging;
 using TrueTally.Api.Tasks;
 using TrueTally.Core;
@@ -174,6 +175,8 @@ public static class TrueTallyApiHost
             services.TryAddSingleton<ISqlBackupOperations, SqlBackupOperations>();
             services.TryAddSingleton<BackupService>();
             services.TryAddSingleton<DocumentImportService>();
+            services.TryAddSingleton<LineLabelService>();
+            services.TryAddSingleton<SpendingAnalyticsService>();
             services.TryAddSingleton<SchemaGuardService>();
             services.TryAddSingleton<ISchemaReadiness>(static sp => sp.GetRequiredService<SchemaGuardService>());
             services.AddHostedService<SchemaGuardStartupHostedService>();
@@ -454,6 +457,9 @@ public static class TrueTallyApiHost
             app.MapAccountEndpoints();
             app.MapCategoryEndpoints();
             app.MapDocumentEndpoints();
+            app.MapLineEndpoints();
+            app.MapEntryEndpoints();
+            app.MapAnalyticsEndpoints();
             app.MapJobEndpoints();
             app.MapBackupEndpoints();
         }

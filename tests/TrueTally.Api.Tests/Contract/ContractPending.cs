@@ -7,15 +7,9 @@ public static class ContractPending
 {
     public static readonly IReadOnlySet<string> PendingOperationIds = new HashSet<string>(StringComparer.Ordinal)
     {
-        // Stage 2+: lines, labels, entries, counterparties, transfers, months, analytics
-        "listLines",
-        "setLabel",
-        "clearLabel",
-        "bulkLabel",
+        // Stage 2+: unknown payees, manual entries, counterparties, transfers, months, analytics
         "listUnknownPayees",
-        "listEntries",
         "createManualEntry",
-        "getEntry",
         "listCounterparties",
         "createCounterparty",
         "updateCounterparty",
@@ -36,7 +30,5 @@ public static class ContractPending
         "listImportSessions",
         "startImportSession",
         "endImportSession",
-        "getMonthlySpending",
-        "getSpendingTrend",
     };
 }

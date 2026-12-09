@@ -253,22 +253,22 @@ Goal: he imports real SBI statements and sees a need/want spending chart, within
 
   Done when tests cover: the same file twice; two overlapping statements in both orders; undo then re-import; a password-protected PDF and `.xlsx` are refused and nothing is stored (build both inputs in code: a minimal PDF whose trailer has an `/Encrypt` dictionary that an empty password does not open, and bytes that start with the CFB signature `D0 CF 11 E0 A1 B1 1A E1`; never commit a real or browser-saved file); and a rejected check.
 
-- [ ] **S2-08 Deriver and labels.** Owner: agent. Depends: S2-07.
+- [x] **S2-08 Deriver and labels.** Owner: agent. Depends: S2-07.
   - The deriver from architecture §4.4. Each line becomes one derived entry. Unlabelled lines post to "Unclassified". Derived entries are replaced as a whole (D-055), using the session context from S1-05.
   - Endpoints: `listLines`, `setLabel`, `clearLabel`, `bulkLabel`, with splits (they must sum to the line amount).
   - `listEntries` and `getEntry`.
 
   Done when tests show that relabelling re-derives only the affected entries, postings always sum to zero, and labels survive undo and re-import (keyed by line key).
 
-- [ ] **S2-09 Spending analytics.** Owner: agent. Depends: S2-08.
+- [x] **S2-09 Spending analytics.** Owner: agent. Depends: S2-08.
   - `getMonthlySpending` and `getSpendingTrend`, with `isPartial`, `asOf`, the unlabelled amount and share, and the cash share (D-058, D-059, D-082).
 
   Done when tests check the numbers on a hand-built LocalDB ledger, including a partial month.
 
-- [ ] **S2-10 Development fixtures for the UI.** Owner: agent. Depends: S2-07.
+- [x] **S2-10 Development fixtures for the UI.** Owner: agent. Depends: S2-07.
   - `--task seed-dev` also imports the committed SBI fixtures into LocalDB, so every screen can be built against realistic shapes.
 
-- [ ] **S2-11 Import, lines and spending screens.** Owner: agent. Depends: DS-01, S1-18, S2-08, S2-09.
+- [x] **S2-11 Import, lines and spending screens.** Owner: agent. Depends: DS-01, S1-18, S2-08, S2-09.
   - Import page: drop zone, job status, preview with duplicate decisions, commit, undo, and rejection details with page/row and both values.
   - Lines page: filter, label, bulk label, split.
   - Spending page: need/want/savings/unclassified for one month, plus a trend, using the chart library from `docs/design-system.md`. "Unlabelled ₹X (Y%)" and the as-of date are always visible.

@@ -1,0 +1,1288 @@
+using System.Globalization;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using Microsoft.EntityFrameworkCore;
+using TrueTally.Api.Endpoints;
+using TrueTally.Core;
+using TrueTally.Data;
+using TrueTally.Data.Entities;
+using TrueTally.Data.Import;
+
+namespace TrueTally.Api.Ledger;
+
+public sealed class LineLabelProblemException(
+    int statusCode,
+    string code,
+    string title,
+    string? detail = null) : Exception(title)
+{
+    public int StatusCode { get; } = statusCode;
+    public string Code { get; } = code;
+    public string Title { get; } = title;
+    public string? Detail { get; } = detail;
+}
+
+public sealed record ListLinesQuery(
+    int? AccountId,
+    DateOnly? From,
+    DateOnly? To,
+    string LabelState,
+    string? Search,
+    string? Cursor,
+    int Limit);
+
+public sealed record ListEntriesQuery(
+    int? AccountId,
+    int? CategoryId,
+    string? Kind,
+    DateOnly? From,
+    DateOnly? To,
+    string? Cursor,
+    int Limit);
+
+public sealed partial class LineLabelService(
+    IDbContextFactory<TrueTallyDbContext> dbFactory,
+    TimeProvider timeProvider,
+    Serilog.ILogger logger)
+{
+    public sealed record ParsedSplit(
+        int? CategoryId,
+        int? AccountId,
+        Money Amount,
+        string? Bucket);
+
+    public sealed record ParsedLabelInput(
+        string? EntryKind,
+        int? CounterpartyId,
+        int? CategoryId,
+        string? Bucket,
+        string? Note,
+        bool DecideLater,
+        IReadOnlyList<ParsedSplit> Splits);
+
+    public async Task<PagedResultDto<LineDto>> ListLinesAsync(
+        ListLinesQuery query,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(query);
+
+        DateOnly? cursorDate = null;
+        long cursorId = 0;
+        if (!string.IsNullOrWhiteSpace(query.Cursor))
+        {
+            if (!LineDtoMapper.TryDecodeDateIdCursor(query.Cursor, out var d, out var id))
+            {
+                throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Invalid cursor.");
+            }
+
+            cursorDate = d;
+            cursorId = id;
+        }
+
+        await using var db = await dbFactory.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
+
+        IQueryable<StatementLineEntity> linesQuery = db.StatementLines.AsNoTracking();
+
+        if (query.AccountId is int accountId)
+        {
+            linesQuery = linesQuery.Where(l => l.AccountId == accountId);
+        }
+
+        if (query.From is DateOnly fromDate)
+        {
+            linesQuery = linesQuery.Where(l => l.PostingDate >= fromDate);
+        }
+
+        if (query.To is DateOnly toDate)
+        {
+            linesQuery = linesQuery.Where(l => l.PostingDate <= toDate);
+        }
+
+        if (!string.IsNullOrWhiteSpace(query.Search))
+        {
+            var term = query.Search.Trim();
+            linesQuery = linesQuery.Where(l =>
+                l.Description.Contains(term)
+                || (l.CounterpartyName != null && l.CounterpartyName.Contains(term))
+                || (l.CounterpartyVpa != null && l.CounterpartyVpa.Contains(term))
+                || (l.Reference != null && l.Reference.Contains(term)));
+        }
+
+        linesQuery = query.LabelState switch
+        {
+            "any" => linesQuery,
+            "manual" => linesQuery.Where(l => db.Labels.Any(lb =>
+                lb.AccountId == l.AccountId && lb.LineKey == l.LineKey && lb.Source == LabelSources.Manual)),
+            "decide_later" => linesQuery.Where(l => db.Labels.Any(lb =>
+                lb.AccountId == l.AccountId && lb.LineKey == l.LineKey && lb.Source == LabelSources.Manual && lb.DecideLater)),
+            "unlabelled" => linesQuery.Where(l =>
+                !db.Labels.Any(lb => lb.AccountId == l.AccountId && lb.LineKey == l.LineKey && lb.Source == LabelSources.Manual)
+                || db.Labels.Any(lb =>
+                    lb.AccountId == l.AccountId
+                    && lb.LineKey == l.LineKey
+                    && lb.Source == LabelSources.Manual
+                    && (lb.EntryKind == EntryKinds.Unclassified || (lb.EntryKind == null && lb.CategoryId == null))
+                    && !db.LabelSplits.Any(sp => sp.LabelId == lb.Id))),
+            "ruled" => linesQuery.Where(static _ => false),
+            _ => throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Invalid labelState filter."),
+        };
+
+        if (cursorDate is DateOnly cDate)
+        {
+            linesQuery = linesQuery.Where(l =>
+                l.PostingDate < cDate || (l.PostingDate == cDate && l.Id < cursorId));
+        }
+
+        var rows = await linesQuery
+            .OrderByDescending(static l => l.PostingDate)
+            .ThenByDescending(static l => l.Id)
+            .Take(query.Limit + 1)
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false);
+
+        string? nextCursor = null;
+        if (rows.Count > query.Limit)
+        {
+            rows = rows.Take(query.Limit).ToList();
+            var last = rows[^1];
+            nextCursor = LineDtoMapper.EncodeDateIdCursor(last.PostingDate, last.Id);
+        }
+
+        var items = await MapLineDtosAsync(db, rows, cancellationToken).ConfigureAwait(false);
+        return new PagedResultDto<LineDto>(items, nextCursor);
+    }
+
+    public async Task<LineDto> SetLabelAsync(
+        int accountId,
+        string lineKey,
+        JsonElement body,
+        CancellationToken cancellationToken)
+    {
+        ValidateLineKeyFormat(lineKey);
+        var parsed = ParseLabelInput(body);
+
+        await using var db = await dbFactory.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
+
+        var line = await db.StatementLines
+            .AsNoTracking()
+            .FirstOrDefaultAsync(l => l.AccountId == accountId && l.LineKey == lineKey, cancellationToken)
+            .ConfigureAwait(false)
+            ?? throw new LineLabelProblemException(404, "not_found", "Statement line not found");
+
+        var categoriesById = await db.Categories
+            .AsNoTracking()
+            .ToDictionaryAsync(static c => c.Id, cancellationToken)
+            .ConfigureAwait(false);
+        var accountsById = await db.Accounts
+            .AsNoTracking()
+            .ToDictionaryAsync(static a => a.Id, cancellationToken)
+            .ConfigureAwait(false);
+        var counterpartiesById = await db.Counterparties
+            .AsNoTracking()
+            .ToDictionaryAsync(static cp => cp.Id, cancellationToken)
+            .ConfigureAwait(false);
+        var systemContext = await StatementImportDataOperations
+            .LoadDerivedSystemContextAsync(db, cancellationToken)
+            .ConfigureAwait(false);
+
+        var resolved = ValidateAndResolveForLine(
+            line,
+            parsed,
+            categoriesById,
+            accountsById,
+            counterpartiesById,
+            systemContext);
+
+        var now = timeProvider.GetUtcNow();
+        await using var tx = await db.Database.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
+
+        var (oldEntryId, newEntryId, derivedKind) = await ApplyLabelAndRederiveAsync(
+            db,
+            line,
+            parsed,
+            resolved,
+            now,
+            cancellationToken).ConfigureAwait(false);
+
+        await tx.CommitAsync(cancellationToken).ConfigureAwait(false);
+
+        LogLabelAndDerivation(line, oldEntryId, newEntryId, derivedKind);
+
+        var mapped = await MapLineDtosAsync(db, [line], cancellationToken).ConfigureAwait(false);
+        return mapped[0];
+    }
+
+    public async Task<LineDto> ClearLabelAsync(
+        int accountId,
+        string lineKey,
+        CancellationToken cancellationToken)
+    {
+        ValidateLineKeyFormat(lineKey);
+
+        await using var db = await dbFactory.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
+
+        var line = await db.StatementLines
+            .AsNoTracking()
+            .FirstOrDefaultAsync(l => l.AccountId == accountId && l.LineKey == lineKey, cancellationToken)
+            .ConfigureAwait(false)
+            ?? throw new LineLabelProblemException(404, "not_found", "Statement line not found");
+
+        var account = await db.Accounts
+            .AsNoTracking()
+            .FirstAsync(a => a.Id == accountId, cancellationToken)
+            .ConfigureAwait(false);
+
+        var systemContext = await StatementImportDataOperations
+            .LoadDerivedSystemContextAsync(db, cancellationToken)
+            .ConfigureAwait(false);
+
+        var now = timeProvider.GetUtcNow();
+        long? oldEntryId = null;
+        long? newEntryId = null;
+        string derivedKind = EntryKinds.Unclassified;
+
+        await using var tx = await db.Database.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
+
+        var existingLabel = await db.Labels
+            .FirstOrDefaultAsync(
+                l => l.AccountId == accountId && l.LineKey == lineKey && l.Source == LabelSources.Manual,
+                cancellationToken)
+            .ConfigureAwait(false);
+
+        if (existingLabel is not null)
+        {
+            var existingSplits = await db.LabelSplits
+                .Where(s => s.LabelId == existingLabel.Id)
+                .ToListAsync(cancellationToken)
+                .ConfigureAwait(false);
+
+            db.LabelSplits.RemoveRange(existingSplits);
+            db.Labels.Remove(existingLabel);
+            await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+
+            db.AuditLog.Add(new AuditLogEntity
+            {
+                At = now,
+                Actor = AuditActors.Owner,
+                Action = "label.clear",
+                SubjectTable = "labels",
+                SubjectId = $"{accountId}:{lineKey}",
+                BeforeJson = JsonSerializer.Serialize(new
+                {
+                    existingLabel.Id,
+                    existingLabel.EntryKind,
+                    existingLabel.CategoryId,
+                    existingLabel.CounterpartyId,
+                    existingLabel.Bucket,
+                    existingLabel.DecideLater,
+                    SplitCount = existingSplits.Count,
+                }),
+                AfterJson = null,
+                CreatedAt = now,
+            });
+            await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+        }
+
+        var built = StatementLineDeriver.Derive(new StatementLineDeriveInput(
+            StatementLineId: line.Id,
+            AccountId: line.AccountId,
+            AccountKind: account.Kind,
+            PostingDate: line.PostingDate,
+            LineAmount: Money.FromDecimal(line.Amount),
+            Direction: line.Direction,
+            LineDescription: line.Description,
+            EffectiveEntryKind: EntryKinds.Unclassified,
+            Category: null,
+            BucketOverride: null,
+            Splits: [],
+            System: systemContext));
+
+        derivedKind = built.Kind;
+        var currentEntry = await db.Entries
+            .AsNoTracking()
+            .FirstOrDefaultAsync(e => e.StatementLineId == line.Id, cancellationToken)
+            .ConfigureAwait(false);
+
+        if (existingLabel is not null || currentEntry is null || currentEntry.Kind != EntryKinds.Unclassified)
+        {
+            (oldEntryId, newEntryId) = await StatementImportDataOperations
+                .ReplaceDerivedEntryAsync(db, built, now, cancellationToken)
+                .ConfigureAwait(false);
+        }
+
+        await tx.CommitAsync(cancellationToken).ConfigureAwait(false);
+
+        if (existingLabel is not null || newEntryId is not null)
+        {
+            LogLabelAndDerivation(line, oldEntryId, newEntryId, derivedKind);
+        }
+
+        var mapped = await MapLineDtosAsync(db, [line], cancellationToken).ConfigureAwait(false);
+        return mapped[0];
+    }
+
+    public async Task<BulkLabelResultDto> BulkLabelAsync(
+        JsonElement body,
+        CancellationToken cancellationToken)
+    {
+        if (body.ValueKind != JsonValueKind.Object)
+        {
+            throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Request body must be a JSON object.");
+        }
+
+        if (!body.TryGetProperty("lines", out var linesEl) || linesEl.ValueKind != JsonValueKind.Array)
+        {
+            throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "lines must be a non-empty array.");
+        }
+
+        var lineCount = linesEl.GetArrayLength();
+        if (lineCount is < 1 or > 1000)
+        {
+            throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "lines must contain between 1 and 1000 items.");
+        }
+
+        if (!body.TryGetProperty("label", out var labelEl) || labelEl.ValueKind != JsonValueKind.Object)
+        {
+            throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "label object is required.");
+        }
+
+        var refs = new List<(int AccountId, string LineKey)>(lineCount);
+        var seen = new HashSet<(int AccountId, string LineKey)>();
+        foreach (var item in linesEl.EnumerateArray())
+        {
+            if (item.ValueKind != JsonValueKind.Object
+                || !item.TryGetProperty("accountId", out var accEl)
+                || accEl.ValueKind != JsonValueKind.Number
+                || !accEl.TryGetInt32(out var accountId)
+                || accountId <= 0
+                || !item.TryGetProperty("lineKey", out var keyEl)
+                || keyEl.ValueKind != JsonValueKind.String
+                || keyEl.GetString() is not { } lineKey
+                || !LineKeyRegex().IsMatch(lineKey))
+            {
+                throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Each line reference requires valid accountId and lineKey.");
+            }
+
+            if (seen.Add((accountId, lineKey)))
+            {
+                refs.Add((accountId, lineKey));
+            }
+        }
+
+        var parsed = ParseLabelInput(labelEl);
+
+        await using var db = await dbFactory.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
+
+        var accountIds = refs.Select(static r => r.AccountId).Distinct().ToList();
+        var lineKeys = refs.Select(static r => r.LineKey).Distinct(StringComparer.Ordinal).ToList();
+
+        var candidateLines = await db.StatementLines
+            .AsNoTracking()
+            .Where(l => accountIds.Contains(l.AccountId) && lineKeys.Contains(l.LineKey))
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false);
+
+        var lineByRef = candidateLines.ToDictionary(static l => (l.AccountId, l.LineKey));
+        var targetLines = new List<StatementLineEntity>(refs.Count);
+        foreach (var r in refs)
+        {
+            if (!lineByRef.TryGetValue(r, out var line))
+            {
+                throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "One or more referenced statement lines do not exist.");
+            }
+
+            targetLines.Add(line);
+        }
+
+        var categoriesById = await db.Categories
+            .AsNoTracking()
+            .ToDictionaryAsync(static c => c.Id, cancellationToken)
+            .ConfigureAwait(false);
+        var accountsById = await db.Accounts
+            .AsNoTracking()
+            .ToDictionaryAsync(static a => a.Id, cancellationToken)
+            .ConfigureAwait(false);
+        var counterpartiesById = await db.Counterparties
+            .AsNoTracking()
+            .ToDictionaryAsync(static cp => cp.Id, cancellationToken)
+            .ConfigureAwait(false);
+        var systemContext = await StatementImportDataOperations
+            .LoadDerivedSystemContextAsync(db, cancellationToken)
+            .ConfigureAwait(false);
+
+        var resolvedInputs = new List<StatementLineDeriveInput>(targetLines.Count);
+        foreach (var line in targetLines)
+        {
+            resolvedInputs.Add(ValidateAndResolveForLine(
+                line,
+                parsed,
+                categoriesById,
+                accountsById,
+                counterpartiesById,
+                systemContext));
+        }
+
+        var now = timeProvider.GetUtcNow();
+        var logRecords = new List<(StatementLineEntity Line, long? OldEntryId, long NewEntryId, string Kind)>(targetLines.Count);
+
+        await using var tx = await db.Database.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
+
+        for (var i = 0; i < targetLines.Count; i++)
+        {
+            var line = targetLines[i];
+            var (oldEntryId, newEntryId, derivedKind) = await ApplyLabelAndRederiveAsync(
+                db,
+                line,
+                parsed,
+                resolvedInputs[i],
+                now,
+                cancellationToken).ConfigureAwait(false);
+
+            logRecords.Add((line, oldEntryId, newEntryId, derivedKind));
+        }
+
+        await tx.CommitAsync(cancellationToken).ConfigureAwait(false);
+
+        foreach (var record in logRecords)
+        {
+            LogLabelAndDerivation(record.Line, record.OldEntryId, record.NewEntryId, record.Kind);
+        }
+
+        return new BulkLabelResultDto(targetLines.Count);
+    }
+
+    public async Task<PagedResultDto<EntryDto>> ListEntriesAsync(
+        ListEntriesQuery query,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(query);
+
+        DateOnly? cursorDate = null;
+        long cursorId = 0;
+        if (!string.IsNullOrWhiteSpace(query.Cursor))
+        {
+            if (!LineDtoMapper.TryDecodeDateIdCursor(query.Cursor, out var d, out var id))
+            {
+                throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Invalid cursor.");
+            }
+
+            cursorDate = d;
+            cursorId = id;
+        }
+
+        await using var db = await dbFactory.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
+
+        IQueryable<EntryEntity> entriesQuery = db.Entries.AsNoTracking().Where(static e => e.Posted);
+
+        if (query.AccountId is int accountId)
+        {
+            entriesQuery = entriesQuery.Where(e =>
+                db.Postings.Any(p => p.EntryId == e.Id && p.AccountId == accountId));
+        }
+
+        if (query.CategoryId is int categoryId)
+        {
+            entriesQuery = entriesQuery.Where(e =>
+                db.Postings.Any(p => p.EntryId == e.Id && p.CategoryId == categoryId));
+        }
+
+        if (!string.IsNullOrWhiteSpace(query.Kind))
+        {
+            entriesQuery = entriesQuery.Where(e => e.Kind == query.Kind);
+        }
+
+        if (query.From is DateOnly fromDate)
+        {
+            entriesQuery = entriesQuery.Where(e => e.EntryDate >= fromDate);
+        }
+
+        if (query.To is DateOnly toDate)
+        {
+            entriesQuery = entriesQuery.Where(e => e.EntryDate <= toDate);
+        }
+
+        if (cursorDate is DateOnly cDate)
+        {
+            entriesQuery = entriesQuery.Where(e =>
+                e.EntryDate < cDate || (e.EntryDate == cDate && e.Id < cursorId));
+        }
+
+        var entries = await entriesQuery
+            .OrderByDescending(static e => e.EntryDate)
+            .ThenByDescending(static e => e.Id)
+            .Take(query.Limit + 1)
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false);
+
+        string? nextCursor = null;
+        if (entries.Count > query.Limit)
+        {
+            entries = entries.Take(query.Limit).ToList();
+            var last = entries[^1];
+            nextCursor = LineDtoMapper.EncodeDateIdCursor(last.EntryDate, last.Id);
+        }
+
+        var dtos = await MapEntryDtosAsync(db, entries, cancellationToken).ConfigureAwait(false);
+        return new PagedResultDto<EntryDto>(dtos, nextCursor);
+    }
+
+    public async Task<EntryDto?> GetEntryAsync(long entryId, CancellationToken cancellationToken)
+    {
+        await using var db = await dbFactory.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
+
+        var entry = await db.Entries
+            .AsNoTracking()
+            .FirstOrDefaultAsync(e => e.Id == entryId && e.Posted, cancellationToken)
+            .ConfigureAwait(false);
+
+        if (entry is null)
+        {
+            return null;
+        }
+
+        var dtos = await MapEntryDtosAsync(db, [entry], cancellationToken).ConfigureAwait(false);
+        return dtos[0];
+    }
+
+    public static StatementLineDeriveInput BuildDeriveInputFromLabel(
+        StatementLineEntity line,
+        string accountKind,
+        LabelEntity? label,
+        IReadOnlyList<LabelSplitEntity> splits,
+        IReadOnlyDictionary<int, CategoryEntity> categoriesById,
+        IReadOnlyDictionary<int, AccountEntity> accountsById,
+        IReadOnlyDictionary<int, CounterpartyEntity> counterpartiesById,
+        DerivedSystemContext systemContext)
+    {
+        if (label is null)
+        {
+            return new StatementLineDeriveInput(
+                StatementLineId: line.Id,
+                AccountId: line.AccountId,
+                AccountKind: accountKind,
+                PostingDate: line.PostingDate,
+                LineAmount: Money.FromDecimal(line.Amount),
+                Direction: line.Direction,
+                LineDescription: line.Description,
+                EffectiveEntryKind: EntryKinds.Unclassified,
+                Category: null,
+                BucketOverride: null,
+                Splits: [],
+                System: systemContext);
+        }
+
+        CounterpartyEntity? counterparty = null;
+        if (label.CounterpartyId is int cpId)
+        {
+            counterpartiesById.TryGetValue(cpId, out counterparty);
+        }
+
+        var effectiveEntryKind = label.EntryKind ?? counterparty?.DefaultEntryKind;
+        var effectiveCategoryId = label.CategoryId ?? (splits.Count == 0 ? counterparty?.DefaultCategoryId : null);
+        var effectiveBucket = label.Bucket ?? counterparty?.DefaultBucket;
+
+        DerivedCategoryRef? categoryRef = null;
+        if (effectiveCategoryId is int catId && categoriesById.TryGetValue(catId, out var cat))
+        {
+            categoryRef = new DerivedCategoryRef(cat.Id, cat.Kind, cat.Name, cat.DefaultBucket);
+        }
+
+        var splitInputs = splits
+            .OrderBy(static s => s.Id)
+            .Select(s =>
+            {
+                DerivedCategoryRef? splitCat = null;
+                if (s.CategoryId is int scId && categoriesById.TryGetValue(scId, out var sc))
+                {
+                    splitCat = new DerivedCategoryRef(sc.Id, sc.Kind, sc.Name, sc.DefaultBucket);
+                }
+
+                DerivedAccountRef? splitAcc = null;
+                if (s.AccountId is int saId && accountsById.TryGetValue(saId, out var sa))
+                {
+                    splitAcc = new DerivedAccountRef(sa.Id, sa.Kind);
+                }
+
+                return new DerivedSplitInput(
+                    Category: splitCat,
+                    Account: splitAcc,
+                    Amount: Money.FromDecimal(s.Amount),
+                    BucketOverride: s.Bucket);
+            })
+            .ToList();
+
+        return new StatementLineDeriveInput(
+            StatementLineId: line.Id,
+            AccountId: line.AccountId,
+            AccountKind: accountKind,
+            PostingDate: line.PostingDate,
+            LineAmount: Money.FromDecimal(line.Amount),
+            Direction: line.Direction,
+            LineDescription: line.Description,
+            EffectiveEntryKind: effectiveEntryKind,
+            Category: categoryRef,
+            BucketOverride: effectiveBucket,
+            Splits: splitInputs,
+            System: systemContext);
+    }
+
+    private async Task<List<LineDto>> MapLineDtosAsync(
+        TrueTallyDbContext db,
+        IReadOnlyList<StatementLineEntity> lines,
+        CancellationToken cancellationToken)
+    {
+        if (lines.Count == 0)
+        {
+            return [];
+        }
+
+        var accountIds = lines.Select(static l => l.AccountId).Distinct().ToList();
+        var lineKeys = lines.Select(static l => l.LineKey).Distinct(StringComparer.Ordinal).ToList();
+        var lineIds = lines.Select(static l => l.Id).ToList();
+
+        var labels = await db.Labels
+            .AsNoTracking()
+            .Where(lb => accountIds.Contains(lb.AccountId)
+                && lineKeys.Contains(lb.LineKey)
+                && lb.Source == LabelSources.Manual)
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false);
+        var labelMap = labels.ToDictionary(static lb => (lb.AccountId, lb.LineKey));
+
+        var labelIds = labels.Select(static lb => lb.Id).ToList();
+        var splitsByLabelId = labelIds.Count == 0
+            ? new Dictionary<int, List<LabelSplitEntity>>()
+            : (await db.LabelSplits
+                    .AsNoTracking()
+                    .Where(s => labelIds.Contains(s.LabelId))
+                    .OrderBy(static s => s.Id)
+                    .ToListAsync(cancellationToken)
+                    .ConfigureAwait(false))
+                .GroupBy(static s => s.LabelId)
+                .ToDictionary(static g => g.Key, static g => g.ToList());
+
+        var entryMap = await db.Entries
+            .AsNoTracking()
+            .Where(e => e.StatementLineId != null && lineIds.Contains(e.StatementLineId.Value))
+            .ToDictionaryAsync(static e => e.StatementLineId!.Value, cancellationToken)
+            .ConfigureAwait(false);
+
+        var categoriesById = await db.Categories
+            .AsNoTracking()
+            .ToDictionaryAsync(static c => c.Id, cancellationToken)
+            .ConfigureAwait(false);
+
+        var transferLinks = await db.TransferLinks
+            .AsNoTracking()
+            .Where(tl =>
+                (accountIds.Contains(tl.FromAccountId) && lineKeys.Contains(tl.FromLineKey))
+                || (tl.ToAccountId != null && tl.ToLineKey != null && accountIds.Contains(tl.ToAccountId.Value) && lineKeys.Contains(tl.ToLineKey)))
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false);
+
+        var transferStateMap = new Dictionary<(int AccountId, string LineKey), string>();
+        foreach (var link in transferLinks)
+        {
+            transferStateMap[(link.FromAccountId, link.FromLineKey)] = link.State;
+            if (link.ToAccountId is int toAcc && link.ToLineKey is { } toKey)
+            {
+                transferStateMap[(toAcc, toKey)] = link.State;
+            }
+        }
+
+        var result = new List<LineDto>(lines.Count);
+        foreach (var line in lines)
+        {
+            var label = labelMap.GetValueOrDefault((line.AccountId, line.LineKey));
+            IReadOnlyList<LabelSplitEntity> splits = label is not null && splitsByLabelId.TryGetValue(label.Id, out var list)
+                ? list
+                : [];
+            var entry = entryMap.GetValueOrDefault(line.Id);
+            var transferState = transferStateMap.GetValueOrDefault((line.AccountId, line.LineKey));
+            result.Add(LineDtoMapper.ToLineDto(line, label, splits, entry, categoriesById, transferState));
+        }
+
+        return result;
+    }
+
+    private static async Task<List<EntryDto>> MapEntryDtosAsync(
+        TrueTallyDbContext db,
+        IReadOnlyList<EntryEntity> entries,
+        CancellationToken cancellationToken)
+    {
+        if (entries.Count == 0)
+        {
+            return [];
+        }
+
+        var entryIds = entries.Select(static e => e.Id).ToList();
+        var lineIds = entries
+            .Where(static e => e.StatementLineId is not null)
+            .Select(static e => e.StatementLineId!.Value)
+            .Distinct()
+            .ToList();
+
+        var postingsByEntryId = (await db.Postings
+                .AsNoTracking()
+                .Where(p => entryIds.Contains(p.EntryId))
+                .OrderBy(static p => p.Id)
+                .ToListAsync(cancellationToken)
+                .ConfigureAwait(false))
+            .GroupBy(static p => p.EntryId)
+            .ToDictionary(static g => g.Key, static g => (IReadOnlyList<PostingEntity>)g.ToList());
+
+        var lineById = lineIds.Count == 0
+            ? new Dictionary<long, StatementLineEntity>()
+            : await db.StatementLines
+                .AsNoTracking()
+                .Where(l => lineIds.Contains(l.Id))
+                .ToDictionaryAsync(static l => l.Id, cancellationToken)
+                .ConfigureAwait(false);
+
+        var categoriesById = await db.Categories
+            .AsNoTracking()
+            .ToDictionaryAsync(static c => c.Id, cancellationToken)
+            .ConfigureAwait(false);
+
+        return entries.Select(entry =>
+        {
+            var sourceLine = entry.StatementLineId is long slId ? lineById.GetValueOrDefault(slId) : null;
+            var postings = postingsByEntryId.GetValueOrDefault(entry.Id) ?? [];
+            return LineDtoMapper.ToEntryDto(entry, sourceLine, postings, categoriesById);
+        }).ToList();
+    }
+
+    private static async Task<(long? OldEntryId, long NewEntryId, string DerivedKind)> ApplyLabelAndRederiveAsync(
+        TrueTallyDbContext db,
+        StatementLineEntity line,
+        ParsedLabelInput parsed,
+        StatementLineDeriveInput deriveInput,
+        DateTimeOffset now,
+        CancellationToken cancellationToken)
+    {
+        var label = await db.Labels
+            .FirstOrDefaultAsync(
+                l => l.AccountId == line.AccountId && l.LineKey == line.LineKey && l.Source == LabelSources.Manual,
+                cancellationToken)
+            .ConfigureAwait(false);
+
+        var resolvedEntryKind = StatementLineDeriver.ResolveEntryKind(deriveInput);
+
+        if (label is null)
+        {
+            label = new LabelEntity
+            {
+                AccountId = line.AccountId,
+                LineKey = line.LineKey,
+                EntryKind = parsed.EntryKind ?? resolvedEntryKind,
+                CounterpartyId = parsed.CounterpartyId,
+                CategoryId = parsed.CategoryId,
+                Bucket = parsed.Bucket,
+                Note = parsed.Note,
+                DecideLater = parsed.DecideLater,
+                Source = LabelSources.Manual,
+                CreatedAt = now,
+                UpdatedAt = now,
+            };
+            db.Labels.Add(label);
+        }
+        else
+        {
+            label.EntryKind = parsed.EntryKind ?? resolvedEntryKind;
+            label.CounterpartyId = parsed.CounterpartyId;
+            label.CategoryId = parsed.CategoryId;
+            label.Bucket = parsed.Bucket;
+            label.Note = parsed.Note;
+            label.DecideLater = parsed.DecideLater;
+            label.UpdatedAt = now;
+
+            var oldSplits = await db.LabelSplits
+                .Where(s => s.LabelId == label.Id)
+                .ToListAsync(cancellationToken)
+                .ConfigureAwait(false);
+            if (oldSplits.Count > 0)
+            {
+                db.LabelSplits.RemoveRange(oldSplits);
+            }
+        }
+
+        await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+
+        foreach (var split in parsed.Splits)
+        {
+            db.LabelSplits.Add(new LabelSplitEntity
+            {
+                LabelId = label.Id,
+                CategoryId = split.CategoryId,
+                AccountId = split.AccountId,
+                Amount = split.Amount.Amount,
+                Bucket = split.Bucket,
+                CreatedAt = now,
+            });
+        }
+
+        db.AuditLog.Add(new AuditLogEntity
+        {
+            At = now,
+            Actor = AuditActors.Owner,
+            Action = "label.set",
+            SubjectTable = "labels",
+            SubjectId = $"{line.AccountId}:{line.LineKey}",
+            BeforeJson = null,
+            AfterJson = JsonSerializer.Serialize(new
+            {
+                label.Id,
+                label.EntryKind,
+                label.CategoryId,
+                label.CounterpartyId,
+                label.Bucket,
+                label.DecideLater,
+                SplitCount = parsed.Splits.Count,
+            }),
+            CreatedAt = now,
+        });
+
+        await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+
+        var built = StatementLineDeriver.Derive(deriveInput);
+        var (oldEntryId, newEntryId) = await StatementImportDataOperations
+            .ReplaceDerivedEntryAsync(db, built, now, cancellationToken)
+            .ConfigureAwait(false);
+
+        return (oldEntryId, newEntryId, built.Kind);
+    }
+
+    private void LogLabelAndDerivation(
+        StatementLineEntity line,
+        long? oldEntryId,
+        long? newEntryId,
+        string derivedKind)
+    {
+        logger.Information(
+            "Event {EventCode} account {AccountId} line {LineId}",
+            LogEvents.LabelUpdated,
+            line.AccountId,
+            line.Id);
+
+        if (oldEntryId is long replaced && newEntryId is long replacement)
+        {
+            logger.Information(
+                "Event {EventCode} line {LineId} oldEntry {OldEntryId} newEntry {NewEntryId} kind {EntryKind}",
+                LogEvents.DeriverEntryReplaced,
+                line.Id,
+                replaced,
+                replacement,
+                derivedKind);
+        }
+    }
+
+    private static StatementLineDeriveInput ValidateAndResolveForLine(
+        StatementLineEntity line,
+        ParsedLabelInput parsed,
+        IReadOnlyDictionary<int, CategoryEntity> categoriesById,
+        IReadOnlyDictionary<int, AccountEntity> accountsById,
+        IReadOnlyDictionary<int, CounterpartyEntity> counterpartiesById,
+        DerivedSystemContext systemContext)
+    {
+        if (!accountsById.TryGetValue(line.AccountId, out var lineAccount))
+        {
+            throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Line account was not found.");
+        }
+
+        CounterpartyEntity? counterparty = null;
+        if (parsed.CounterpartyId is int cpId && !counterpartiesById.TryGetValue(cpId, out counterparty))
+        {
+            throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Referenced counterparty does not exist.");
+        }
+
+        if (parsed.Splits.Count > 0 && parsed.CategoryId is not null)
+        {
+            throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Specify either categoryId or splits, not both.");
+        }
+
+        CategoryEntity? topCategory = null;
+        if (parsed.CategoryId is int catId)
+        {
+            if (!categoriesById.TryGetValue(catId, out topCategory) || topCategory.ArchivedAt is not null)
+            {
+                throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Referenced category does not exist or is archived.");
+            }
+        }
+
+        var lineMoney = Money.FromDecimal(line.Amount);
+
+        if (parsed.Splits.Count > 0)
+        {
+            var splitTotal = Money.Sum(parsed.Splits.Select(static s => s.Amount));
+            if (splitTotal != lineMoney)
+            {
+                throw new LineLabelProblemException(
+                    400,
+                    "splits_do_not_sum",
+                    "Splits do not sum to the line amount",
+                    "The sum of split amounts must exactly equal the statement line amount.");
+            }
+
+            if (parsed.EntryKind is EntryKinds.Unclassified or EntryKinds.CardPayment)
+            {
+                throw new LineLabelProblemException(400, "validation_failed", "Validation failed", $"Splits are not allowed for '{parsed.EntryKind}'.");
+            }
+        }
+
+        var effectiveEntryKind = parsed.EntryKind;
+        if (effectiveEntryKind is null)
+        {
+            if (parsed.Splits.Count > 0)
+            {
+                var firstCategoryId = parsed.Splits.FirstOrDefault(static s => s.CategoryId is not null)?.CategoryId;
+                if (firstCategoryId is int firstCatId && categoriesById.TryGetValue(firstCatId, out var firstCat))
+                {
+                    effectiveEntryKind = (line.Direction, firstCat.Kind) switch
+                    {
+                        (LineDirections.Debit, CategoryKinds.Expense or CategoryKinds.Tax) => EntryKinds.Spend,
+                        (LineDirections.Credit, CategoryKinds.Income) => EntryKinds.Income,
+                        (LineDirections.Credit, CategoryKinds.Expense) => EntryKinds.Refund,
+                        _ => throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Split category kind is incompatible with line direction."),
+                    };
+                }
+                else
+                {
+                    effectiveEntryKind = EntryKinds.Transfer;
+                }
+            }
+            else if (topCategory is not null)
+            {
+                effectiveEntryKind = (line.Direction, topCategory.Kind) switch
+                {
+                    (LineDirections.Debit, CategoryKinds.Expense or CategoryKinds.Tax) => EntryKinds.Spend,
+                    (LineDirections.Credit, CategoryKinds.Income) => EntryKinds.Income,
+                    (LineDirections.Credit, CategoryKinds.Expense) => EntryKinds.Refund,
+                    (_, CategoryKinds.Suspense) => EntryKinds.Unclassified,
+                    _ => throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Selected category is incompatible with statement line direction."),
+                };
+            }
+            else if (parsed.DecideLater)
+            {
+                effectiveEntryKind = EntryKinds.Unclassified;
+            }
+            else if (!string.IsNullOrWhiteSpace(counterparty?.DefaultEntryKind))
+            {
+                effectiveEntryKind = counterparty.DefaultEntryKind;
+            }
+            else
+            {
+                throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "entryKind, categoryId, splits, or decideLater is required.");
+            }
+        }
+
+        // Validate bucket compatibility against target categories/entryKind.
+        if (parsed.Splits.Count > 0)
+        {
+            var derivedSplits = new List<DerivedSplitInput>(parsed.Splits.Count);
+            foreach (var split in parsed.Splits)
+            {
+                if (split.CategoryId is int splitCatId)
+                {
+                    if (!categoriesById.TryGetValue(splitCatId, out var sc) || sc.ArchivedAt is not null)
+                    {
+                        throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Split category does not exist or is archived.");
+                    }
+
+                    ValidateCategoryForEntryKindAndDirection(sc, effectiveEntryKind, line.Direction);
+                    ValidateBucketForCategory(sc, split.Bucket);
+
+                    derivedSplits.Add(new DerivedSplitInput(
+                        new DerivedCategoryRef(sc.Id, sc.Kind, sc.Name, sc.DefaultBucket),
+                        null,
+                        split.Amount,
+                        split.Bucket));
+                }
+                else if (split.AccountId is int splitAccId)
+                {
+                    if (!accountsById.TryGetValue(splitAccId, out var sa) || sa.ArchivedAt is not null || sa.Kind == AccountKinds.Clearing)
+                    {
+                        throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Split account does not exist or cannot be targeted.");
+                    }
+
+                    if (split.Bucket is not null && split.Bucket != Buckets.None)
+                    {
+                        throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Account splits cannot carry a spend bucket override.");
+                    }
+
+                    if (effectiveEntryKind == EntryKinds.Spend)
+                    {
+                        if (line.Direction != LineDirections.Debit || sa.Kind != AccountKinds.MoneyLent)
+                        {
+                            throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Spend account splits must target a money_lent account on a debit line.");
+                        }
+                    }
+                    else if (effectiveEntryKind is not (EntryKinds.Transfer or EntryKinds.Investment))
+                    {
+                        throw new LineLabelProblemException(400, "validation_failed", "Validation failed", $"Account splits are not allowed for entryKind '{effectiveEntryKind}'.");
+                    }
+
+                    derivedSplits.Add(new DerivedSplitInput(
+                        null,
+                        new DerivedAccountRef(sa.Id, sa.Kind),
+                        split.Amount,
+                        null));
+                }
+            }
+
+            if (effectiveEntryKind == EntryKinds.Spend && !derivedSplits.Any(static s => s.Category is not null))
+            {
+                throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Spend splits must include at least one expense or tax category.");
+            }
+
+            return new StatementLineDeriveInput(
+                StatementLineId: line.Id,
+                AccountId: line.AccountId,
+                AccountKind: lineAccount.Kind,
+                PostingDate: line.PostingDate,
+                LineAmount: lineMoney,
+                Direction: line.Direction,
+                LineDescription: line.Description,
+                EffectiveEntryKind: effectiveEntryKind,
+                Category: null,
+                BucketOverride: null,
+                Splits: derivedSplits,
+                System: systemContext);
+        }
+
+        // Single-target label validation.
+        DerivedCategoryRef? resolvedCategory = null;
+        if (effectiveEntryKind is EntryKinds.Spend or EntryKinds.Income or EntryKinds.Refund)
+        {
+            var effectiveCategory = topCategory ?? (counterparty?.DefaultCategoryId is int cpCatId
+                ? categoriesById.GetValueOrDefault(cpCatId)
+                : null);
+
+            if (effectiveCategory is null)
+            {
+                throw new LineLabelProblemException(400, "validation_failed", "Validation failed", $"entryKind '{effectiveEntryKind}' requires categoryId or splits.");
+            }
+
+            ValidateCategoryForEntryKindAndDirection(effectiveCategory, effectiveEntryKind, line.Direction);
+            ValidateBucketForCategory(effectiveCategory, parsed.Bucket);
+            resolvedCategory = new DerivedCategoryRef(
+                effectiveCategory.Id,
+                effectiveCategory.Kind,
+                effectiveCategory.Name,
+                effectiveCategory.DefaultBucket);
+        }
+        else
+        {
+            if (topCategory is not null && !(effectiveEntryKind == EntryKinds.Unclassified && topCategory.Kind == CategoryKinds.Suspense))
+            {
+                throw new LineLabelProblemException(400, "validation_failed", "Validation failed", $"entryKind '{effectiveEntryKind}' cannot specify categoryId.");
+            }
+
+            if (parsed.Bucket is not null && parsed.Bucket != Buckets.None)
+            {
+                throw new LineLabelProblemException(400, "validation_failed", "Validation failed", $"entryKind '{effectiveEntryKind}' cannot specify a need/want bucket.");
+            }
+        }
+
+        return new StatementLineDeriveInput(
+            StatementLineId: line.Id,
+            AccountId: line.AccountId,
+            AccountKind: lineAccount.Kind,
+            PostingDate: line.PostingDate,
+            LineAmount: lineMoney,
+            Direction: line.Direction,
+            LineDescription: line.Description,
+            EffectiveEntryKind: effectiveEntryKind,
+            Category: resolvedCategory,
+            BucketOverride: parsed.Bucket,
+            Splits: [],
+            System: systemContext);
+    }
+
+    private static void ValidateCategoryForEntryKindAndDirection(
+        CategoryEntity category,
+        string entryKind,
+        string direction)
+    {
+        var valid = (entryKind, direction, category.Kind) switch
+        {
+            (EntryKinds.Spend, LineDirections.Debit, CategoryKinds.Expense or CategoryKinds.Tax) => true,
+            (EntryKinds.Income, LineDirections.Credit, CategoryKinds.Income) => true,
+            (EntryKinds.Refund, LineDirections.Credit, CategoryKinds.Expense) => true,
+            _ => false,
+        };
+
+        if (!valid)
+        {
+            throw new LineLabelProblemException(
+                400,
+                "validation_failed",
+                "Validation failed",
+                $"Category kind '{category.Kind}' is not valid for '{entryKind}' with direction '{direction}'.");
+        }
+    }
+
+    private static void ValidateBucketForCategory(CategoryEntity category, string? bucket)
+    {
+        if (string.IsNullOrWhiteSpace(bucket))
+        {
+            return;
+        }
+
+        if (category.Kind != CategoryKinds.Expense && bucket != Buckets.None)
+        {
+            throw new LineLabelProblemException(
+                400,
+                "validation_failed",
+                "Validation failed",
+                "Only expense categories may specify 'need' or 'want' bucket.");
+        }
+
+        if (category.Kind == CategoryKinds.Expense && bucket == Buckets.None)
+        {
+            throw new LineLabelProblemException(
+                400,
+                "validation_failed",
+                "Validation failed",
+                "Expense bucket override must be 'need' or 'want'.");
+        }
+    }
+
+    private static void ValidateLineKeyFormat(string lineKey)
+    {
+        if (string.IsNullOrWhiteSpace(lineKey) || !LineKeyRegex().IsMatch(lineKey))
+        {
+            throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Invalid lineKey format.");
+        }
+    }
+
+    private static ParsedLabelInput ParseLabelInput(JsonElement root)
+    {
+        if (root.ValueKind != JsonValueKind.Object)
+        {
+            throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Label input must be a JSON object.");
+        }
+
+        string? entryKind = null;
+        if (root.TryGetProperty("entryKind", out var kindEl) && kindEl.ValueKind != JsonValueKind.Null)
+        {
+            if (kindEl.ValueKind != JsonValueKind.String
+                || kindEl.GetString() is not { } kind
+                || !EntryKinds.All.Contains(kind)
+                || kind is EntryKinds.OpeningBalance or EntryKinds.Adjustment)
+            {
+                throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Invalid entryKind.");
+            }
+
+            entryKind = kind;
+        }
+
+        int? counterpartyId = ParseNullableInt(root, "counterpartyId");
+        int? categoryId = ParseNullableInt(root, "categoryId");
+
+        string? bucket = null;
+        if (root.TryGetProperty("bucket", out var bucketEl) && bucketEl.ValueKind != JsonValueKind.Null)
+        {
+            if (bucketEl.ValueKind != JsonValueKind.String
+                || bucketEl.GetString() is not { } b
+                || !Buckets.All.Contains(b))
+            {
+                throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "bucket must be need, want, or none.");
+            }
+
+            bucket = b;
+        }
+
+        string? note = null;
+        if (root.TryGetProperty("note", out var noteEl) && noteEl.ValueKind != JsonValueKind.Null)
+        {
+            if (noteEl.ValueKind != JsonValueKind.String)
+            {
+                throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "note must be a string.");
+            }
+
+            note = noteEl.GetString();
+            if (note is not null && note.Length > 400)
+            {
+                throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "note cannot exceed 400 characters.");
+            }
+        }
+
+        var decideLater = false;
+        if (root.TryGetProperty("decideLater", out var dlEl) && dlEl.ValueKind != JsonValueKind.Null)
+        {
+            if (dlEl.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+            {
+                throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "decideLater must be a boolean.");
+            }
+
+            decideLater = dlEl.GetBoolean();
+        }
+
+        var splits = new List<ParsedSplit>();
+        if (root.TryGetProperty("splits", out var splitsEl) && splitsEl.ValueKind != JsonValueKind.Null)
+        {
+            if (splitsEl.ValueKind != JsonValueKind.Array)
+            {
+                throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "splits must be an array.");
+            }
+
+            foreach (var splitEl in splitsEl.EnumerateArray())
+            {
+                if (splitEl.ValueKind != JsonValueKind.Object)
+                {
+                    throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Each split must be an object.");
+                }
+
+                var splitCatId = ParseNullableInt(splitEl, "categoryId");
+                var splitAccId = ParseNullableInt(splitEl, "accountId");
+                if ((splitCatId is null) == (splitAccId is null))
+                {
+                    throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Each split must specify exactly one of categoryId or accountId.");
+                }
+
+                if (!splitEl.TryGetProperty("amount", out var amountEl)
+                    || amountEl.ValueKind != JsonValueKind.String
+                    || !Money.TryParse(amountEl.GetString(), out var splitAmount)
+                    || !splitAmount.IsPositive)
+                {
+                    throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Each split requires a strictly positive decimal string amount.");
+                }
+
+                string? splitBucket = null;
+                if (splitEl.TryGetProperty("bucket", out var sbEl) && sbEl.ValueKind != JsonValueKind.Null)
+                {
+                    if (sbEl.ValueKind != JsonValueKind.String
+                        || sbEl.GetString() is not { } sb
+                        || !Buckets.All.Contains(sb))
+                    {
+                        throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Split bucket must be need, want, or none.");
+                    }
+
+                    splitBucket = sb;
+                }
+
+                splits.Add(new ParsedSplit(splitCatId, splitAccId, splitAmount, splitBucket));
+            }
+        }
+
+        return new ParsedLabelInput(entryKind, counterpartyId, categoryId, bucket, note, decideLater, splits);
+    }
+
+    private static int? ParseNullableInt(JsonElement obj, string propertyName)
+    {
+        if (!obj.TryGetProperty(propertyName, out var el) || el.ValueKind == JsonValueKind.Null)
+        {
+            return null;
+        }
+
+        if (el.ValueKind != JsonValueKind.Number || !el.TryGetInt32(out var value) || value <= 0)
+        {
+            throw new LineLabelProblemException(400, "validation_failed", "Validation failed", $"{propertyName} must be a positive integer.");
+        }
+
+        return value;
+    }
+
+    [GeneratedRegex("^[0-9a-f]{64}$", RegexOptions.CultureInvariant)]
+    private static partial Regex LineKeyRegex();
+}

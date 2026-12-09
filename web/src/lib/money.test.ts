@@ -1,11 +1,18 @@
 import { describe, expect, it } from "vitest";
 import {
+  compareMoneyStrings,
   formatInr,
   formatMoney,
   formatMoneyOrDash,
+  formatPaise,
+  formatSharePercent,
   isNegativeMoney,
   isValidMoneyString,
   isZeroMoney,
+  moneyToChartPercent,
+  parsePaise,
+  subtractMoneyStrings,
+  sumMoneyStrings,
 } from "./money";
 
 describe("money formatting", () => {
@@ -59,5 +66,16 @@ describe("money formatting", () => {
     expect(() => formatInr("12.345")).toThrow();
     expect(() => formatInr("1,000.00")).toThrow();
     expect(() => formatInr("1e5")).toThrow();
+  });
+
+  it("performs exact BigInt paise arithmetic without floating point drift", () => {
+    expect(parsePaise("0.10") + parsePaise("0.20")).toBe(30n);
+    expect(formatPaise(parsePaise("0.10") + parsePaise("0.20"))).toBe("0.30");
+    expect(sumMoneyStrings(["0.10", "0.20", "999999999999999.00"])).toBe("999999999999999.30");
+    expect(subtractMoneyStrings("1000.00", "350.25")).toBe("649.75");
+    expect(compareMoneyStrings("500.00", "499.99")).toBe(1);
+    expect(moneyToChartPercent("250.00", "1000.00")).toBe(25);
+    expect(formatSharePercent(0.1905)).toBe("19%");
+    expect(formatSharePercent(0.052)).toBe("5.2%");
   });
 });

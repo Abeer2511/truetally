@@ -4,6 +4,7 @@ using System.Text.RegularExpressions;
 using Microsoft.EntityFrameworkCore;
 using TrueTally.Api.Backups;
 using TrueTally.Api.Endpoints;
+using TrueTally.Api.Ledger;
 using TrueTally.Core;
 using TrueTally.Data;
 using TrueTally.Data.Entities;
@@ -513,8 +514,23 @@ public sealed partial class DocumentImportService(
             var lineIds = existingByKey.Values.Select(static x => x.Id).ToList();
             var labelMap = await db.Labels
                 .AsNoTracking()
-                .Where(l => l.AccountId == matchedAccountId)
+                .Where(l => l.AccountId == matchedAccountId && l.Source == LabelSources.Manual)
                 .ToDictionaryAsync(static l => l.LineKey, cancellationToken)
+                .ConfigureAwait(false);
+            var labelIds = labelMap.Values.Select(static l => l.Id).ToList();
+            var splitsByLabelId = labelIds.Count == 0
+                ? new Dictionary<int, List<LabelSplitEntity>>()
+                : (await db.LabelSplits
+                        .AsNoTracking()
+                        .Where(s => labelIds.Contains(s.LabelId))
+                        .OrderBy(static s => s.Id)
+                        .ToListAsync(cancellationToken)
+                        .ConfigureAwait(false))
+                    .GroupBy(static s => s.LabelId)
+                    .ToDictionary(static g => g.Key, static g => g.ToList());
+            var categoriesById = await db.Categories
+                .AsNoTracking()
+                .ToDictionaryAsync(static c => c.Id, cancellationToken)
                 .ConfigureAwait(false);
             var entryMap = lineIds.Count == 0
                 ? new Dictionary<long, EntryEntity>()
@@ -552,7 +568,20 @@ public sealed partial class DocumentImportService(
                         && existing.PostingDate >= minDate
                         && existing.PostingDate <= maxDate
                         && existing.LineKey != lineKey)
-                    .Select(existing => ToLineDto(existing, labelMap.GetValueOrDefault(existing.LineKey), entryMap.GetValueOrDefault(existing.Id)))
+                    .Select(existing =>
+                    {
+                        var existingLabel = labelMap.GetValueOrDefault(existing.LineKey);
+                        IReadOnlyList<LabelSplitEntity> existingSplits = existingLabel is not null
+                            && splitsByLabelId.TryGetValue(existingLabel.Id, out var splitList)
+                                ? splitList
+                                : [];
+                        return LineDtoMapper.ToLineDto(
+                            existing,
+                            existingLabel,
+                            existingSplits,
+                            entryMap.GetValueOrDefault(existing.Id),
+                            categoriesById);
+                    })
                     .ToList();
 
                 if (candidates.Count > 0)
@@ -739,6 +768,38 @@ public sealed partial class DocumentImportService(
             .ToDictionaryAsync(static l => l.LineKey, cancellationToken)
             .ConfigureAwait(false);
 
+        var savedLabelsMap = await writeDb.Labels
+            .AsNoTracking()
+            .Where(l => l.AccountId == targetAccountId && l.Source == LabelSources.Manual)
+            .ToDictionaryAsync(static l => l.LineKey, cancellationToken)
+            .ConfigureAwait(false);
+        var savedLabelIds = savedLabelsMap.Values.Select(static l => l.Id).ToList();
+        var savedSplitsByLabelId = savedLabelIds.Count == 0
+            ? new Dictionary<int, List<LabelSplitEntity>>()
+            : (await writeDb.LabelSplits
+                    .AsNoTracking()
+                    .Where(s => savedLabelIds.Contains(s.LabelId))
+                    .OrderBy(static s => s.Id)
+                    .ToListAsync(cancellationToken)
+                    .ConfigureAwait(false))
+                .GroupBy(static s => s.LabelId)
+                .ToDictionary(static g => g.Key, static g => g.ToList());
+        var categoriesById = await writeDb.Categories
+            .AsNoTracking()
+            .ToDictionaryAsync(static c => c.Id, cancellationToken)
+            .ConfigureAwait(false);
+        var accountsById = await writeDb.Accounts
+            .AsNoTracking()
+            .ToDictionaryAsync(static a => a.Id, cancellationToken)
+            .ConfigureAwait(false);
+        var counterpartiesById = await writeDb.Counterparties
+            .AsNoTracking()
+            .ToDictionaryAsync(static cp => cp.Id, cancellationToken)
+            .ConfigureAwait(false);
+        var systemContext = await StatementImportDataOperations
+            .LoadDerivedSystemContextAsync(writeDb, cancellationToken)
+            .ConfigureAwait(false);
+
         var now = timeProvider.GetUtcNow();
         var parserName = docToCommit.ParserName ?? SbiStatementParser.ParserName;
         var parserVersion = docToCommit.ParserVersion ?? SbiStatementParser.ParserVersion;
@@ -828,15 +889,40 @@ public sealed partial class DocumentImportService(
             });
             await writeDb.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
 
-            var builtEntry = BasicStatementLineDeriver.BuildUnclassifiedEntry(
-                statementLineId: newLine.Id,
-                accountId: targetAccountId,
-                accountKind: targetAccount.Kind,
-                unclassifiedCategoryId: unclassifiedCategory.Id,
-                postingDate: line.PostingDate,
-                lineAmount: money,
-                direction: line.Direction,
-                lineDescription: line.Description);
+            var savedLabel = savedLabelsMap.GetValueOrDefault(lineKey);
+            IReadOnlyList<LabelSplitEntity> savedSplits = savedLabel is not null
+                && savedSplitsByLabelId.TryGetValue(savedLabel.Id, out var splitList)
+                    ? splitList
+                    : [];
+
+            var deriveInput = LineLabelService.BuildDeriveInputFromLabel(
+                newLine,
+                targetAccount.Kind,
+                savedLabel,
+                savedSplits,
+                categoriesById,
+                accountsById,
+                counterpartiesById,
+                systemContext);
+
+            BuiltEntry builtEntry;
+            try
+            {
+                builtEntry = StatementLineDeriver.Derive(deriveInput);
+            }
+            catch (InvalidOperationException)
+            {
+                // Fall back to unclassified if a stale saved label references an archived or incompatible target.
+                builtEntry = BasicStatementLineDeriver.BuildUnclassifiedEntry(
+                    statementLineId: newLine.Id,
+                    accountId: targetAccountId,
+                    accountKind: targetAccount.Kind,
+                    unclassifiedCategoryId: unclassifiedCategory.Id,
+                    postingDate: line.PostingDate,
+                    lineAmount: money,
+                    direction: line.Direction,
+                    lineDescription: line.Description);
+            }
 
             await StatementImportDataOperations
                 .InsertPostedDerivedEntryAsync(writeDb, builtEntry, now, cancellationToken)
@@ -1143,38 +1229,6 @@ public sealed partial class DocumentImportService(
             Description: line.Description,
             Page: line.Page,
             RowOnPage: line.RowOnPage);
-
-    private static LineDto ToLineDto(
-        StatementLineEntity line,
-        LabelEntity? label,
-        EntryEntity? entry)
-    {
-        var labelSource = label is null ? "none" : label.Source == LabelSources.Manual ? "manual" : "none";
-        return new LineDto(
-            AccountId: line.AccountId,
-            LineKey: line.LineKey,
-            PostingDate: line.PostingDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
-            Amount: Money.FromDecimal(line.Amount).ToApiString(),
-            Direction: line.Direction,
-            Reference: line.Reference,
-            Description: line.Description,
-            RunningBalance: line.RunningBalance is decimal rb ? Money.FromDecimal(rb).ToApiString() : null,
-            Channel: line.Channel,
-            UpiKind: line.UpiKind,
-            CounterpartyName: line.CounterpartyName,
-            CounterpartyVpa: line.CounterpartyVpa,
-            LabelSource: labelSource,
-            RuleId: null,
-            EntryKind: label?.EntryKind ?? entry?.Kind ?? EntryKinds.Unclassified,
-            CounterpartyId: label?.CounterpartyId,
-            CategoryId: label?.CategoryId,
-            Bucket: label?.Bucket,
-            Note: label?.Note,
-            DecideLater: label?.DecideLater ?? false,
-            Splits: [],
-            EntryId: entry?.Id,
-            TransferState: null);
-    }
 
     private static string Truncate(string value, int maxLength)
     {

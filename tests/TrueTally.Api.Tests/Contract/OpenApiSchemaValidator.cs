@@ -151,9 +151,12 @@ public static class OpenApiSchemaValidator
     {
         if (element.ValueKind == JsonValueKind.Null)
         {
-            if (schema.Type is { } t && !t.HasFlag(JsonSchemaType.Null))
+            if (schema.Type is { } t)
             {
-                errors.Add($"{path}: null is not allowed for schema type '{t}'.");
+                if (!t.HasFlag(JsonSchemaType.Null))
+                {
+                    errors.Add($"{path}: null is not allowed for schema type '{t}'.");
+                }
             }
             else if (schema.Enum is { Count: > 0 } enumValues && !EnumContainsNull(enumValues))
             {
@@ -165,6 +168,12 @@ public static class OpenApiSchemaValidator
 
         if (schema.Type is { } expectedType)
         {
+            if (expectedType == JsonSchemaType.Null)
+            {
+                errors.Add($"{path}: expected 'null' but got {element.ValueKind} ({element.GetRawText()}).");
+                return;
+            }
+
             var nonNullType = expectedType & ~JsonSchemaType.Null;
             if (!MatchesType(nonNullType, element))
             {

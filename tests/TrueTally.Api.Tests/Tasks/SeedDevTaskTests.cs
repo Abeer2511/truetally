@@ -83,31 +83,50 @@ public sealed class SeedDevTaskTests : IDisposable
                 .OrderBy(static a => a.Id)
                 .ToListAsync();
 
-            nonClearingAccounts.Count.ShouldBe(4);
+            nonClearingAccounts.Count.ShouldBe(6);
             nonClearingAccounts.ShouldContain(a => a.Kind == AccountKinds.Savings && a.Institution == Institutions.Sbi && a.OpeningBalance == 45000.00m);
             nonClearingAccounts.ShouldContain(a => a.Kind == AccountKinds.Savings && a.Institution == Institutions.Axis && a.OpeningBalance == 28500.00m);
             nonClearingAccounts.ShouldContain(a => a.Kind == AccountKinds.CreditCard && a.Institution == Institutions.Axis && a.OpeningBalance == -6250.00m && a.StatementDueDay == 18);
             nonClearingAccounts.ShouldContain(a => a.Kind == AccountKinds.Cash && a.Institution == Institutions.Self && a.OpeningBalance == 2500.00m);
+            nonClearingAccounts.ShouldContain(a => a.Name == "SBI Secondary (Dev)" && a.Kind == AccountKinds.Savings);
+            nonClearingAccounts.ShouldContain(a => a.Name == "SBI Loan (Dev)" && a.Kind == AccountKinds.Loan);
 
             var openingEntries = await db.Entries
                 .AsNoTracking()
                 .Where(static e => e.Kind == EntryKinds.OpeningBalance)
                 .ToListAsync();
-            openingEntries.Count.ShouldBe(4);
+            openingEntries.Count.ShouldBe(6);
             openingEntries.ShouldAllBe(e => e.Posted);
 
-            foreach (var entry in openingEntries)
+            var committedDocs = await db.SourceDocuments
+                .AsNoTracking()
+                .Where(static d => d.Status == DocumentStatuses.Committed)
+                .ToListAsync();
+            committedDocs.Count.ShouldBe(2);
+
+            var statementLines = await db.StatementLines.AsNoTracking().ToListAsync();
+            statementLines.Count.ShouldBe(32);
+
+            var periods = await db.StatementPeriods.AsNoTracking().ToListAsync();
+            periods.Count.ShouldBe(5);
+
+            var allEntries = await db.Entries.AsNoTracking().ToListAsync();
+            allEntries.Count.ShouldBe(6 + 32);
+            allEntries.ShouldAllBe(static e => e.Posted);
+
+            var postingsByEntry = (await db.Postings.AsNoTracking().ToListAsync())
+                .GroupBy(static p => p.EntryId)
+                .ToDictionary(static g => g.Key, static g => g.ToList());
+
+            foreach (var entry in allEntries)
             {
-                var postings = await db.Postings
-                    .AsNoTracking()
-                    .Where(p => p.EntryId == entry.Id)
-                    .ToListAsync();
-                postings.Count.ShouldBe(2);
+                var postings = postingsByEntry[entry.Id];
+                postings.Count.ShouldBeGreaterThanOrEqualTo(2);
                 postings.Sum(static p => p.Amount).ShouldBe(0.00m);
             }
         }
 
-        // Verify the dev API serves the seeded accounts with balances computed from postings.
+        // Verify the dev API serves the seeded accounts, lines, and spending summary.
         await using var harness = await ApiTestHostHarness.StartAsync(
             connectionString: dbOwner.ConnectionString,
             existingTempRoot: _tempRoot);
@@ -115,13 +134,16 @@ public sealed class SeedDevTaskTests : IDisposable
 
         var apiAccounts = await harness.Client.GetFromJsonAsync<List<AccountDto>>("/api/accounts");
         apiAccounts.ShouldNotBeNull();
-        apiAccounts.Count.ShouldBe(7); // 3 clearing + 4 seeded
-        apiAccounts.Single(a => a.Name == "SBI Savings (Dev)").Balance.ShouldBe("45000.00");
+        apiAccounts.Count.ShouldBe(9); // 3 clearing + 6 seeded
         apiAccounts.Single(a => a.Name == "Axis Savings (Dev)").Balance.ShouldBe("28500.00");
         apiAccounts.Single(a => a.Name == "Axis Card (Dev)").Balance.ShouldBe("-6250.00");
         apiAccounts.Single(a => a.Name == "Cash (Dev)").Balance.ShouldBe("2500.00");
 
-        sink.Entries.Count(e => e.EventCode == LogEvents.AccountCreated).ShouldBe(4);
+        var octSpending = await harness.Client.GetAsync("/api/analytics/spending?month=2026-10");
+        octSpending.StatusCode.ShouldBe(HttpStatusCode.OK);
+
+        sink.Entries.Count(e => e.EventCode == LogEvents.AccountCreated).ShouldBe(6);
+        sink.Entries.Count(e => e.EventCode == LogEvents.DocumentCommitted).ShouldBe(2);
         sink.Entries.ShouldContain(e => e.EventCode == LogEvents.HostTaskStarted);
         sink.Entries.ShouldContain(e => e.EventCode == LogEvents.HostTaskCompleted);
         sink.Entries.ShouldNotContain(e => e.EventCode == LogEvents.HostStarted);
@@ -132,10 +154,17 @@ public sealed class SeedDevTaskTests : IDisposable
             "Axis Savings (Dev)",
             "Axis Card (Dev)",
             "Cash (Dev)",
+            "SBI Secondary (Dev)",
+            "SBI Loan (Dev)",
             "45000.00",
             "28500.00",
             "-6250.00",
             "2500.00",
+            "PAVELHA",
+            "DOVAN ELMORXER",
+            "fki3569@ok",
+            "sbi-01.words.json",
+            "sbi-02.words.json",
         ];
         LogScan.AssertClean(sink, forbiddenLogLiterals);
         LogScan.AssertClean(harness.LogSink, forbiddenLogLiterals);
