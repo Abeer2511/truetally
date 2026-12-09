@@ -1,0 +1,58 @@
+using System.Reflection;
+
+namespace TrueTally.Core;
+
+/// <summary>
+/// Single catalogue of structured event codes used across TrueTally logs (D-063).
+/// </summary>
+public static class LogEvents
+{
+    public const string HostStarted = "host.started";
+    public const string HostStopped = "host.stopped";
+    public const string HostTaskStarted = "host.task_started";
+    public const string HostTaskCompleted = "host.task_completed";
+    public const string HostTaskFailed = "host.task_failed";
+    public const string HostSchemaBehind = "host.schema_behind";
+
+    public const string HttpHostRejected = "http.host_rejected";
+    public const string HttpUnhandledError = "http.unhandled_error";
+
+    public const string AuthUnlocked = "auth.unlocked";
+    public const string AuthUnlockFailed = "auth.unlock_failed";
+    public const string AuthLockedOut = "auth.locked_out";
+    public const string AuthLocked = "auth.locked";
+
+    public const string JobStarted = "job.started";
+    public const string JobCompleted = "job.completed";
+    public const string JobFailed = "job.failed";
+    public const string JobStaleReset = "job.stale_reset";
+
+    public const string BackupStarted = "backup.started";
+    public const string BackupCompleted = "backup.completed";
+    public const string BackupFailed = "backup.failed";
+    public const string BackupCopiedMirror = "backup.copied_mirror";
+    public const string BackupExternalConfirmed = "backup.external_confirmed";
+    public const string BackupRestoreVerified = "backup.restore_verified";
+
+    public const string AccountCreated = "account.created";
+    public const string AccountOpeningAdjusted = "account.opening_adjusted";
+    public const string CategoryUpdated = "category.updated";
+
+    public const string DocumentUploaded = "document.uploaded";
+    public const string DocumentDuplicateSkipped = "document.duplicate_skipped";
+    public const string DocumentParsed = "document.parsed";
+    public const string DocumentRejected = "document.rejected";
+    public const string DocumentCommitted = "document.committed";
+    public const string DocumentUndone = "document.undone";
+
+    public const string DeriverEntryReplaced = "deriver.entry_replaced";
+    public const string LabelUpdated = "label.updated";
+    public const string MonthClosed = "month.closed";
+    public const string MonthReopened = "month.reopened";
+
+    public static IReadOnlyList<string> All { get; } = typeof(LogEvents)
+        .GetFields(BindingFlags.Public | BindingFlags.Static | BindingFlags.FlattenHierarchy)
+        .Where(static f => f.IsLiteral && !f.IsInitOnly && f.FieldType == typeof(string))
+        .Select(static f => (string)f.GetRawConstantValue()!)
+        .ToArray();
+}

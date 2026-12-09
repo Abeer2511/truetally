@@ -1,0 +1,82 @@
+/*
+ * TrueTally design tokens.
+ * Source of truth: docs/design-system.md (D-112). Light-only theme (D-110).
+ */
+:root {
+  color-scheme: light;
+
+  /* Color surfaces & ink */
+  --background: #F4F6F5;
+  --card: #FFFFFF;
+  --surface-raised: #EBF0ED;
+  --foreground: #1F2925;
+  --secondary-foreground: #58645E;
+  --muted-foreground: #65726C;
+  --border: #D8E0DC;
+
+  /* Primary accent */
+  --primary: #176B5B;
+  --primary-hover: #13594C;
+  --primary-foreground: #FFFFFF;
+  --primary-soft: #E7F1ED;
+
+  /* Semantic states */
+  --positive: #2B6B4E;
+  --positive-soft: #EAF3ED;
+  --warning: #805510;
+  --warning-soft: #F6F0E2;
+  --destructive: #A43131;
+  --destructive-soft: #F7EAEA;
+  --info: #2D5F8B;
+  --info-soft: #EAF1F7;
+
+  /* Overlay backdrop for modal/drawer */
+  --backdrop: rgb(31 41 37 / 0.28);
+
+  /* Spacing scale (4px base grid) */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-10: 40px;
+  --space-12: 48px;
+  --space-16: 64px;
+
+  /* Layout & component dimensions (docs/design-system.md) */
+  --sidebar-width: 256px;
+  --topbar-height: 56px;
+  --content-max-width: 1440px;
+  --unlock-panel-width: 400px;
+  --nav-row-height: 36px;
+  --table-row-height: 44px;
+  --table-row-dense-height: 36px;
+  --icon-sm: 16px;
+  --icon-md: 18px;
+  --icon-box: 20px;
+
+  /* Typography */
+  --font-sans: 'Geist Variable', sans-serif;
+  --text-meta: 12px;
+  --text-secondary: 14px;
+  --text-body: 16px;
+  --text-title: 28px;
+  --text-figure: 28px;
+  --font-weight-regular: 400;
+  --font-weight-medium: 500;
+  --font-weight-semibold: 600;
+
+  /* Radii */
+  --radius-sm: 6px;
+  --radius-control: 8px;
+  --radius-widget: 12px;
+  --radius-panel: 16px;
+
+  /* Motion */
+  --ease-standard: cubic-bezier(0.22, 1, 0.36, 1);
+  --duration-action: 140ms;
+  --duration-disclosure: 180ms;
+  --duration-reveal: 240ms;
+}

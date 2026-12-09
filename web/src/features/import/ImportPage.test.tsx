@@ -1,0 +1,277 @@
+import { QueryClientProvider } from "@tanstack/react-query";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { MemoryRouter } from "react-router";
+import { describe, expect, it, vi } from "vitest";
+import { createAppQueryClient } from "@/app/App";
+import { ImportPage } from "./ImportPage";
+
+function jsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "Content-Type": "application/json" },
+  });
+}
+
+describe("ImportPage", () => {
+  it("uploads a file, switches preview section, submits duplicate decision, commits, undoes, and shows rejection detail", async () => {
+    let docStatus: "received" | "parsed" | "committed" | "undone" = "parsed";
+    let committedPayload: {
+      accountId?: number;
+      sectionIndex?: number;
+      duplicateDecisions?: Array<{ lineIndex: number; decision: string }>;
+    } | null = null;
+
+    const lineKeyA = "a".repeat(64);
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input instanceof Request ? input.url : String(input);
+      const method = (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase();
+
+      if (url.includes("/api/accounts") && method === "GET") {
+        return jsonResponse([
+          {
+            id: 10,
+            kind: "savings",
+            name: "SBI Savings",
+            institution: "sbi",
+            maskedIdentifier: "5951",
+            currency: "INR",
+            openingDate: "2026-04-01",
+            openingBalance: "1000.00",
+            balance: "1000.00",
+            balanceAsOf: "2026-10-31",
+            coveredTo: "2026-10-31",
+            isSpendingAccount: true,
+            statementDueDay: null,
+            archived: false,
+          },
+          {
+            id: 11,
+            kind: "loan",
+            name: "SBI Loan",
+            institution: "sbi",
+            maskedIdentifier: "8411",
+            currency: "INR",
+            openingDate: "2026-04-01",
+            openingBalance: "-160000.00",
+            balance: "-160000.00",
+            balanceAsOf: "2026-10-31",
+            coveredTo: "2026-10-31",
+            isSpendingAccount: false,
+            statementDueDay: null,
+            archived: false,
+          },
+        ]);
+      }
+
+      if (url.endsWith("/api/documents") && method === "GET") {
+        return jsonResponse([
+          {
+            id: 1,
+            docType: "sbi_statement",
+            accountId: 10,
+            originalFilename: "sbi-oct.pdf",
+            pageCount: 10,
+            status: docStatus,
+            rejectCode: null,
+            rejectDetail: null,
+            parserName: "sbi_statement",
+            parserVersion: "1.0.0",
+            receivedAt: "2026-12-08T10:00:00Z",
+            committedAt: docStatus === "committed" ? "2026-12-08T10:05:00Z" : null,
+            jobId: 5,
+          },
+          {
+            id: 2,
+            docType: "sbi_statement",
+            accountId: null,
+            originalFilename: "sbi-broken.pdf",
+            pageCount: 10,
+            status: "rejected",
+            rejectCode: "balance_check_failed",
+            rejectDetail: "running_balance at page 7, row 5: expected 26079.93, found 26099.93",
+            parserName: "sbi_statement",
+            parserVersion: "1.0.0",
+            receivedAt: "2026-12-08T09:00:00Z",
+            committedAt: null,
+            jobId: 4,
+          },
+        ]);
+      }
+
+      if (url.endsWith("/api/documents") && method === "POST") {
+        return jsonResponse(
+          [{ fileName: "sbi-oct.pdf", outcome: "queued", documentId: 1, jobId: 5 }],
+          202,
+        );
+      }
+
+      if (url.endsWith("/api/jobs/5") && method === "GET") {
+        docStatus = "parsed";
+        return jsonResponse({
+          id: 5,
+          kind: "parse_document",
+          subjectId: 1,
+          status: "done",
+          attempts: 1,
+          errorCode: null,
+          errorDetail: null,
+          startedAt: "2026-12-08T10:00:01Z",
+          finishedAt: "2026-12-08T10:00:02Z",
+        });
+      }
+
+      if (url.includes("/api/documents/1/preview") && method === "GET") {
+        const isSection2 = url.includes("sectionIndex=2");
+        return jsonResponse({
+          documentId: 1,
+          docType: "sbi_statement",
+          accountId: isSection2 ? 11 : 10,
+          candidateAccountIds: [10, 11],
+          periodStart: "2026-10-01",
+          periodEnd: "2026-10-31",
+          openingBalance: isSection2 ? "166544.10" : "22592.51",
+          closingBalance: isSection2 ? "161031.20" : "12378.01",
+          totalLines: isSection2 ? 2 : 16,
+          newLines: isSection2 ? 2 : 15,
+          existingLines: 0,
+          possibleDuplicates: isSection2
+            ? []
+            : [
+                {
+                  lineIndex: 3,
+                  line: {
+                    postingDate: "2026-10-12",
+                    amount: "450.00",
+                    direction: "D",
+                    reference: "689857693999",
+                    description: "UPI/DR/689857693999/CAFE",
+                    page: 7,
+                    rowOnPage: 4,
+                  },
+                  matches: [
+                    {
+                      accountId: 10,
+                      lineKey: lineKeyA,
+                      postingDate: "2026-10-11",
+                      amount: "450.00",
+                      direction: "D",
+                      reference: null,
+                      description: "Prior cafe debit",
+                      runningBalance: "15000.00",
+                      channel: "upi",
+                      upiKind: "P2M",
+                      counterpartyName: "CAFE",
+                      counterpartyVpa: null,
+                      labelSource: "none",
+                      ruleId: null,
+                      entryKind: "unclassified",
+                      counterpartyId: null,
+                      categoryId: null,
+                      bucket: null,
+                      note: null,
+                      decideLater: false,
+                      splits: [],
+                      entryId: 100,
+                      transferState: null,
+                    },
+                  ],
+                },
+              ],
+          checks: [
+            { name: "running_balance", passed: true },
+            { name: "opening_closing", passed: true },
+          ],
+          overlapsClosedMonth: null,
+          sections: [
+            {
+              sectionIndex: 0,
+              accountType: "SAVING ACCOUNT",
+              maskedAccountNumber: "XXXXXXX5951",
+              accountId: 10,
+              periodStart: "2026-10-01",
+              periodEnd: "2026-10-31",
+              openingBalance: "22592.51",
+              closingBalance: "12378.01",
+              totalLines: 16,
+            },
+            {
+              sectionIndex: 2,
+              accountType: "DL/TL ACCOUNT",
+              maskedAccountNumber: "XXXXXXX8411",
+              accountId: 11,
+              periodStart: "2026-10-01",
+              periodEnd: "2026-10-31",
+              openingBalance: "166544.10",
+              closingBalance: "161031.20",
+              totalLines: 2,
+            },
+          ],
+        });
+      }
+
+      if (url.endsWith("/api/documents/1/commit") && method === "POST") {
+        const bodyText = typeof init?.body === "string" ? init.body : await (input as Request).text();
+        committedPayload = JSON.parse(bodyText);
+        docStatus = "committed";
+        return jsonResponse({
+          documentId: 1,
+          status: "committed",
+          linesAdded: 15,
+          linesAlreadyPresent: 0,
+          linesRemoved: 0,
+          reopenedMonths: [],
+        });
+      }
+
+      if (url.endsWith("/api/documents/1/undo") && method === "POST") {
+        docStatus = "undone";
+        return jsonResponse({
+          documentId: 1,
+          status: "undone",
+          linesAdded: 0,
+          linesAlreadyPresent: 0,
+          linesRemoved: 15,
+          reopenedMonths: [],
+        });
+      }
+
+      throw new Error(`Unexpected request: ${method} ${url}`);
+    });
+
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(
+      <QueryClientProvider client={createAppQueryClient()}>
+        <MemoryRouter>
+          <ImportPage />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByText("sbi-oct.pdf")).toBeInTheDocument();
+
+    // Check rejection details display (check, location, expected, found).
+    fireEvent.click(screen.getByRole("button", { name: "Details" }));
+    expect(await screen.findByText("page 7, row 5")).toBeInTheDocument();
+    expect(screen.getByText("26079.93")).toBeInTheDocument();
+    expect(screen.getByText("26099.93")).toBeInTheDocument();
+
+    // Preview parsed multi-section document & keep duplicate decision -> commit -> undo.
+    fireEvent.click(screen.getByRole("button", { name: "Preview" }));
+    expect(await screen.findByText("Possible duplicate rows (1)")).toBeInTheDocument();
+
+    const decisionSelect = screen.getByLabelText("Decision for row 3");
+    fireEvent.change(decisionSelect, { target: { value: "keep" } });
+
+    fireEvent.click(screen.getByRole("button", { name: "Commit import" }));
+    await waitFor(() => {
+      expect(committedPayload).not.toBeNull();
+    });
+    expect(committedPayload!.duplicateDecisions).toEqual([{ lineIndex: 3, decision: "keep" }]);
+    expect(await screen.findByText(/15 added/)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Undo import" }));
+    expect(await screen.findByText(/15 removed/)).toBeInTheDocument();
+  });
+});

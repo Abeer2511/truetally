@@ -1,0 +1,15 @@
+bin/
+obj/
+artifacts/
+node_modules/
+dist/
+.vite/
+.vs/
+*.user
+*.suo
+*.pdf
+*.xlsx
+*.bak*
+recovery-key*.json
+!tests/**/Fixtures/**/*.words.json
+src/TrueTally.Api/Properties/launchSettings.json

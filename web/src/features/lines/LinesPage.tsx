@@ -1,0 +1,1269 @@
+import { Fragment, useEffect, useMemo, useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { AlertCircle, CheckCircle2, Plus, Scissors, Trash2 } from "lucide-react";
+import {
+  ApiError,
+  bulkLabelLines,
+  clearLineLabel,
+  fetchAccounts,
+  fetchCategories,
+  fetchLines,
+  setLineLabel,
+  type Account,
+  type Category,
+  type LabelInput,
+  type LineItem,
+  type LinesQuery,
+  type SplitItem,
+} from "@/api/client";
+import { formatDateOnly } from "@/lib/dates";
+import {
+  formatInr,
+  formatPaise,
+  isValidMoneyString,
+  parsePaise,
+  subtractMoneyStrings,
+  sumMoneyStrings,
+} from "@/lib/money";
+import { cn } from "@/lib/utils";
+import { Button } from "@/ui/button";
+import { StatusBadge } from "@/ui/status-badge";
+
+type LabelStateFilter = NonNullable<LinesQuery["labelState"]>;
+type EditorEntryKind = NonNullable<LabelInput["entryKind"]>;
+
+interface DraftSplitRow {
+  key: string;
+  targetType: "category" | "account";
+  categoryId: number | "";
+  accountId: number | "";
+  amount: string;
+  bucket: "" | "need" | "want";
+}
+
+function lineRefId(line: Pick<LineItem, "accountId" | "lineKey">): string {
+  return `${line.accountId}:${line.lineKey}`;
+}
+
+function compatibleCategories(categories: Category[], entryKind: EditorEntryKind): Category[] {
+  const active = categories.filter((c) => !c.archived);
+  switch (entryKind) {
+    case "spend":
+      return active.filter((c) => c.kind === "expense" || c.kind === "tax");
+    case "income":
+      return active.filter((c) => c.kind === "income");
+    case "refund":
+      return active.filter((c) => c.kind === "expense");
+    default:
+      return [];
+  }
+}
+
+function defaultEntryKindForLine(line: LineItem): EditorEntryKind {
+  if (line.entryKind !== "unclassified") {
+    return line.entryKind;
+  }
+  return line.direction === "D" ? "spend" : "income";
+}
+
+function defaultCategoryIdForKind(categories: Category[], kind: EditorEntryKind): number | "" {
+  const options = compatibleCategories(categories, kind);
+  return options[0]?.id ?? "";
+}
+
+export function LinesPage() {
+  const queryClient = useQueryClient();
+
+  const [accountIdFilter, setAccountIdFilter] = useState<number | "">("");
+  const [fromFilter, setFromFilter] = useState("");
+  const [toFilter, setToFilter] = useState("");
+  const [labelStateFilter, setLabelStateFilter] = useState<LabelStateFilter>("any");
+  const [searchFilter, setSearchFilter] = useState("");
+  const [cursor, setCursor] = useState<string | undefined>(undefined);
+  const [loadedExtraPages, setLoadedExtraPages] = useState<LineItem[]>([]);
+
+  const [selectedRefs, setSelectedRefs] = useState<Set<string>>(new Set());
+  const [bulkEntryKind, setBulkEntryKind] = useState<EditorEntryKind>("spend");
+  const [bulkCategoryId, setBulkCategoryId] = useState<number | "">("");
+  const [bulkBucket, setBulkBucket] = useState<"" | "need" | "want">("");
+  const [bulkDecideLater, setBulkDecideLater] = useState(false);
+
+  const [editingLine, setEditingLine] = useState<LineItem | null>(null);
+  const [editorMode, setEditorMode] = useState<"single" | "split">("single");
+  const [editEntryKind, setEditEntryKind] = useState<EditorEntryKind>("spend");
+  const [editCategoryId, setEditCategoryId] = useState<number | "">("");
+  const [editTargetAccountId, setEditTargetAccountId] = useState<number | "">("");
+  const [editBucket, setEditBucket] = useState<"" | "need" | "want">("");
+  const [editNote, setEditNote] = useState("");
+  const [editDecideLater, setEditDecideLater] = useState(false);
+  const [splitRows, setSplitRows] = useState<DraftSplitRow[]>([]);
+
+  const [feedback, setFeedback] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+
+  const accountsQuery = useQuery({
+    queryKey: ["accounts"],
+    queryFn: () => fetchAccounts(false),
+    retry: false,
+  });
+
+  const categoriesQuery = useQuery({
+    queryKey: ["categories"],
+    queryFn: fetchCategories,
+    retry: false,
+  });
+
+  const baseQueryParams: LinesQuery = useMemo(
+    () => ({
+      accountId: accountIdFilter === "" ? undefined : accountIdFilter,
+      from: fromFilter || undefined,
+      to: toFilter || undefined,
+      labelState: labelStateFilter,
+      search: searchFilter.trim() || undefined,
+      cursor,
+      limit: 50,
+    }),
+    [accountIdFilter, fromFilter, toFilter, labelStateFilter, searchFilter, cursor],
+  );
+
+  const linesQuery = useQuery({
+    queryKey: ["lines", baseQueryParams],
+    queryFn: () => fetchLines(baseQueryParams),
+    retry: false,
+  });
+
+  const accounts = accountsQuery.data ?? [];
+  const categories = categoriesQuery.data ?? [];
+
+  const accountById = useMemo(() => {
+    const map = new Map<number, Account>();
+    for (const acc of accounts) {
+      map.set(acc.id, acc);
+    }
+    return map;
+  }, [accounts]);
+
+  const categoryById = useMemo(() => {
+    const map = new Map<number, Category>();
+    for (const cat of categories) {
+      map.set(cat.id, cat);
+    }
+    return map;
+  }, [categories]);
+
+  const visibleAccounts = useMemo(
+    () => accounts.filter((a) => a.kind !== "clearing" && !a.archived),
+    [accounts],
+  );
+
+  const moneyLentAccounts = useMemo(
+    () => accounts.filter((a) => a.kind === "money_lent" && !a.archived),
+    [accounts],
+  );
+
+  const transferTargetAccounts = useMemo(
+    () => accounts.filter((a) => a.kind !== "clearing" && !a.archived),
+    [accounts],
+  );
+
+  // Merge first page and any cursor-loaded pages without duplicating by ref key.
+  const lines = useMemo(() => {
+    const pageItems = linesQuery.data?.items ?? [];
+    if (cursor === undefined) {
+      return pageItems;
+    }
+
+    const merged = new Map<string, LineItem>();
+    for (const item of loadedExtraPages) {
+      merged.set(lineRefId(item), item);
+    }
+    for (const item of pageItems) {
+      merged.set(lineRefId(item), item);
+    }
+    return Array.from(merged.values());
+  }, [linesQuery.data?.items, loadedExtraPages, cursor]);
+
+  const bulkCategories = useMemo(
+    () => compatibleCategories(categories, bulkEntryKind),
+    [categories, bulkEntryKind],
+  );
+
+  useEffect(() => {
+    if (bulkCategories.length === 0) {
+      setBulkCategoryId("");
+    } else if (bulkCategoryId === "" || !bulkCategories.some((c) => c.id === bulkCategoryId)) {
+      setBulkCategoryId(bulkCategories[0].id);
+    }
+  }, [bulkCategories, bulkCategoryId]);
+
+  const editCategories = useMemo(
+    () => compatibleCategories(categories, editEntryKind),
+    [categories, editEntryKind],
+  );
+
+  function openEditor(line: LineItem, initialMode?: "single" | "split") {
+    if (editingLine && lineRefId(editingLine) === lineRefId(line) && initialMode === undefined) {
+      setEditingLine(null);
+      return;
+    }
+
+    const kind = defaultEntryKindForLine(line);
+    const hasSingleAccountTransferSplit =
+      (kind === "transfer" || kind === "investment") &&
+      line.splits.length === 1 &&
+      line.splits[0].accountId !== null;
+    const hasMultiSplit =
+      line.splits.length > 1 || (line.splits.length === 1 && !hasSingleAccountTransferSplit);
+    const mode = initialMode ?? (hasMultiSplit ? "split" : "single");
+
+    setEditingLine(line);
+    setEditorMode(mode);
+    setEditEntryKind(kind);
+    setEditCategoryId(line.categoryId ?? defaultCategoryIdForKind(categories, kind));
+    setEditTargetAccountId(
+      hasSingleAccountTransferSplit ? (line.splits[0].accountId ?? "") : "",
+    );
+    setEditBucket(
+      line.bucket === "need" || line.bucket === "want" ? line.bucket : "",
+    );
+    setEditNote(line.note ?? "");
+    setEditDecideLater(line.decideLater);
+    setActionError(null);
+
+    if (line.splits.length > 0) {
+      setSplitRows(
+        line.splits.map((s, idx) => ({
+          key: `split-${idx}`,
+          targetType: s.accountId ? "account" : "category",
+          categoryId: s.categoryId ?? "",
+          accountId: s.accountId ?? "",
+          amount: s.amount,
+          bucket: s.bucket === "need" || s.bucket === "want" ? s.bucket : "",
+        })),
+      );
+    } else {
+      const firstCatId = line.categoryId ?? defaultCategoryIdForKind(categories, kind);
+      setSplitRows([
+        {
+          key: "split-0",
+          targetType: "category",
+          categoryId: firstCatId,
+          accountId: "",
+          amount: line.amount,
+          bucket: "",
+        },
+        {
+          key: "split-1",
+          targetType: "category",
+          categoryId: "",
+          accountId: "",
+          amount: "0.00",
+          bucket: "",
+        },
+      ]);
+    }
+  }
+
+  function resetFilters() {
+    setAccountIdFilter("");
+    setFromFilter("");
+    setToFilter("");
+    setLabelStateFilter("any");
+    setSearchFilter("");
+    setCursor(undefined);
+    setLoadedExtraPages([]);
+    setSelectedRefs(new Set());
+  }
+
+  function invalidateAfterMutation() {
+    void queryClient.invalidateQueries({ queryKey: ["lines"] });
+    void queryClient.invalidateQueries({ queryKey: ["spending"] });
+    void queryClient.invalidateQueries({ queryKey: ["accounts"] });
+  }
+
+  const saveLabelMutation = useMutation({
+    mutationFn: ({ accountId, lineKey, input }: {
+      accountId: number;
+      lineKey: string;
+      input: LabelInput;
+    }) => setLineLabel(accountId, lineKey, input),
+    onMutate: () => {
+      setActionError(null);
+      setFeedback(null);
+    },
+    onSuccess: (updated) => {
+      setEditingLine(null);
+      setFeedback(`Saved label for ${formatDateOnly(updated.postingDate)} (${formatInr(updated.amount)}).`);
+      invalidateAfterMutation();
+    },
+    onError: (err) => {
+      setActionError(err instanceof ApiError ? err.message : "Could not save label.");
+    },
+  });
+
+  const clearLabelMutation = useMutation({
+    mutationFn: ({ accountId, lineKey }: { accountId: number; lineKey: string }) =>
+      clearLineLabel(accountId, lineKey),
+    onMutate: () => {
+      setActionError(null);
+      setFeedback(null);
+    },
+    onSuccess: () => {
+      if (editingLine) {
+        setEditingLine(null);
+      }
+      setFeedback("Cleared manual label; line returned to Unclassified.");
+      invalidateAfterMutation();
+    },
+    onError: (err) => {
+      setActionError(err instanceof ApiError ? err.message : "Could not clear label.");
+    },
+  });
+
+  const bulkLabelMutation = useMutation({
+    mutationFn: ({ refs, input }: {
+      refs: Array<{ accountId: number; lineKey: string }>;
+      input: LabelInput;
+    }) => bulkLabelLines(refs, input),
+    onMutate: () => {
+      setActionError(null);
+      setFeedback(null);
+    },
+    onSuccess: (result) => {
+      setSelectedRefs(new Set());
+      setFeedback(`Updated ${result.updated} line(s).`);
+      invalidateAfterMutation();
+    },
+    onError: (err) => {
+      setActionError(err instanceof ApiError ? err.message : "Could not bulk-label selected lines.");
+    },
+  });
+
+  const splitSummary = useMemo(() => {
+    if (!editingLine) {
+      return null;
+    }
+
+    const allValidFormat =
+      splitRows.length > 0 &&
+      splitRows.every((r) => isValidMoneyString(r.amount) && parsePaise(r.amount) > 0n);
+
+    const validAmounts = splitRows
+      .filter((r) => isValidMoneyString(r.amount) && parsePaise(r.amount) > 0n)
+      .map((r) => r.amount);
+
+    const allocated = validAmounts.length > 0 ? sumMoneyStrings(validAmounts) : "0.00";
+    const remaining = subtractMoneyStrings(editingLine.amount, allocated);
+    const matchesExact = allValidFormat && remaining === "0.00";
+
+    return {
+      allocated,
+      remaining,
+      matchesExact,
+      allValidFormat,
+    };
+  }, [editingLine, splitRows]);
+
+  function handleSaveSingle() {
+    if (!editingLine) {
+      return;
+    }
+
+    const isAccountTargetKind =
+      editEntryKind === "transfer" || editEntryKind === "investment";
+    if (isAccountTargetKind && typeof editTargetAccountId === "number") {
+      saveLabelMutation.mutate({
+        accountId: editingLine.accountId,
+        lineKey: editingLine.lineKey,
+        input: {
+          entryKind: editEntryKind,
+          note: editNote.trim() || null,
+          decideLater: editDecideLater,
+          splits: [
+            {
+              categoryId: null,
+              accountId: editTargetAccountId,
+              amount: editingLine.amount,
+              bucket: null,
+            },
+          ],
+        },
+      });
+      return;
+    }
+
+    const needsCategory =
+      editEntryKind === "spend" || editEntryKind === "income" || editEntryKind === "refund";
+    const selectedCategory =
+      typeof editCategoryId === "number" ? categoryById.get(editCategoryId) : undefined;
+
+    const payload: LabelInput = {
+      entryKind: editEntryKind,
+      categoryId: needsCategory && typeof editCategoryId === "number" ? editCategoryId : null,
+      bucket:
+        selectedCategory?.kind === "expense" && editBucket !== ""
+          ? editBucket
+          : null,
+      note: editNote.trim() || null,
+      decideLater: editDecideLater,
+    };
+
+    saveLabelMutation.mutate({
+      accountId: editingLine.accountId,
+      lineKey: editingLine.lineKey,
+      input: payload,
+    });
+  }
+
+  function handleSaveSplits() {
+    if (!editingLine) {
+      return;
+    }
+
+    const splits: SplitItem[] = splitRows.map((row) => {
+      const cat =
+        row.targetType === "category" && typeof row.categoryId === "number"
+          ? categoryById.get(row.categoryId)
+          : undefined;
+
+      return {
+        categoryId:
+          row.targetType === "category" && typeof row.categoryId === "number"
+            ? row.categoryId
+            : null,
+        accountId:
+          row.targetType === "account" && typeof row.accountId === "number"
+            ? row.accountId
+            : null,
+        amount: row.amount.trim(),
+        bucket: cat?.kind === "expense" && row.bucket !== "" ? row.bucket : null,
+      };
+    });
+
+    saveLabelMutation.mutate({
+      accountId: editingLine.accountId,
+      lineKey: editingLine.lineKey,
+      input: {
+        entryKind: editEntryKind,
+        note: editNote.trim() || null,
+        decideLater: editDecideLater,
+        splits,
+      },
+    });
+  }
+
+  const inlineEditorPanel = editingLine ? (
+    <div
+      role="region"
+      aria-label="Edit line label"
+      className="rounded-md border border-primary bg-surface-raised p-4"
+    >
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h2 className="text-sm font-medium text-foreground">
+            {editingLine.description}
+          </h2>
+          <p className="mt-0.5 text-xs text-muted-foreground tabular-nums">
+            {formatDateOnly(editingLine.postingDate)} ·{" "}
+            {accountById.get(editingLine.accountId)?.name ?? `Account #${editingLine.accountId}`} ·{" "}
+            {editingLine.direction === "D" ? "-" : "+"}
+            {formatInr(editingLine.amount)}
+          </p>
+        </div>
+
+        <div className="flex gap-2">
+          <Button
+            type="button"
+            size="sm"
+            variant={editorMode === "single" ? "default" : "outline"}
+            onClick={() => setEditorMode("single")}
+          >
+            Single label
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant={editorMode === "split" ? "default" : "outline"}
+            onClick={() => setEditorMode("split")}
+          >
+            <Scissors className="h-icon-sm w-icon-sm" aria-hidden="true" />
+            Split line
+          </Button>
+        </div>
+      </div>
+
+      <div className="mt-4 flex flex-col gap-4">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+          <div className="flex flex-col gap-1">
+            <label htmlFor="edit-entry-kind" className="text-xs font-medium text-secondary-foreground">
+              Entry kind
+            </label>
+            <select
+              id="edit-entry-kind"
+              value={editEntryKind}
+              onChange={(event) => {
+                const nextKind = event.target.value as EditorEntryKind;
+                setEditEntryKind(nextKind);
+                setEditCategoryId(defaultCategoryIdForKind(categories, nextKind));
+                if (nextKind !== "transfer" && nextKind !== "investment") {
+                  setEditTargetAccountId("");
+                }
+              }}
+              className="h-nav-row rounded-md border border-input bg-card px-3 text-sm text-foreground"
+            >
+              <option value="spend">Spend</option>
+              <option value="income">Income</option>
+              <option value="refund">Refund</option>
+              <option value="transfer">Transfer</option>
+              <option value="card_payment">Card payment</option>
+              <option value="investment">Investment</option>
+              <option value="unclassified">Unclassified</option>
+            </select>
+          </div>
+
+          {editorMode === "single" && editCategories.length > 0 ? (
+            <div className="flex flex-col gap-1">
+              <label htmlFor="edit-category" className="text-xs font-medium text-secondary-foreground">
+                Category
+              </label>
+              <select
+                id="edit-category"
+                value={editCategoryId}
+                onChange={(event) =>
+                  setEditCategoryId(event.target.value ? Number(event.target.value) : "")
+                }
+                className="h-nav-row rounded-md border border-input bg-card px-3 text-sm text-foreground"
+              >
+                <option value="">Select category...</option>
+                {editCategories.map((cat) => (
+                  <option key={cat.id} value={cat.id}>
+                    {cat.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          ) : null}
+
+          {editorMode === "single" &&
+          (editEntryKind === "transfer" || editEntryKind === "investment") ? (
+            <div className="flex flex-col gap-1">
+              <label htmlFor="edit-target-account" className="text-xs font-medium text-secondary-foreground">
+                Target account (optional)
+              </label>
+              <select
+                id="edit-target-account"
+                value={editTargetAccountId}
+                onChange={(event) =>
+                  setEditTargetAccountId(event.target.value ? Number(event.target.value) : "")
+                }
+                className="h-nav-row rounded-md border border-input bg-card px-3 text-sm text-foreground"
+              >
+                <option value="">Transfers in transit (default)</option>
+                {transferTargetAccounts
+                  .filter((acc) => acc.id !== editingLine.accountId)
+                  .map((acc) => (
+                    <option key={acc.id} value={acc.id}>
+                      {acc.name} ({acc.kind})
+                    </option>
+                  ))}
+              </select>
+            </div>
+          ) : null}
+
+          {editorMode === "single" &&
+          (editEntryKind === "spend" || editEntryKind === "refund") &&
+          typeof editCategoryId === "number" &&
+          categoryById.get(editCategoryId)?.kind === "expense" ? (
+            <div className="flex flex-col gap-1">
+              <label htmlFor="edit-bucket" className="text-xs font-medium text-secondary-foreground">
+                Bucket
+              </label>
+              <select
+                id="edit-bucket"
+                value={editBucket}
+                onChange={(event) => setEditBucket(event.target.value as "" | "need" | "want")}
+                className="h-nav-row rounded-md border border-input bg-card px-3 text-sm text-foreground"
+              >
+                <option value="">
+                  Category default ({categoryById.get(editCategoryId)?.defaultBucket})
+                </option>
+                <option value="need">Need</option>
+                <option value="want">Want</option>
+              </select>
+            </div>
+          ) : null}
+        </div>
+
+        {editorMode === "split" ? (
+          <div className="flex flex-col gap-3 rounded-md border border-border bg-card p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-medium text-foreground">
+                Split rows (line total: {formatInr(editingLine.amount)})
+              </span>
+              <Button
+                type="button"
+                size="xs"
+                variant="outline"
+                onClick={() => {
+                  const nextAmount =
+                    splitSummary && parsePaise(splitSummary.remaining) > 0n
+                      ? splitSummary.remaining
+                      : "0.00";
+                  setSplitRows((prev) => [
+                    ...prev,
+                    {
+                      key: `split-${Date.now()}-${prev.length}`,
+                      targetType: "category",
+                      categoryId: defaultCategoryIdForKind(categories, editEntryKind),
+                      accountId: "",
+                      amount: nextAmount,
+                      bucket: "",
+                    },
+                  ]);
+                }}
+              >
+                <Plus className="h-icon-sm w-icon-sm" aria-hidden="true" />
+                Add split row
+              </Button>
+            </div>
+
+            {splitRows.map((row, idx) => (
+              <div key={row.key} className="grid grid-cols-1 gap-2 sm:grid-cols-5">
+                <select
+                  aria-label={`Split ${idx + 1} target type`}
+                  value={row.targetType}
+                  onChange={(event) => {
+                    const targetType = event.target.value as "category" | "account";
+                    setSplitRows((prev) =>
+                      prev.map((r) =>
+                        r.key === row.key
+                          ? {
+                              ...r,
+                              targetType,
+                              categoryId:
+                                targetType === "category"
+                                  ? defaultCategoryIdForKind(categories, editEntryKind)
+                                  : "",
+                              accountId:
+                                targetType === "account"
+                                  ? (editEntryKind === "spend"
+                                      ? moneyLentAccounts[0]?.id
+                                      : transferTargetAccounts[0]?.id) ?? ""
+                                  : "",
+                            }
+                          : r,
+                      ),
+                    );
+                  }}
+                  className="h-8 rounded-md border border-input bg-card px-2 text-xs text-foreground"
+                >
+                  <option value="category">Category</option>
+                  <option value="account">Account</option>
+                </select>
+
+                {row.targetType === "category" ? (
+                  <select
+                    aria-label={`Split ${idx + 1} category`}
+                    value={row.categoryId}
+                    onChange={(event) => {
+                      const categoryId = event.target.value ? Number(event.target.value) : "";
+                      setSplitRows((prev) =>
+                        prev.map((r) => (r.key === row.key ? { ...r, categoryId } : r)),
+                      );
+                    }}
+                    className="h-8 rounded-md border border-input bg-card px-2 text-xs text-foreground sm:col-span-2"
+                  >
+                    <option value="">Select category...</option>
+                    {editCategories.map((cat) => (
+                      <option key={cat.id} value={cat.id}>
+                        {cat.name}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <select
+                    aria-label={`Split ${idx + 1} account`}
+                    value={row.accountId}
+                    onChange={(event) => {
+                      const accountId = event.target.value ? Number(event.target.value) : "";
+                      setSplitRows((prev) =>
+                        prev.map((r) => (r.key === row.key ? { ...r, accountId } : r)),
+                      );
+                    }}
+                    className="h-8 rounded-md border border-input bg-card px-2 text-xs text-foreground sm:col-span-2"
+                  >
+                    <option value="">Select account...</option>
+                    {(editEntryKind === "spend" ? moneyLentAccounts : transferTargetAccounts).map(
+                      (acc) => (
+                        <option key={acc.id} value={acc.id}>
+                          {acc.name} ({acc.kind})
+                        </option>
+                      ),
+                    )}
+                  </select>
+                )}
+
+                <input
+                  aria-label={`Split ${idx + 1} amount`}
+                  type="text"
+                  inputMode="decimal"
+                  value={row.amount}
+                  onChange={(event) => {
+                    const amount = event.target.value;
+                    setSplitRows((prev) =>
+                      prev.map((r) => (r.key === row.key ? { ...r, amount } : r)),
+                    );
+                  }}
+                  className="h-8 rounded-md border border-input bg-card px-2 text-xs text-foreground tabular-nums"
+                />
+
+                <div className="flex items-center justify-between gap-1">
+                  <select
+                    aria-label={`Split ${idx + 1} bucket`}
+                    value={row.bucket}
+                    disabled={row.targetType !== "category"}
+                    onChange={(event) => {
+                      const bucket = event.target.value as "" | "need" | "want";
+                      setSplitRows((prev) =>
+                        prev.map((r) => (r.key === row.key ? { ...r, bucket } : r)),
+                      );
+                    }}
+                    className="h-8 w-full rounded-md border border-input bg-card px-2 text-xs text-foreground disabled:opacity-50"
+                  >
+                    <option value="">Default</option>
+                    <option value="need">Need</option>
+                    <option value="want">Want</option>
+                  </select>
+
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="ghost"
+                    aria-label={`Remove split ${idx + 1}`}
+                    disabled={splitRows.length <= 1}
+                    onClick={() =>
+                      setSplitRows((prev) => prev.filter((r) => r.key !== row.key))
+                    }
+                  >
+                    <Trash2 className="h-icon-sm w-icon-sm" aria-hidden="true" />
+                  </Button>
+                </div>
+              </div>
+            ))}
+
+            {splitSummary ? (
+              <p
+                className={cn(
+                  "text-xs font-medium tabular-nums",
+                  splitSummary.matchesExact ? "text-positive" : "text-destructive",
+                )}
+              >
+                Allocated {formatInr(splitSummary.allocated)} of {formatInr(editingLine.amount)} ·
+                Remaining{" "}
+                {isValidMoneyString(splitSummary.remaining)
+                  ? formatInr(splitSummary.remaining)
+                  : formatPaise(0n)}
+                {!splitSummary.matchesExact
+                  ? " (splits must sum exactly to the line amount)"
+                  : ""}
+              </p>
+            ) : null}
+          </div>
+        ) : null}
+
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <div className="flex flex-col gap-1">
+            <label htmlFor="edit-note" className="text-xs font-medium text-secondary-foreground">
+              Note (optional)
+            </label>
+            <input
+              id="edit-note"
+              type="text"
+              maxLength={400}
+              value={editNote}
+              onChange={(event) => setEditNote(event.target.value)}
+              className="h-nav-row rounded-md border border-input bg-card px-3 text-sm text-foreground"
+            />
+          </div>
+
+          <label className="flex items-center gap-2 self-end pb-2 text-sm text-foreground">
+            <input
+              type="checkbox"
+              checked={editDecideLater}
+              onChange={(event) => setEditDecideLater(event.target.checked)}
+            />
+            Decide later
+          </label>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-3">
+          <div className="flex gap-2">
+            {editorMode === "single" ? (
+              <Button
+                type="button"
+                disabled={saveLabelMutation.isPending}
+                onClick={handleSaveSingle}
+              >
+                {saveLabelMutation.isPending ? "Saving..." : "Save label"}
+              </Button>
+            ) : (
+              <Button
+                type="button"
+                disabled={saveLabelMutation.isPending || !(splitSummary?.matchesExact ?? false)}
+                onClick={handleSaveSplits}
+              >
+                {saveLabelMutation.isPending ? "Saving..." : "Save splits"}
+              </Button>
+            )}
+
+            <Button type="button" variant="outline" onClick={() => setEditingLine(null)}>
+              Cancel
+            </Button>
+          </div>
+
+          {editingLine.labelSource === "manual" ? (
+            <Button
+              type="button"
+              variant="ghost"
+              disabled={clearLabelMutation.isPending}
+              onClick={() =>
+                clearLabelMutation.mutate({
+                  accountId: editingLine.accountId,
+                  lineKey: editingLine.lineKey,
+                })
+              }
+            >
+              Clear manual label
+            </Button>
+          ) : null}
+        </div>
+      </div>
+    </div>
+  ) : null;
+
+  const allVisibleSelected =
+    lines.length > 0 && lines.every((l) => selectedRefs.has(lineRefId(l)));
+
+  return (
+    <div className="tt-reveal flex flex-col gap-6">
+      <header>
+        <h1 className="text-title font-medium text-foreground">Lines &amp; labelling</h1>
+        <p className="mt-1 text-sm text-secondary-foreground">
+          Filter statement rows, assign categories or splits, and batch-label matching transactions.
+        </p>
+      </header>
+
+      <section aria-label="Filter statement lines" className="rounded-lg border border-border bg-card p-5">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
+          <div className="flex flex-col gap-1">
+            <label htmlFor="lines-account-filter" className="text-xs font-medium text-secondary-foreground">
+              Account
+            </label>
+            <select
+              id="lines-account-filter"
+              value={accountIdFilter}
+              onChange={(event) => {
+                setAccountIdFilter(event.target.value ? Number(event.target.value) : "");
+                setCursor(undefined);
+                setLoadedExtraPages([]);
+              }}
+              className="h-nav-row rounded-md border border-input bg-card px-3 text-sm text-foreground"
+            >
+              <option value="">All accounts</option>
+              {visibleAccounts.map((acc) => (
+                <option key={acc.id} value={acc.id}>
+                  {acc.name}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="flex flex-col gap-1">
+            <label htmlFor="lines-state-filter" className="text-xs font-medium text-secondary-foreground">
+              Label state
+            </label>
+            <select
+              id="lines-state-filter"
+              value={labelStateFilter}
+              onChange={(event) => {
+                setLabelStateFilter(event.target.value as LabelStateFilter);
+                setCursor(undefined);
+                setLoadedExtraPages([]);
+              }}
+              className="h-nav-row rounded-md border border-input bg-card px-3 text-sm text-foreground"
+            >
+              <option value="any">Any</option>
+              <option value="unlabelled">Unlabelled</option>
+              <option value="manual">Manual</option>
+              <option value="decide_later">Decide later</option>
+              <option value="ruled">Ruled</option>
+            </select>
+          </div>
+
+          <div className="flex flex-col gap-1">
+            <label htmlFor="lines-from-filter" className="text-xs font-medium text-secondary-foreground">
+              From date
+            </label>
+            <input
+              id="lines-from-filter"
+              type="date"
+              value={fromFilter}
+              onChange={(event) => {
+                setFromFilter(event.target.value);
+                setCursor(undefined);
+                setLoadedExtraPages([]);
+              }}
+              className="h-nav-row rounded-md border border-input bg-card px-3 text-sm text-foreground"
+            />
+          </div>
+
+          <div className="flex flex-col gap-1">
+            <label htmlFor="lines-to-filter" className="text-xs font-medium text-secondary-foreground">
+              To date
+            </label>
+            <input
+              id="lines-to-filter"
+              type="date"
+              value={toFilter}
+              onChange={(event) => {
+                setToFilter(event.target.value);
+                setCursor(undefined);
+                setLoadedExtraPages([]);
+              }}
+              className="h-nav-row rounded-md border border-input bg-card px-3 text-sm text-foreground"
+            />
+          </div>
+
+          <div className="flex flex-col gap-1">
+            <label htmlFor="lines-search-filter" className="text-xs font-medium text-secondary-foreground">
+              Search narration / VPA
+            </label>
+            <div className="flex gap-2">
+              <input
+                id="lines-search-filter"
+                type="search"
+                placeholder="Search..."
+                value={searchFilter}
+                onChange={(event) => {
+                  setSearchFilter(event.target.value);
+                  setCursor(undefined);
+                  setLoadedExtraPages([]);
+                }}
+                className="h-nav-row w-full rounded-md border border-input bg-card px-3 text-sm text-foreground"
+              />
+              <Button type="button" variant="outline" size="sm" onClick={resetFilters}>
+                Reset
+              </Button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {actionError ? (
+        <div
+          role="alert"
+          className="flex items-start gap-2 rounded-lg border border-destructive bg-destructive-soft p-4 text-sm text-destructive"
+        >
+          <AlertCircle className="mt-0.5 h-icon-sm w-icon-sm shrink-0" aria-hidden="true" />
+          <p>{actionError}</p>
+        </div>
+      ) : null}
+
+      {feedback ? (
+        <div
+          role="status"
+          className="flex items-center gap-2 rounded-lg border border-positive bg-positive-soft p-4 text-sm text-positive"
+        >
+          <CheckCircle2 className="h-icon-sm w-icon-sm shrink-0" aria-hidden="true" />
+          <p>{feedback}</p>
+        </div>
+      ) : null}
+
+      {selectedRefs.size > 0 ? (
+        <section
+          aria-label="Bulk label selected lines"
+          className="flex flex-wrap items-end gap-3 rounded-lg border border-primary bg-primary-soft p-4"
+        >
+          <span className="text-sm font-medium text-foreground">
+            {selectedRefs.size} selected
+          </span>
+
+          <div className="flex flex-col gap-1">
+            <label htmlFor="bulk-kind" className="text-xs text-secondary-foreground">
+              Entry kind
+            </label>
+            <select
+              id="bulk-kind"
+              value={bulkEntryKind}
+              onChange={(event) => setBulkEntryKind(event.target.value as EditorEntryKind)}
+              className="h-8 rounded-md border border-input bg-card px-2 text-xs text-foreground"
+            >
+              <option value="spend">Spend</option>
+              <option value="income">Income</option>
+              <option value="refund">Refund</option>
+              <option value="transfer">Transfer</option>
+              <option value="card_payment">Card payment</option>
+              <option value="investment">Investment</option>
+              <option value="unclassified">Unclassified</option>
+            </select>
+          </div>
+
+          {bulkCategories.length > 0 ? (
+            <div className="flex flex-col gap-1">
+              <label htmlFor="bulk-category" className="text-xs text-secondary-foreground">
+                Category
+              </label>
+              <select
+                id="bulk-category"
+                value={bulkCategoryId}
+                onChange={(event) =>
+                  setBulkCategoryId(event.target.value ? Number(event.target.value) : "")
+                }
+                className="h-8 rounded-md border border-input bg-card px-2 text-xs text-foreground"
+              >
+                {bulkCategories.map((cat) => (
+                  <option key={cat.id} value={cat.id}>
+                    {cat.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          ) : null}
+
+          {bulkEntryKind === "spend" || bulkEntryKind === "refund" ? (
+            <div className="flex flex-col gap-1">
+              <label htmlFor="bulk-bucket" className="text-xs text-secondary-foreground">
+                Bucket override
+              </label>
+              <select
+                id="bulk-bucket"
+                value={bulkBucket}
+                onChange={(event) => setBulkBucket(event.target.value as "" | "need" | "want")}
+                className="h-8 rounded-md border border-input bg-card px-2 text-xs text-foreground"
+              >
+                <option value="">Category default</option>
+                <option value="need">Need</option>
+                <option value="want">Want</option>
+              </select>
+            </div>
+          ) : null}
+
+          <label className="flex h-8 items-center gap-2 text-xs text-foreground">
+            <input
+              type="checkbox"
+              checked={bulkDecideLater}
+              onChange={(event) => setBulkDecideLater(event.target.checked)}
+            />
+            Decide later
+          </label>
+
+          <Button
+            type="button"
+            size="sm"
+            disabled={bulkLabelMutation.isPending}
+            onClick={() => {
+              const refs = lines
+                .filter((l) => selectedRefs.has(lineRefId(l)))
+                .map((l) => ({ accountId: l.accountId, lineKey: l.lineKey }));
+
+              const cat =
+                typeof bulkCategoryId === "number" ? categoryById.get(bulkCategoryId) : undefined;
+              const label: LabelInput = {
+                entryKind: bulkEntryKind,
+                categoryId: bulkCategories.length > 0 && typeof bulkCategoryId === "number" ? bulkCategoryId : null,
+                bucket: cat?.kind === "expense" && bulkBucket !== "" ? bulkBucket : null,
+                decideLater: bulkDecideLater,
+              };
+              bulkLabelMutation.mutate({ refs, input: label });
+            }}
+          >
+            {bulkLabelMutation.isPending ? "Applying..." : "Apply to selected"}
+          </Button>
+        </section>
+      ) : null}
+
+      <section className="rounded-lg border border-border bg-card p-5">
+        {linesQuery.isLoading ? (
+          <p className="text-sm text-muted-foreground">Loading statement lines...</p>
+        ) : linesQuery.isError ? (
+          <p className="text-sm text-destructive" role="alert">
+            {linesQuery.error instanceof ApiError
+              ? linesQuery.error.message
+              : "Could not load statement lines."}
+          </p>
+        ) : lines.length === 0 ? (
+          <p className="text-sm text-muted-foreground">
+            No statement lines match the current filter. Import a statement or adjust filters.
+          </p>
+        ) : (
+          <div className="flex flex-col gap-4">
+            <div className="overflow-x-auto">
+              <table className="w-full border-collapse text-left text-sm">
+                <thead>
+                  <tr className="h-table-row-dense border-b border-border text-xs text-muted-foreground">
+                    <th className="pr-3">
+                      <input
+                        type="checkbox"
+                        aria-label="Select all visible lines"
+                        checked={allVisibleSelected}
+                        onChange={(event) => {
+                          if (event.target.checked) {
+                            setSelectedRefs(new Set(lines.map(lineRefId)));
+                          } else {
+                            setSelectedRefs(new Set());
+                          }
+                        }}
+                      />
+                    </th>
+                    <th className="pr-4 font-medium">Date</th>
+                    <th className="pr-4 font-medium">Account</th>
+                    <th className="pr-4 font-medium">Description</th>
+                    <th className="pr-4 text-right font-medium">Amount</th>
+                    <th className="pr-4 font-medium">Classification</th>
+                    <th className="text-right font-medium">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-border">
+                  {lines.map((line) => {
+                    const key = lineRefId(line);
+                    const account = accountById.get(line.accountId);
+                    const category =
+                      line.categoryId !== null ? categoryById.get(line.categoryId) : undefined;
+                    const isChecked = selectedRefs.has(key);
+                    const isEditing = editingLine !== null && lineRefId(editingLine) === key;
+
+                    return (
+                      <Fragment key={key}>
+                        <tr className="h-table-row">
+                          <td className="pr-3">
+                            <input
+                              type="checkbox"
+                              aria-label={`Select line ${line.description}`}
+                              checked={isChecked}
+                              onChange={(event) => {
+                                setSelectedRefs((prev) => {
+                                  const next = new Set(prev);
+                                  if (event.target.checked) {
+                                    next.add(key);
+                                  } else {
+                                    next.delete(key);
+                                  }
+                                  return next;
+                                });
+                              }}
+                            />
+                          </td>
+                          <td className="pr-4 whitespace-nowrap text-secondary-foreground tabular-nums">
+                            {formatDateOnly(line.postingDate)}
+                          </td>
+                          <td className="pr-4 whitespace-nowrap text-secondary-foreground">
+                            {account?.name ?? `#${line.accountId}`}
+                          </td>
+                          <td className="pr-4">
+                            <div className="font-medium text-foreground">{line.description}</div>
+                            <div className="text-xs text-muted-foreground">
+                              {line.channel.toUpperCase()}
+                              {line.upiKind ? ` · ${line.upiKind}` : ""}
+                              {line.counterpartyVpa ? ` · ${line.counterpartyVpa}` : ""}
+                              {line.note ? ` · Note: ${line.note}` : ""}
+                            </div>
+                          </td>
+                          <td
+                            className={cn(
+                              "pr-4 text-right font-medium whitespace-nowrap tabular-nums",
+                              line.direction === "D" ? "text-foreground" : "text-positive",
+                            )}
+                          >
+                            {line.direction === "D" ? "-" : "+"}
+                            {formatInr(line.amount)}
+                          </td>
+                          <td className="pr-4">
+                            <div className="flex flex-wrap items-center gap-1">
+                              <StatusBadge
+                                tone={
+                                  line.entryKind === "unclassified"
+                                    ? "warn"
+                                    : line.labelSource === "manual"
+                                      ? "ok"
+                                      : "warn"
+                                }
+                                label={line.entryKind}
+                              />
+                              {line.splits.length > 0 ? (
+                                <span className="text-xs text-secondary-foreground">
+                                  Split ({line.splits.length})
+                                </span>
+                              ) : category ? (
+                                <span className="text-xs text-foreground">
+                                  {category.name}
+                                  {line.bucket && line.bucket !== "none" ? ` · ${line.bucket}` : ""}
+                                </span>
+                              ) : null}
+                              {line.decideLater ? (
+                                <StatusBadge tone="warn" label="decide later" />
+                              ) : null}
+                            </div>
+                          </td>
+                          <td className="text-right whitespace-nowrap">
+                            <div className="flex justify-end gap-2">
+                              <Button
+                                type="button"
+                                variant={isEditing ? "default" : "outline"}
+                                size="sm"
+                                aria-expanded={isEditing}
+                                onClick={() => openEditor(line)}
+                              >
+                                {isEditing ? "Close" : "Label"}
+                              </Button>
+                              {line.labelSource === "manual" ? (
+                                <Button
+                                  type="button"
+                                  variant="ghost"
+                                  size="sm"
+                                  onClick={() =>
+                                    clearLabelMutation.mutate({
+                                      accountId: line.accountId,
+                                      lineKey: line.lineKey,
+                                    })
+                                  }
+                                >
+                                  Clear
+                                </Button>
+                              ) : null}
+                            </div>
+                          </td>
+                        </tr>
+                        {isEditing && inlineEditorPanel ? (
+                          <tr className="bg-background">
+                            <td colSpan={7} className="p-3">
+                              {inlineEditorPanel}
+                            </td>
+                          </tr>
+                        ) : null}
+                      </Fragment>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+
+            {linesQuery.data?.nextCursor ? (
+              <div className="flex justify-center">
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => {
+                    setLoadedExtraPages(lines);
+                    setCursor(linesQuery.data!.nextCursor!);
+                  }}
+                >
+                  Load more lines
+                </Button>
+              </div>
+            ) : null}
+          </div>
+        )}
+      </section>
+    </div>
+  );
+}

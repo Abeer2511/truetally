@@ -1,0 +1,204 @@
+import { QueryClientProvider } from "@tanstack/react-query";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { MemoryRouter } from "react-router";
+import { describe, expect, it, vi } from "vitest";
+import { createAppQueryClient } from "@/app/App";
+import { AccountsPage } from "@/features/accounts/AccountsPage";
+import { HealthPage } from "./HealthPage";
+
+function jsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "Content-Type": "application/json" },
+  });
+}
+
+describe("HealthPage", () => {
+  it("renders components, runs backup now, downloads diagnostic bundle, and toggles external confirmation", async () => {
+    let copiedToExternal = false;
+    let backupTriggered = false;
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input instanceof Request ? input.url : String(input);
+      const method = (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase();
+
+      if (url.endsWith("/api/health") && method === "GET") {
+        return jsonResponse({
+          components: [
+            { name: "database", status: "ok", message: "Database connected.", fix: null },
+            {
+              name: "external_drive",
+              status: copiedToExternal ? "ok" : "warn",
+              message: copiedToExternal
+                ? "External backup copy confirmed within the last 30 days."
+                : "No backup has been confirmed copied to an external drive yet.",
+              fix: copiedToExternal ? null : "Copy to external drive and confirm.",
+            },
+          ],
+          lastImportAt: null,
+          lastBackupAt: "2026-12-08T06:00:00Z",
+          lastExternalCopyAt: copiedToExternal ? "2026-12-08T07:00:00Z" : null,
+          lastRestoreVerifiedAt: null,
+          failedJobs: 0,
+          appVersion: "0.1.0",
+        });
+      }
+
+      if (url.endsWith("/api/backups") && method === "GET") {
+        return jsonResponse([
+          {
+            id: 42,
+            reason: "manual",
+            status: "done",
+            startedAt: "2026-12-08T06:00:00Z",
+            finishedAt: "2026-12-08T06:00:05Z",
+            sizeBytes: 2048,
+            copiedToMirror: true,
+            copiedToExternal,
+            externalConfirmedAt: copiedToExternal ? "2026-12-08T07:00:00Z" : null,
+            restoreVerifiedAt: null,
+          },
+        ]);
+      }
+
+      if (url.endsWith("/api/backups") && method === "POST") {
+        backupTriggered = true;
+        return jsonResponse({ jobId: 99 }, 202);
+      }
+
+      if (url.endsWith("/api/backups/42") && method === "PATCH") {
+        const bodyText = typeof init?.body === "string" ? init.body : await (input as Request).text();
+        const parsed = JSON.parse(bodyText) as { copiedToExternal: boolean };
+        copiedToExternal = parsed.copiedToExternal;
+        return jsonResponse({
+          id: 42,
+          reason: "manual",
+          status: "done",
+          startedAt: "2026-12-08T06:00:00Z",
+          finishedAt: "2026-12-08T06:00:05Z",
+          sizeBytes: 2048,
+          copiedToMirror: true,
+          copiedToExternal,
+          externalConfirmedAt: copiedToExternal ? "2026-12-08T07:00:00Z" : null,
+          restoreVerifiedAt: null,
+        });
+      }
+
+      if (url.endsWith("/api/jobs") && method === "GET") {
+        return jsonResponse([]);
+      }
+
+      if (url.endsWith("/api/jobs/99") && method === "GET") {
+        return jsonResponse({
+          id: 99,
+          kind: "backup",
+          subjectId: null,
+          status: "done",
+          attempts: 1,
+          errorCode: null,
+          errorDetail: null,
+          startedAt: "2026-12-08T06:05:00Z",
+          finishedAt: "2026-12-08T06:05:02Z",
+        });
+      }
+
+      if (url.endsWith("/api/diagnostics/bundle") && method === "GET") {
+        return jsonResponse({
+          appVersion: "0.1.0",
+          generatedAt: "2026-12-08T07:10:00Z",
+          parsers: [],
+          jobs: [],
+          tableCounts: { accounts: 4 },
+          logLines: [],
+        });
+      }
+
+      throw new Error(`Unexpected request: ${method} ${url}`);
+    });
+
+    vi.stubGlobal("fetch", fetchMock);
+    const originalCreateObjectUrl = URL.createObjectURL;
+    const originalRevokeObjectUrl = URL.revokeObjectURL;
+    const createObjectUrlSpy = vi.fn(() => "blob:diagnostics");
+    const revokeObjectUrlSpy = vi.fn();
+    URL.createObjectURL = createObjectUrlSpy;
+    URL.revokeObjectURL = revokeObjectUrlSpy;
+    const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+
+    try {
+      render(
+        <QueryClientProvider client={createAppQueryClient()}>
+          <MemoryRouter>
+            <HealthPage />
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+
+      expect(await screen.findByText("Database connected.")).toBeInTheDocument();
+      expect(screen.getByText("External drive copy")).toBeInTheDocument();
+
+      // External drive confirmation checkbox
+      const checkbox = screen.getByLabelText(/Copied to external drive/i) as HTMLInputElement;
+      expect(checkbox.checked).toBe(false);
+      fireEvent.click(checkbox);
+      await waitFor(() => {
+        expect(screen.getByText("External backup copy confirmed within the last 30 days.")).toBeInTheDocument();
+      });
+
+      // Back up now
+      fireEvent.click(screen.getByRole("button", { name: "Back up now" }));
+      await waitFor(() => {
+        expect(backupTriggered).toBe(true);
+        expect(screen.getByText("Backup job #99 completed.")).toBeInTheDocument();
+      });
+
+      // Diagnostic bundle download
+      fireEvent.click(screen.getByRole("button", { name: "Download diagnostic bundle" }));
+      await waitFor(() => {
+        expect(createObjectUrlSpy).toHaveBeenCalledTimes(1);
+        expect(clickSpy).toHaveBeenCalledTimes(1);
+        expect(revokeObjectUrlSpy).toHaveBeenCalledWith("blob:diagnostics");
+      });
+    } finally {
+      URL.createObjectURL = originalCreateObjectUrl;
+      URL.revokeObjectURL = originalRevokeObjectUrl;
+    }
+  });
+
+  it("renders AccountsPage with Indian-grouped money", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        jsonResponse([
+          {
+            id: 1,
+            kind: "savings",
+            name: "SBI Savings (Dev)",
+            institution: "sbi",
+            maskedIdentifier: "1234",
+            currency: "INR",
+            openingDate: "2026-01-01",
+            openingBalance: "141250.00",
+            balance: "141250.00",
+            balanceAsOf: "2026-01-01",
+            isSpendingAccount: true,
+            statementDueDay: null,
+            coveredTo: null,
+            archived: false,
+          },
+        ]),
+      ),
+    );
+
+    render(
+      <QueryClientProvider client={createAppQueryClient()}>
+        <MemoryRouter>
+          <AccountsPage />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByText("SBI Savings (Dev)")).toBeInTheDocument();
+    expect(screen.getByText("₹1,41,250.00")).toBeInTheDocument();
+  });
+});

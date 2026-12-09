@@ -1,0 +1,234 @@
+import { QueryClientProvider } from "@tanstack/react-query";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { MemoryRouter } from "react-router";
+import { describe, expect, it, vi } from "vitest";
+import { createAppQueryClient } from "@/app/App";
+import { LinesPage } from "./LinesPage";
+
+function jsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "Content-Type": "application/json" },
+  });
+}
+
+describe("LinesPage", () => {
+  it("filters lines, labels a single line, saves splits, bulk labels, and clears a manual label", async () => {
+    const key1 = "1".repeat(64);
+    const key2 = "2".repeat(64);
+
+    let line1State = {
+      accountId: 10,
+      lineKey: key1,
+      postingDate: "2026-10-10",
+      amount: "1000.00",
+      direction: "D" as const,
+      reference: "1001",
+      description: "UPI/DR/1001/MART/Groceries",
+      runningBalance: "9000.00",
+      channel: "upi" as const,
+      upiKind: "P2M" as const,
+      counterpartyName: "MART",
+      counterpartyVpa: "mart@oksbi",
+      labelSource: "none" as "none" | "manual",
+      ruleId: null,
+      entryKind: "unclassified" as "unclassified" | "spend",
+      counterpartyId: null,
+      categoryId: null as number | null,
+      bucket: null as "need" | "want" | null,
+      note: null as string | null,
+      decideLater: false,
+      splits: [] as Array<{ categoryId: number | null; accountId: number | null; amount: string; bucket: string | null }>,
+      entryId: 501,
+      transferState: null,
+    };
+
+    const line2State = {
+      accountId: 10,
+      lineKey: key2,
+      postingDate: "2026-10-12",
+      amount: "450.00",
+      direction: "D" as const,
+      reference: "1002",
+      description: "UPI/DR/1002/CAFE/Lunch",
+      runningBalance: "8550.00",
+      channel: "upi" as const,
+      upiKind: "P2M" as const,
+      counterpartyName: "CAFE",
+      counterpartyVpa: "cafe@oksbi",
+      labelSource: "none" as "none" | "manual",
+      ruleId: null,
+      entryKind: "unclassified" as "unclassified" | "spend",
+      counterpartyId: null,
+      categoryId: null as number | null,
+      bucket: null as "need" | "want" | null,
+      note: null as string | null,
+      decideLater: false,
+      splits: [],
+      entryId: 502,
+      transferState: null,
+    };
+
+    let lastSetPayload: Record<string, unknown> | null = null;
+    let lastBulkPayload: Record<string, unknown> | null = null;
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input instanceof Request ? input.url : String(input);
+      const method = (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase();
+
+      if (url.includes("/api/accounts") && method === "GET") {
+        return jsonResponse([
+          {
+            id: 10,
+            kind: "savings",
+            name: "SBI Savings",
+            institution: "sbi",
+            maskedIdentifier: "5951",
+            currency: "INR",
+            openingDate: "2026-04-01",
+            openingBalance: "10000.00",
+            balance: "8550.00",
+            balanceAsOf: "2026-10-31",
+            coveredTo: "2026-10-31",
+            isSpendingAccount: true,
+            statementDueDay: null,
+            archived: false,
+          },
+          {
+            id: 14,
+            kind: "money_lent",
+            name: "Friend Split",
+            institution: "self",
+            maskedIdentifier: null,
+            currency: "INR",
+            openingDate: "2026-04-01",
+            openingBalance: "0.00",
+            balance: "0.00",
+            balanceAsOf: null,
+            coveredTo: null,
+            isSpendingAccount: false,
+            statementDueDay: null,
+            archived: false,
+          },
+        ]);
+      }
+
+      if (url.endsWith("/api/categories") && method === "GET") {
+        return jsonResponse([
+          { id: 11, kind: "expense", name: "Groceries", parentId: null, defaultBucket: "need", isSystem: false, archived: false },
+          { id: 22, kind: "expense", name: "Dining out", parentId: null, defaultBucket: "want", isSystem: false, archived: false },
+        ]);
+      }
+
+      if (url.includes("/api/lines?") && method === "GET") {
+        const items = url.includes("labelState=unlabelled")
+          ? [line1State, line2State].filter((l) => l.labelSource === "none")
+          : [line1State, line2State];
+        return jsonResponse({ items, nextCursor: null });
+      }
+
+      if (url.endsWith(`/api/lines/10/${key1}/label`) && method === "PUT") {
+        const bodyText = typeof init?.body === "string" ? init.body : await (input as Request).text();
+        const parsed = JSON.parse(bodyText) as Record<string, unknown>;
+        lastSetPayload = parsed;
+        line1State = {
+          ...line1State,
+          labelSource: "manual",
+          entryKind: "spend",
+          categoryId: (parsed.categoryId as number | null) ?? null,
+          bucket: (parsed.bucket as "need" | "want" | null) ?? null,
+          splits: (parsed.splits as typeof line1State.splits) ?? [],
+        };
+        return jsonResponse(line1State);
+      }
+
+      if (url.endsWith(`/api/lines/10/${key1}/label`) && method === "DELETE") {
+        line1State = {
+          ...line1State,
+          labelSource: "none",
+          entryKind: "unclassified",
+          categoryId: null,
+          bucket: null,
+          splits: [],
+        };
+        return jsonResponse(line1State);
+      }
+
+      if (url.endsWith("/api/labels/bulk") && method === "POST") {
+        const bodyText = typeof init?.body === "string" ? init.body : await (input as Request).text();
+        lastBulkPayload = JSON.parse(bodyText);
+        line2State.labelSource = "manual";
+        line2State.entryKind = "spend";
+        line2State.categoryId = 22;
+        return jsonResponse({ updated: 1 });
+      }
+
+      throw new Error(`Unexpected request: ${method} ${url}`);
+    });
+
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(
+      <QueryClientProvider client={createAppQueryClient()}>
+        <MemoryRouter>
+          <LinesPage />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByText("UPI/DR/1001/MART/Groceries")).toBeInTheDocument();
+    expect(screen.getByText("-₹1,000.00")).toBeInTheDocument();
+
+    // Open row 2's label editor inline directly below row 2, then close it.
+    const row2 = screen.getByText("UPI/DR/1002/CAFE/Lunch").closest("tr")!;
+    const labelButtons = screen.getAllByRole("button", { name: "Label" });
+    fireEvent.click(labelButtons[1]);
+
+    const editorRegion = screen.getByRole("region", { name: "Edit line label" });
+    expect(row2.nextElementSibling).toContainElement(editorRegion);
+
+    // Single-label Transfer lets user pick a Target account (e.g. money_lent) directly.
+    fireEvent.change(screen.getByLabelText("Entry kind"), { target: { value: "transfer" } });
+    fireEvent.change(screen.getByLabelText("Target account (optional)"), { target: { value: "14" } });
+    expect((screen.getByLabelText("Target account (optional)") as HTMLSelectElement).value).toBe("14");
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+
+    // Open row 1 inline -> switch to split -> verify sum enforcement + save splits.
+    fireEvent.click(screen.getAllByRole("button", { name: "Label" })[0]);
+
+    fireEvent.click(screen.getByRole("button", { name: "Split line" }));
+    const amount1 = screen.getByLabelText("Split 1 amount");
+    const amount2 = screen.getByLabelText("Split 2 amount");
+    const category2 = screen.getByLabelText("Split 2 category");
+
+    fireEvent.change(amount1, { target: { value: "600.00" } });
+    fireEvent.change(category2, { target: { value: "22" } });
+    fireEvent.change(amount2, { target: { value: "300.00" } });
+
+    expect(screen.getByRole("button", { name: "Save splits" })).toBeDisabled();
+
+    fireEvent.change(amount2, { target: { value: "400.00" } });
+    expect(screen.getByRole("button", { name: "Save splits" })).toBeEnabled();
+    fireEvent.click(screen.getByRole("button", { name: "Save splits" }));
+
+    await waitFor(() => {
+      expect(lastSetPayload).not.toBeNull();
+    });
+    expect(lastSetPayload!.splits).toHaveLength(2);
+    expect(await screen.findByText("Split (2)")).toBeInTheDocument();
+
+    // Select second line and apply bulk label.
+    const checkbox2 = screen.getByLabelText("Select line UPI/DR/1002/CAFE/Lunch");
+    fireEvent.click(checkbox2);
+    fireEvent.click(screen.getByRole("button", { name: "Apply to selected" }));
+    await waitFor(() => {
+      expect(lastBulkPayload).not.toBeNull();
+    });
+    expect(await screen.findByText("Updated 1 line(s).")).toBeInTheDocument();
+
+    // Clear manual label on line 1.
+    const clearButtons = screen.getAllByRole("button", { name: "Clear" });
+    fireEvent.click(clearButtons[0]);
+    expect(await screen.findByText(/Cleared manual label/)).toBeInTheDocument();
+  });
+});

@@ -1,0 +1,168 @@
+@import "tailwindcss";
+@import "./tokens.css";
+@import "@fontsource-variable/geist";
+
+/*
+ * Tailwind v4 theme locked strictly to tokens.css (D-112, S1-18).
+ * Default Tailwind color palettes, arbitrary spacing multipliers, extra font weights,
+ * shadows, and looping animations are cleared so components consume design-system tokens only.
+ */
+@theme inline {
+  --color-*: initial;
+  --color-transparent: transparent;
+  --color-current: currentColor;
+  --color-background: var(--background);
+  --color-card: var(--card);
+  --color-card-foreground: var(--foreground);
+  --color-surface-raised: var(--surface-raised);
+  --color-foreground: var(--foreground);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-border: var(--border);
+  --color-primary: var(--primary);
+  --color-primary-hover: var(--primary-hover);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-primary-soft: var(--primary-soft);
+  --color-positive: var(--positive);
+  --color-positive-soft: var(--positive-soft);
+  --color-warning: var(--warning);
+  --color-warning-soft: var(--warning-soft);
+  --color-destructive: var(--destructive);
+  --color-destructive-soft: var(--destructive-soft);
+  --color-info: var(--info);
+  --color-info-soft: var(--info-soft);
+  --color-backdrop: var(--backdrop);
+
+  /* Semantic aliases for shared UI primitives */
+  --color-secondary: var(--surface-raised);
+  --color-muted: var(--surface-raised);
+  --color-accent: var(--primary-soft);
+  --color-accent-foreground: var(--foreground);
+  --color-popover: var(--card);
+  --color-popover-foreground: var(--foreground);
+  --color-input: var(--border);
+  --color-ring: var(--primary);
+
+  /* Spacing restricted to the 4px-grid design tokens & named layout widths */
+  --spacing-*: initial;
+  --spacing-0: 0px;
+  --spacing-1: var(--space-1);
+  --spacing-2: var(--space-2);
+  --spacing-3: var(--space-3);
+  --spacing-4: var(--space-4);
+  --spacing-5: var(--space-5);
+  --spacing-6: var(--space-6);
+  --spacing-8: var(--space-8);
+  --spacing-10: var(--space-10);
+  --spacing-12: var(--space-12);
+  --spacing-16: var(--space-16);
+  --spacing-sidebar: var(--sidebar-width);
+  --spacing-topbar: var(--topbar-height);
+  --spacing-nav-row: var(--nav-row-height);
+  --spacing-table-row: var(--table-row-height);
+  --spacing-table-row-dense: var(--table-row-dense-height);
+  --spacing-icon-sm: var(--icon-sm);
+  --spacing-icon-md: var(--icon-md);
+  --spacing-icon-box: var(--icon-box);
+
+  --container-*: initial;
+  --container-page: var(--content-max-width);
+  --container-unlock: var(--unlock-panel-width);
+
+  /* Typography */
+  --font-*: initial;
+  --font-sans: var(--font-sans);
+  --font-heading: var(--font-sans);
+
+  --text-*: initial;
+  --text-xs: var(--text-meta);
+  --text-xs--line-height: 1.4;
+  --text-sm: var(--text-secondary);
+  --text-sm--line-height: 1.45;
+  --text-base: var(--text-body);
+  --text-base--line-height: 1.5;
+  --text-title: var(--text-title);
+  --text-title--line-height: 1.2;
+  --text-figure: var(--text-figure);
+  --text-figure--line-height: 1.15;
+
+  --font-weight-*: initial;
+  --font-weight-normal: var(--font-weight-regular);
+  --font-weight-medium: var(--font-weight-medium);
+  --font-weight-semibold: var(--font-weight-semibold);
+
+  /* Radii */
+  --radius-*: initial;
+  --radius-none: 0px;
+  --radius-sm: var(--radius-sm);
+  --radius-md: var(--radius-control);
+  --radius-lg: var(--radius-widget);
+  --radius-xl: var(--radius-panel);
+  --radius-full: 9999px;
+
+  /* No decorative shadows or looping animations */
+  --shadow-*: initial;
+  --inset-shadow-*: initial;
+  --drop-shadow-*: initial;
+  --text-shadow-*: initial;
+  --animate-*: initial;
+}
+
+@layer base {
+  * {
+    @apply border-border outline-primary/50;
+  }
+
+  html {
+    font-family: var(--font-sans);
+    background-color: var(--background);
+    color: var(--foreground);
+  }
+
+  body {
+    margin: 0;
+    background-color: var(--background);
+    color: var(--foreground);
+    font-size: var(--text-secondary);
+    font-weight: var(--font-weight-regular);
+    -webkit-font-smoothing: antialiased;
+  }
+}
+
+@keyframes tt-reveal {
+  from {
+    opacity: 0;
+    transform: translateY(var(--space-1));
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.tt-reveal {
+  animation: tt-reveal var(--duration-reveal) var(--ease-standard) both;
+}
+
+.tt-transition-action {
+  transition-property: color, background-color, border-color, opacity;
+  transition-duration: var(--duration-action);
+  transition-timing-function: var(--ease-standard);
+}
+
+.tt-transition-disclosure {
+  transition-property: opacity, transform;
+  transition-duration: var(--duration-disclosure);
+  transition-timing-function: var(--ease-standard);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tt-reveal {
+    animation: none;
+  }
+
+  .tt-transition-action,
+  .tt-transition-disclosure {
+    transition-duration: 0ms;
+  }
+}

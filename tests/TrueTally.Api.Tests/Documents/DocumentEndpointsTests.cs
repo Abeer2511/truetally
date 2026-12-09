@@ -1,0 +1,555 @@
+using System.Globalization;
+using System.Net;
+using System.Net.Http.Json;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Shouldly;
+using TrueTally.Api.Backups;
+using TrueTally.Api.Endpoints;
+using TrueTally.Api.Tests.Logging;
+using TrueTally.Api.Tests.TestSupport;
+using TrueTally.Core;
+using TrueTally.Data;
+using TrueTally.Data.Entities;
+using TrueTally.Jobs;
+using UglyToad.PdfPig.Content;
+using UglyToad.PdfPig.Core;
+using UglyToad.PdfPig.Fonts.Standard14Fonts;
+using UglyToad.PdfPig.Writer;
+
+namespace TrueTally.Api.Tests.Documents;
+
+public sealed class DocumentEndpointsTests
+{
+    [Fact]
+    public async Task Upload_same_file_twice_skips_duplicate_and_reserves_pre_import_backup_on_commit()
+    {
+        await using var dbOwner = new TemporaryLocalDbDatabase();
+        await dbOwner.InitializeAsync();
+
+        var clock = new FakeTimeProvider(new DateTimeOffset(2026, 12, 9, 10, 0, 0, TimeSpan.Zero));
+        await using var harness = await ApiTestHostHarness.StartAsync(
+            connectionString: dbOwner.ConnectionString,
+            timeProvider: clock);
+        await harness.UnlockAsync();
+
+        var accountId = await CreateSavingsAccountAsync(harness, "Primary SBI", "5951", "2026-09-01", "1000.00");
+
+        var pdfBytes = BuildSyntheticSbiPdf(
+            maskedAccount: "XXXXXXX5951",
+            opening: 1000.00m,
+            rows:
+            [
+                ("01-11-26", "UPI/DR/111222333444/ALICE/SBIN/alice@oksbi/Lunch", "-", 0m, 150.00m, 850.00m),
+                ("02-11-26", "ACHCr EMP998811 ACME LTD", "-", 500.00m, 0m, 1350.00m),
+            ],
+            closingDate: "30-11-26",
+            closing: 1350.00m);
+
+        // Upload 1 -> queued
+        var upload1 = await UploadSingleFileAsync(harness, "sbi-nov-secretname.pdf", pdfBytes);
+        upload1.Count.ShouldBe(1);
+        upload1[0].Outcome.ShouldBe("queued");
+        upload1[0].DocumentId.ShouldNotBeNull();
+        upload1[0].JobId.ShouldNotBeNull();
+
+        var jobRunner = harness.Services.GetRequiredService<JobRunner>();
+        (await jobRunner.ProcessNextPendingJobAsync()).ShouldBeTrue();
+
+        var docDto = await harness.Client.GetFromJsonAsync<DocumentDto>($"/api/documents/{upload1[0].DocumentId}");
+        docDto.ShouldNotBeNull();
+        docDto.Status.ShouldBe(DocumentStatuses.Parsed);
+        docDto.AccountId.ShouldBe(accountId);
+        docDto.ParserName.ShouldBe("sbi_statement");
+        docDto.ParserVersion.ShouldBe("1.0.0");
+
+        // Upload same file again -> duplicate_file, no extra document/content/job rows created.
+        var upload2 = await UploadSingleFileAsync(harness, "sbi-nov-copy.pdf", pdfBytes);
+        upload2.Count.ShouldBe(1);
+        upload2[0].Outcome.ShouldBe("duplicate_file");
+        upload2[0].DocumentId.ShouldBe(upload1[0].DocumentId);
+
+        var dbFactory = harness.Services.GetRequiredService<IDbContextFactory<TrueTallyDbContext>>();
+        await using (var db = await dbFactory.CreateDbContextAsync())
+        {
+            (await db.SourceDocuments.CountAsync()).ShouldBe(1);
+            (await db.SourceDocumentContents.CountAsync()).ShouldBe(1);
+            (await db.Jobs.CountAsync(j => j.Kind == JobKinds.ParseDocument)).ShouldBe(1);
+        }
+
+        var preview = await harness.Client.GetFromJsonAsync<ImportPreviewDto>($"/api/documents/{upload1[0].DocumentId}/preview");
+        preview.ShouldNotBeNull();
+        preview.AccountId.ShouldBe(accountId);
+        preview.TotalLines.ShouldBe(2);
+        preview.NewLines.ShouldBe(2);
+        preview.ExistingLines.ShouldBe(0);
+        preview.PossibleDuplicates.ShouldBeEmpty();
+        preview.Checks.ShouldAllBe(c => c.Passed);
+
+        // Commit -> pre_import backup taken first, 2 lines + 2 derived entries created.
+        using var commitResp = await harness.Client.PostAsJsonAsync(
+            $"/api/documents/{upload1[0].DocumentId}/commit",
+            new { });
+        commitResp.StatusCode.ShouldBe(HttpStatusCode.OK);
+        var commitResult = await commitResp.Content.ReadFromJsonAsync<ImportResultDto>();
+        commitResult.ShouldNotBeNull();
+        commitResult.Status.ShouldBe(DocumentStatuses.Committed);
+        commitResult.LinesAdded.ShouldBe(2);
+        commitResult.LinesAlreadyPresent.ShouldBe(0);
+
+        await using (var db = await dbFactory.CreateDbContextAsync())
+        {
+            (await db.BackupRuns.CountAsync(b => b.Reason == BackupReasons.PreImport && b.Status == BackupStatuses.Done)).ShouldBe(1);
+            (await db.StatementLines.CountAsync()).ShouldBe(2);
+            (await db.StatementPeriods.CountAsync()).ShouldBe(1);
+            (await db.Entries.CountAsync(e => e.Origin == EntryOrigins.Derived && e.Posted)).ShouldBe(2);
+        }
+
+        // Verify account balance reflects opening (1000) - 150 + 500 = 1350.00
+        var acct = await harness.Client.GetFromJsonAsync<AccountDto>($"/api/accounts/{accountId}");
+        acct.ShouldNotBeNull();
+        acct.Balance.ShouldBe("1350.00");
+        acct.CoveredTo.ShouldBe("2026-11-30");
+
+        // Double commit returns 409 already_committed
+        using var doubleCommit = await harness.Client.PostAsJsonAsync($"/api/documents/{upload1[0].DocumentId}/commit", new { });
+        doubleCommit.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+
+        LogScan.AssertClean(harness.LogSink);
+    }
+
+    [Fact]
+    public async Task Overlapping_statements_imported_in_either_order_yield_identical_ledger_and_preserve_shared_lines_on_undo_and_reimport()
+    {
+        var pdfEarly = BuildSyntheticSbiPdf(
+            maskedAccount: "XXXXXXX7788",
+            opening: 5000.00m,
+            rows:
+            [
+                ("01-11-26", "UPI/DR/100000000001/SHOP/HDFC/shop@okhdfc/ItemA", "-", 0m, 200.00m, 4800.00m),
+                ("10-11-26", "UPI/CR/100000000002/FRIEND/ICIC/friend@okicici/Shared", "-", 300.00m, 0m, 5100.00m),
+            ],
+            closingDate: "15-11-26",
+            closing: 5100.00m);
+
+        var pdfLate = BuildSyntheticSbiPdf(
+            maskedAccount: "XXXXXXX7788",
+            opening: 4800.00m,
+            rows:
+            [
+                ("10-11-26", "UPI/CR/100000000002/FRIEND/ICIC/friend@okicici/Shared", "-", 300.00m, 0m, 5100.00m),
+                ("20-11-26", "ACHDr MAN123 UTILITY CO", "-", 0m, 450.00m, 4650.00m),
+            ],
+            closingDate: "30-11-26",
+            closing: 4650.00m);
+
+        var stateOrderAB = await RunOverlappingImportScenarioAsync(firstPdf: pdfEarly, secondPdf: pdfLate, doUndoAndReimport: true);
+        var stateOrderBA = await RunOverlappingImportScenarioAsync(firstPdf: pdfLate, secondPdf: pdfEarly, doUndoAndReimport: false);
+
+        stateOrderAB.LineKeys.ShouldBe(stateOrderBA.LineKeys);
+        stateOrderAB.FinalBalance.ShouldBe(stateOrderBA.FinalBalance);
+        stateOrderAB.FinalBalance.ShouldBe("4650.00");
+        stateOrderAB.CoveredTo.ShouldBe("2026-11-30");
+        stateOrderBA.CoveredTo.ShouldBe("2026-11-30");
+    }
+
+    [Fact]
+    public async Task Password_protected_pdf_and_cfb_xlsx_are_refused_without_storing_anything()
+    {
+        await using var dbOwner = new TemporaryLocalDbDatabase();
+        await dbOwner.InitializeAsync();
+
+        await using var harness = await ApiTestHostHarness.StartAsync(connectionString: dbOwner.ConnectionString);
+        await harness.UnlockAsync();
+
+        var encryptedPdf = BuildMinimalEncryptedPdf();
+        var cfbBytes = BuildCfbSignatureBytes();
+
+        using var form = new MultipartFormDataContent();
+        form.Add(new ByteArrayContent(encryptedPdf), "files", "locked.pdf");
+        form.Add(new ByteArrayContent(cfbBytes), "files", "locked.xlsx");
+        form.Add(new ByteArrayContent(Encoding.UTF8.GetBytes("plain text")), "files", "notes.txt");
+
+        using var response = await harness.Client.PostAsync("/api/documents", form);
+        response.StatusCode.ShouldBe(HttpStatusCode.Accepted);
+
+        var results = await response.Content.ReadFromJsonAsync<List<UploadResultDto>>();
+        results.ShouldNotBeNull();
+        results.Count.ShouldBe(3);
+
+        results[0].Outcome.ShouldBe("password_protected");
+        results[0].DocumentId.ShouldBeNull();
+        results[0].JobId.ShouldBeNull();
+
+        results[1].Outcome.ShouldBe("password_protected");
+        results[1].DocumentId.ShouldBeNull();
+        results[1].JobId.ShouldBeNull();
+
+        results[2].Outcome.ShouldBe("unsupported");
+        results[2].DocumentId.ShouldBeNull();
+        results[2].JobId.ShouldBeNull();
+
+        var dbFactory = harness.Services.GetRequiredService<IDbContextFactory<TrueTallyDbContext>>();
+        await using var db = await dbFactory.CreateDbContextAsync();
+        (await db.SourceDocuments.CountAsync()).ShouldBe(0);
+        (await db.SourceDocumentContents.CountAsync()).ShouldBe(0);
+        (await db.Jobs.CountAsync()).ShouldBe(0);
+    }
+
+    [Fact]
+    public async Task Rejected_balance_check_sets_document_rejected_with_location_and_values()
+    {
+        await using var dbOwner = new TemporaryLocalDbDatabase();
+        await dbOwner.InitializeAsync();
+
+        await using var harness = await ApiTestHostHarness.StartAsync(connectionString: dbOwner.ConnectionString);
+        await harness.UnlockAsync();
+
+        // Row 2 has wrong balance (950.00 instead of 850.00)
+        var brokenPdf = BuildSyntheticSbiPdf(
+            maskedAccount: "XXXXXXX4455",
+            opening: 1000.00m,
+            rows:
+            [
+                ("01-11-26", "UPI/DR/111222333444/ALICE/SBIN/alice@oksbi/Lunch", "-", 0m, 50.00m, 950.00m),
+                ("02-11-26", "UPI/DR/222333444555/BOB/HDFC/bob@okhdfc/Dinner", "-", 0m, 100.00m, 999.00m),
+            ],
+            closingDate: "30-11-26",
+            closing: 850.00m);
+
+        var upload = await UploadSingleFileAsync(harness, "broken-sbi.pdf", brokenPdf);
+        upload[0].Outcome.ShouldBe("queued");
+
+        var docId = upload[0].DocumentId!.Value;
+        var jobRunner = harness.Services.GetRequiredService<JobRunner>();
+        (await jobRunner.ProcessNextPendingJobAsync()).ShouldBeTrue();
+
+        var doc = await harness.Client.GetFromJsonAsync<DocumentDto>($"/api/documents/{docId}");
+        doc.ShouldNotBeNull();
+        doc.Status.ShouldBe(DocumentStatuses.Rejected);
+        doc.RejectCode.ShouldBe("balance_check_failed");
+        doc.RejectDetail.ShouldNotBeNull();
+        doc.RejectDetail.ShouldContain("running_balance at page 1, row 2");
+        doc.RejectDetail.ShouldContain("expected 850.00");
+        doc.RejectDetail.ShouldContain("found 999.00");
+
+        using var previewResp = await harness.Client.GetAsync($"/api/documents/{docId}/preview");
+        previewResp.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+        using var problemJson = JsonDocument.Parse(await previewResp.Content.ReadAsStringAsync());
+        problemJson.RootElement.GetProperty("code").GetString().ShouldBe("balance_check_failed");
+        problemJson.RootElement.GetProperty("check").GetString().ShouldBe("running_balance");
+        problemJson.RootElement.GetProperty("location").GetString().ShouldBe("page 1, row 2");
+        problemJson.RootElement.GetProperty("expected").GetString().ShouldBe("850.00");
+        problemJson.RootElement.GetProperty("found").GetString().ShouldBe("999.00");
+
+        LogScan.AssertClean(harness.LogSink);
+    }
+
+    [Fact]
+    public async Task Possible_duplicate_detection_and_skip_decision_work_across_statements()
+    {
+        await using var dbOwner = new TemporaryLocalDbDatabase();
+        await dbOwner.InitializeAsync();
+
+        await using var harness = await ApiTestHostHarness.StartAsync(connectionString: dbOwner.ConnectionString);
+        await harness.UnlockAsync();
+
+        var accountId = await CreateSavingsAccountAsync(harness, "Dup Test SBI", "6611", "2026-10-01", "1000.00");
+
+        // Statement 1 commits a 100.00 debit on 10-11-26 with ref 111000111000.
+        var s1 = BuildSyntheticSbiPdf(
+            "XXXXXXX6611",
+            1000.00m,
+            [("10-11-26", "UPI/DR/111000111000/CAFE/SBIN/cafe@oksbi/Coffee", "-", 0m, 100.00m, 900.00m)],
+            "15-11-26",
+            900.00m);
+
+        var u1 = await UploadSingleFileAsync(harness, "s1.pdf", s1);
+        var runner = harness.Services.GetRequiredService<JobRunner>();
+        await runner.ProcessNextPendingJobAsync();
+        (await harness.Client.PostAsJsonAsync($"/api/documents/{u1[0].DocumentId}/commit", new { })).StatusCode.ShouldBe(HttpStatusCode.OK);
+
+        // Statement 2 has same amount/direction within ±1 day (11-11-26) with DIFFERENT key/ref -> flagged as possibleDuplicate.
+        var s2 = BuildSyntheticSbiPdf(
+            "XXXXXXX6611",
+            900.00m,
+            [
+                ("11-11-26", "UPI/DR/999000999000/CAFE/SBIN/cafe@oksbi/Coffee", "-", 0m, 100.00m, 800.00m),
+                ("12-11-26", "UPI/DR/888000888000/STORE/HDFC/store@okhdfc/Food", "-", 0m, 50.00m, 750.00m),
+            ],
+            "30-11-26",
+            750.00m);
+
+        var u2 = await UploadSingleFileAsync(harness, "s2.pdf", s2);
+        await runner.ProcessNextPendingJobAsync();
+
+        var preview = await harness.Client.GetFromJsonAsync<ImportPreviewDto>($"/api/documents/{u2[0].DocumentId}/preview");
+        preview.ShouldNotBeNull();
+        preview.PossibleDuplicates.Count.ShouldBe(1);
+        preview.PossibleDuplicates[0].LineIndex.ShouldBe(0);
+        preview.PossibleDuplicates[0].Matches.Count.ShouldBe(1);
+        preview.PossibleDuplicates[0].Matches[0].Reference.ShouldBe("111000111000");
+
+        // Skip lineIndex 0, keep lineIndex 1
+        using var commitResp = await harness.Client.PostAsJsonAsync(
+            $"/api/documents/{u2[0].DocumentId}/commit",
+            new
+            {
+                accountId,
+                duplicateDecisions = new[] { new { lineIndex = 0, decision = "skip" } },
+            });
+        commitResp.StatusCode.ShouldBe(HttpStatusCode.OK);
+        var commitRes = await commitResp.Content.ReadFromJsonAsync<ImportResultDto>();
+        commitRes.ShouldNotBeNull();
+        commitRes.LinesAdded.ShouldBe(1);
+    }
+
+    private sealed record OverlapScenarioOutcome(List<string> LineKeys, string FinalBalance, string? CoveredTo);
+
+    private static async Task<OverlapScenarioOutcome> RunOverlappingImportScenarioAsync(
+        byte[] firstPdf,
+        byte[] secondPdf,
+        bool doUndoAndReimport)
+    {
+        await using var dbOwner = new TemporaryLocalDbDatabase();
+        await dbOwner.InitializeAsync();
+
+        var clock = new FakeTimeProvider(new DateTimeOffset(2026, 12, 9, 12, 0, 0, TimeSpan.Zero));
+        await using var harness = await ApiTestHostHarness.StartAsync(
+            connectionString: dbOwner.ConnectionString,
+            timeProvider: clock);
+        await harness.UnlockAsync();
+
+        var accountId = await CreateSavingsAccountAsync(harness, "Overlap SBI", "7788", "2026-10-01", "5000.00");
+        var runner = harness.Services.GetRequiredService<JobRunner>();
+
+        var u1 = await UploadSingleFileAsync(harness, "part1.pdf", firstPdf);
+        await runner.ProcessNextPendingJobAsync();
+        (await harness.Client.PostAsJsonAsync($"/api/documents/{u1[0].DocumentId}/commit", new { })).StatusCode.ShouldBe(HttpStatusCode.OK);
+
+        var u2 = await UploadSingleFileAsync(harness, "part2.pdf", secondPdf);
+        await runner.ProcessNextPendingJobAsync();
+        var commit2 = await harness.Client.PostAsJsonAsync($"/api/documents/{u2[0].DocumentId}/commit", new { });
+        commit2.StatusCode.ShouldBe(HttpStatusCode.OK);
+        var commit2Res = await commit2.Content.ReadFromJsonAsync<ImportResultDto>();
+        commit2Res!.LinesAdded.ShouldBe(1);
+        commit2Res.LinesAlreadyPresent.ShouldBe(1);
+
+        var dbFactory = harness.Services.GetRequiredService<IDbContextFactory<TrueTallyDbContext>>();
+        if (doUndoAndReimport)
+        {
+            // Attach a label to the shared line and verify it survives undo + re-import (D-053).
+            string sharedLineKey;
+            await using (var db = await dbFactory.CreateDbContextAsync())
+            {
+                sharedLineKey = await db.StatementLines
+                    .AsNoTracking()
+                    .Where(l => l.Reference == "100000000002")
+                    .Select(static l => l.LineKey)
+                    .SingleAsync();
+
+                db.Labels.Add(new LabelEntity
+                {
+                    AccountId = accountId,
+                    LineKey = sharedLineKey,
+                    EntryKind = EntryKinds.Transfer,
+                    Note = "Keep across undo",
+                    DecideLater = false,
+                    Source = LabelSources.Manual,
+                    CreatedAt = clock.GetUtcNow(),
+                    UpdatedAt = clock.GetUtcNow(),
+                });
+                await db.SaveChangesAsync();
+            }
+
+            using var undoResp = await harness.Client.PostAsync($"/api/documents/{u1[0].DocumentId}/undo", content: null);
+            undoResp.StatusCode.ShouldBe(HttpStatusCode.OK);
+            var undoRes = await undoResp.Content.ReadFromJsonAsync<ImportResultDto>();
+            undoRes.ShouldNotBeNull();
+            undoRes.Status.ShouldBe(DocumentStatuses.Undone);
+            undoRes.LinesRemoved.ShouldBe(1); // Only the unshared line is removed; shared line remains.
+
+            await using (var db = await dbFactory.CreateDbContextAsync())
+            {
+                (await db.StatementLines.CountAsync()).ShouldBe(2);
+                (await db.Labels.CountAsync(l => l.LineKey == sharedLineKey)).ShouldBe(1);
+            }
+
+            // Re-upload firstPdf and commit again
+            var reupload = await UploadSingleFileAsync(harness, "part1-reimport.pdf", firstPdf);
+            reupload[0].Outcome.ShouldBe("queued");
+            reupload[0].DocumentId.ShouldBe(u1[0].DocumentId);
+            await runner.ProcessNextPendingJobAsync();
+
+            var recommit = await harness.Client.PostAsJsonAsync($"/api/documents/{u1[0].DocumentId}/commit", new { });
+            recommit.StatusCode.ShouldBe(HttpStatusCode.OK);
+            var recommitRes = await recommit.Content.ReadFromJsonAsync<ImportResultDto>();
+            recommitRes!.LinesAdded.ShouldBe(1);
+            recommitRes.LinesAlreadyPresent.ShouldBe(1);
+        }
+
+        List<string> lineKeys;
+        await using (var db = await dbFactory.CreateDbContextAsync())
+        {
+            lineKeys = await db.StatementLines
+                .AsNoTracking()
+                .OrderBy(static l => l.PostingDate)
+                .ThenBy(static l => l.LineKey)
+                .Select(static l => l.LineKey)
+                .ToListAsync();
+        }
+
+        var acct = await harness.Client.GetFromJsonAsync<AccountDto>($"/api/accounts/{accountId}");
+        acct.ShouldNotBeNull();
+        return new OverlapScenarioOutcome(lineKeys, acct.Balance, acct.CoveredTo);
+    }
+
+    private static async Task<int> CreateSavingsAccountAsync(
+        ApiTestHostHarness harness,
+        string name,
+        string maskedLast4,
+        string openingDate,
+        string openingBalance)
+    {
+        using var resp = await harness.Client.PostAsJsonAsync("/api/accounts", new
+        {
+            kind = AccountKinds.Savings,
+            name,
+            institution = Institutions.Sbi,
+            maskedIdentifier = maskedLast4,
+            openingDate,
+            openingBalance,
+        });
+        resp.StatusCode.ShouldBe(HttpStatusCode.Created);
+        var dto = await resp.Content.ReadFromJsonAsync<AccountDto>();
+        return dto!.Id;
+    }
+
+    private static async Task<List<UploadResultDto>> UploadSingleFileAsync(
+        ApiTestHostHarness harness,
+        string fileName,
+        byte[] bytes)
+    {
+        using var form = new MultipartFormDataContent();
+        form.Add(new ByteArrayContent(bytes), "files", fileName);
+        using var response = await harness.Client.PostAsync("/api/documents", form);
+        response.StatusCode.ShouldBe(HttpStatusCode.Accepted);
+        return (await response.Content.ReadFromJsonAsync<List<UploadResultDto>>())!;
+    }
+
+    public static byte[] BuildSyntheticSbiPdf(
+        string maskedAccount,
+        decimal opening,
+        IReadOnlyList<(string Date, string Narration, string RefNo, decimal Credit, decimal Debit, decimal Balance)> rows,
+        string closingDate,
+        decimal closing)
+    {
+        using var builder = new PdfDocumentBuilder();
+        var font = builder.AddStandard14Font(Standard14Font.Helvetica);
+        var p1 = builder.AddPage(PageSize.A4);
+
+        p1.AddText("TRANSACTION DETAILS", 10, new PdfPoint(10, 760), font);
+        p1.AddText("SAVING ACCOUNT", 10, new PdfPoint(15, 745), font);
+        p1.AddText(maskedAccount, 10, new PdfPoint(15, 730), font);
+        p1.AddText("TRANSACTION OVERVIEW", 10, new PdfPoint(10, 715), font);
+
+        AddRow(p1, font, 700, "Date", "Transaction Reference", "Ref.No./Chq.No.", "Credit", "Debit", "Balance");
+        var openDate = rows.Count > 0 ? rows[0].Date : closingDate;
+        p1.AddText(
+            $"Your Opening Balance on {openDate}: {opening.ToString("0.00", CultureInfo.InvariantCulture)}",
+            8,
+            new PdfPoint(12, 685),
+            font);
+
+        var y = 665.0;
+        foreach (var r in rows)
+        {
+            var cStr = r.Credit > 0 ? r.Credit.ToString("0.00", CultureInfo.InvariantCulture) : "0";
+            var dStr = r.Debit > 0 ? r.Debit.ToString("0.00", CultureInfo.InvariantCulture) : "0";
+            AddRow(
+                p1,
+                font,
+                y,
+                r.Date,
+                r.Narration,
+                r.RefNo,
+                cStr,
+                dStr,
+                r.Balance.ToString("0.00", CultureInfo.InvariantCulture));
+            y -= 20.0;
+        }
+
+        p1.AddText(
+            $"Your Closing Balance on {closingDate}: {closing.ToString("0.00", CultureInfo.InvariantCulture)}",
+            8,
+            new PdfPoint(12, y - 5),
+            font);
+
+        return builder.Build();
+    }
+
+    private static void AddRow(
+        PdfPageBuilder page,
+        PdfDocumentBuilder.AddedFont font,
+        double y,
+        string date,
+        string narration,
+        string refNo,
+        string credit,
+        string debit,
+        string balance)
+    {
+        page.AddText(date, 9, new PdfPoint(19, y), font);
+        page.AddText(narration, 9, new PdfPoint(62, y), font);
+        page.AddText(refNo, 9, new PdfPoint(295, y), font);
+        page.AddText(credit, 9, new PdfPoint(405, y), font);
+        page.AddText(debit, 9, new PdfPoint(465, y), font);
+        page.AddText(balance, 9, new PdfPoint(520, y), font);
+    }
+
+    private static byte[] BuildMinimalEncryptedPdf()
+    {
+        var sb = new StringBuilder();
+        sb.Append("%PDF-1.4\n");
+        var offsets = new List<int>();
+
+        void AddObj(string body)
+        {
+            offsets.Add(Encoding.ASCII.GetByteCount(sb.ToString()));
+            sb.Append(body);
+        }
+
+        AddObj("1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n");
+        AddObj("2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n");
+        AddObj("3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] >>\nendobj\n");
+        AddObj("4 0 obj\n<< /Filter /Standard /V 2 /R 3 /Length 128 /P -4 /O <00112233445566778899AABBCCDDEEFF00112233445566778899AABBCCDDEEFF> /U <00112233445566778899AABBCCDDEEFF00112233445566778899AABBCCDDEEFF> >>\nendobj\n");
+
+        var xrefOffset = Encoding.ASCII.GetByteCount(sb.ToString());
+        sb.Append("xref\n0 5\n0000000000 65535 f \n");
+        foreach (var off in offsets)
+        {
+            sb.Append(off.ToString("D10", CultureInfo.InvariantCulture)).Append(" 00000 n \n");
+        }
+
+        sb.Append("trailer\n<< /Size 5 /Root 1 0 R /Encrypt 4 0 R /ID [<0123456789ABCDEF0123456789ABCDEF> <0123456789ABCDEF0123456789ABCDEF>] >>\n");
+        sb.Append("startxref\n").Append(xrefOffset).Append("\n%%EOF\n");
+        return Encoding.ASCII.GetBytes(sb.ToString());
+    }
+
+    private static byte[] BuildCfbSignatureBytes()
+    {
+        var bytes = new byte[512];
+        bytes[0] = 0xD0;
+        bytes[1] = 0xCF;
+        bytes[2] = 0x11;
+        bytes[3] = 0xE0;
+        bytes[4] = 0xA1;
+        bytes[5] = 0xB1;
+        bytes[6] = 0x1A;
+        bytes[7] = 0xE1;
+        return bytes;
+    }
+}
