@@ -346,13 +346,11 @@ Goal: everything the monthly session needs, so stage 5's checkpoint can start on
 Before starting, the agent expands this outline into tasks: first the openapi.yaml additions, then the stage-4 migration from `docs/schema.md`.
 
 1. **LLM gateway** (D-038, D-039, D-084, D-085):
-   - pseudonymiser with the identity list;
-   - pre-send scanner;
+   - text-only payload preparation (private paid OpenAI org API, no mandatory pseudonymiser or pre-send blocking scanner);
    - `store:false` checked at the HTTP level;
    - token pre-check and the per-document limit;
-   - `llm_calls` log;
-   - the $2 monthly cap with no override;
-   - no retry on 429 `insufficient_quota`.
+   - `llm_calls` cost tracking and optional soft warning (no hard monthly cap/refusal lock);
+   - no automatic retry on 429 `insufficient_quota`.
 2. **Card statements, one issuer at a time:** Axis (both cards), then SBI Card, then ICICI. Each uses LLM extraction plus code checks: totals, previous balance, payments, and the closing balance. He supplies fixtures the same way as for bank statements.
 3. **Payslip** as one compound entry that clears Salary clearing. Then **Form 16**, the **EPF passbook** and the **PPF statement**.
 4. **CDSL CAS** through the `casparser` bridge (architecture §4.7), from a password-free copy (D-042). First, he checks that casparser reads a browser-saved CAS. The casparser runner is the only class added to the egress-guard allowlist for `Process`, and the task text must say so (D-043).
@@ -367,6 +365,15 @@ Before starting, the agent expands this outline into tasks: first the openapi.ya
 ## Stage 5: Checkpoint (him)
 
 Two consecutive months closed through the monthly session, judged by the D-091 criteria. Only fixes are allowed in this stage; the agent takes only tasks he files as `S5-FIX-nn`. A failed month restarts the count.
+
+## Stage 5B: Bank-agnostic PDF onboarding & layout-diff diagnosis (outline)
+
+Scheduled right after the Stage 5 checkpoint before Stage 6 polish (`D-070`, `D-090`, detailed in `concepts_brief.md`).
+
+- Keep SBI (`S2-05`) and Axis (`S3-03`) as custom hand-written C# parsers.
+- Add a bounded deterministic layout-recipe interpreter + in-app wizard for additional text-layer bank PDFs (allowing custom bank names and sharing generic C# UPI/NEFT/IMPS narration splitters).
+- Try local math/geometry first, then fall back to `LlmGateway` (private OpenAI org API) both when onboarding a new layout and when an existing bank layout breaks slightly—proposing a recipe fix in the UI or giving a safe structural diff summary for the coding agent.
+- Start new bank recipes as `provisional` (transactions usable immediately to label and close Month 1) and promote to `confirmed` once a second continuous statement reconciles cleanly.
 
 ## Stage 6: Design system on real data (outline)
 

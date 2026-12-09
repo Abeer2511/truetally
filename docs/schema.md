@@ -428,38 +428,20 @@ The monthly session timer (D-080).
 | Column | Type | Notes |
 |---|---|---|
 | id | bigint identity PK | |
-| purpose | varchar(30) not null | `extract_card`, `extract_payslip`, … later `advise` |
+| purpose | varchar(30) not null | `extract_card`, `extract_payslip`, `onboard_bank`, `diff_bank`, … later `advise` |
 | document_id | int null | |
 | model_requested / model_returned | varchar(40) | |
 | prompt_version / schema_version | varchar(20) | |
 | input_tokens / output_tokens | int | |
 | cost_usd | decimal(10,6) not null | |
 | latency_ms | int | |
-| outcome | varchar(16) not null | `ok`, `invalid_json`, `refused_cap`, `refused_size`, `blocked_scanner`, `http_error` |
+| outcome | varchar(16) not null | `ok`, `invalid_json`, `refused_size`, `http_error` |
 | attempt | tinyint not null | 1 or 2 |
-| redactions_identity / redactions_placeholder | int | counts only |
 | at | datetimeoffset(3) not null | |
 
 No prompt or response text is stored.
 
-### `identity_terms`
-The identity list for pseudonymising (D-038).
-
-| Column | Type | Notes |
-|---|---|---|
-| id | int identity PK | |
-| kind | varchar(12) | `name`, `pan`, `account`, `card`, `address`, `phone`, `email`, `employer`, `dependant` |
-| protected_value | varbinary(1024) | DPAPI; one printed variant per row |
-| placeholder | varchar(20) | e.g. `[OWNER_NAME]` |
-
-### `pseudonyms`
-Stable placeholders for other people (D-038).
-
-| Column | Type | Notes |
-|---|---|---|
-| id | int identity PK | |
-| value_hash | binary(32) unique | HMAC-SHA256 of the normalised value with a DPAPI-protected key |
-| placeholder | varchar(20) | e.g. `[PERSON_014]`, `[VPA_031]` |
+*(Unbuilt `identity_terms`, `pseudonyms`, and mandatory redaction counters were removed per the 2026-12-10 `D-038` / `D-084` updates.)*
 
 ### `extraction_reviews`
 The manual review queue for LLM extraction (D-073).
@@ -469,7 +451,7 @@ The manual review queue for LLM extraction (D-073).
 | id | int identity PK | |
 | document_id | int FK source_documents | |
 | llm_call_id | bigint null FK llm_calls | |
-| extracted_json | nvarchar(max) | after de-pseudonymising; real data |
+| extracted_json | nvarchar(max) | extracted payload; real data |
 | failed_check | varchar(60) null | e.g. `card_closing_balance` |
 | failed_detail | nvarchar(400) null | check, place and both values (RFC Nits) |
 | state | varchar(10) | `open`, `fixed`, `discarded` |

@@ -19,7 +19,7 @@ flowchart LR
     Py["Python + casparser\n(stage 4)"]
   end
   Ext["External backup drive"]
-  OpenAI["OpenAI API\n(stage 4, pseudonymised text)"]
+  OpenAI["OpenAI API\n(stage 4+, private org key, store: false)"]
 
   Browser -- "HTTP + cookie" --> App
   Agent -. "blocked: no passphrase" .-> App
@@ -58,7 +58,7 @@ truetally/
     TrueTally.Core/         domain: ledger, classification, deriver, checks (no I/O)
     TrueTally.Data/         EF Core DbContext, migrations, SQL triggers
     TrueTally.Importers/    PDF word reading, bank parsers, narration splitter, xlsx readers
-    TrueTally.Llm/          gateway, pseudonymiser, scanner, cap (stage 4)
+    TrueTally.Llm/          gateway, cost tracking (stage 4+)
     TrueTally.Jobs/         BackgroundService, job handlers
     TrueTally.Security/     DPAPI, data key, backup encryption, recovery key, unlock passphrase
   tools/
@@ -173,19 +173,17 @@ Turns each statement line into one entry (D-055), in `Core` with a thin `Data` a
 - Pairing never changes spending totals; it only moves money out of a clearing account when confirmed, through re-derive.
 
 ### 4.6 LLM extraction (stage 4)
-All calls go through `LlmGateway`, the only class allowed to hold an OpenAI client. Its public methods are tasks, not chat: `ExtractCardStatement`, `ExtractPayslip`, `ExtractForm16`, `ExtractEpfPassbook`, `ExtractPpfStatement`.
+All calls go through `LlmGateway`, the only class allowed to hold an OpenAI client. Its public methods are tasks, not chat: `ExtractCardStatement`, `ExtractPayslip`, `ExtractForm16`, `ExtractEpfPassbook`, `ExtractPpfStatement` (plus post-Stage 5 bank recipe onboarding and layout-diff diagnosis fallback under D-070).
 
 Order of a call:
-1. Hash check: an already-imported file never reaches the gateway.
+1. Hash check: an already-imported file never reaches the gateway (except explicit user-triggered re-onboarding/diff diagnosis).
 2. Size pre-check: page count and token estimate. Over `llm.max_input_tokens_per_doc` → refused (`refused_size`).
-3. Cap check: this calendar month's `llm_calls.cost_usd` plus the estimate must stay under `llm.monthly_cap_usd` → else `refused_cap` (D-084). At 80% the UI shows a warning.
-4. Text: PdfPig words in reading order, one line per visual row, the whole document in one call (RFC Major D).
-5. Pseudonymise: identity list by exact match (case and whitespace insensitive); then other people's VPAs, phone numbers and names in narrations get stable placeholders (D-038).
-6. Pre-send scanner: PAN `[A-Z]{5}[0-9]{4}[A-Z]`, 10-digit phone starting 6–9, 9–18-digit account numbers, 16-digit cards, emails. Any hit → `blocked_scanner`, nothing sent.
-7. Call with `store: false`, a JSON schema response format, the prompt version and the schema version. Log a `llm_calls` row (no text).
-8. Invalid JSON → one retry on the same model. HTTP 429 `insufficient_quota` → never retried.
-9. De-pseudonymise locally, then run the code checks for the document type (RFC Major D). Pass → preview as for banks. Fail → `extraction_reviews` with the failing check, the source page next to editable rows, re-checked after each edit.
-10. Tests replay recorded responses; no test calls the API.
+3. Cost tracking: record monthly spend in `llm_calls` for UI visibility and optional soft warnings; no hard monthly block (`D-084`).
+4. Text: PdfPig words in reading order, one line per visual row, the whole document in one call (RFC Major D). Text only, never page images (`D-038`).
+5. Call with `store: false`, a JSON schema response format, the prompt version and the schema version. Log a `llm_calls` row (no prompt/response text).
+6. Invalid JSON → one automatic retry on the same model (`D-073`). HTTP 429 `insufficient_quota` → never retried automatically.
+7. Run the deterministic code checks for the document type (RFC Major D). Pass → preview as for banks. Fail → `extraction_reviews` with the failing check, the source page next to editable rows, re-checked after each edit.
+8. Tests replay recorded responses; no test calls the API.
 
 ### 4.7 CAS through casparser (stage 4)
 - `tools/casparser-bridge/parse_cas.py` reads `{ "path": ... }` as JSON on stdin, calls `casparser.read_cas_pdf` with an empty password (the CAS is password-free, D-042), and writes JSON to stdout. The service writes the bytes from `source_document_contents` to a temp file under `C:\TrueTally\data\tmp\` and deletes it afterwards. This runner is the only code allowed to start a process (D-043).
@@ -262,7 +260,7 @@ Tasks never print secrets or data values, and they log like the service does (§
 | Data (LocalDB) | posting trigger rejects unbalanced entries; posted postings cannot change; statement lines cannot update; derived entry replace works only with session context; migration from previous version keeps row counts and totals | `TrueTally.Data.Tests` |
 | Importers | each parser against scrubbed fixtures: row count, opening, closing, every running balance, keys, occurrence on repeated rows | `TrueTally.Importers.Tests` |
 | API | contract test against `openapi.yaml` (every path, method, status and schema property); unlock and lock; Host filter; `no-store`; log scan; egress guard (D-043); CSP header | `TrueTally.Api.Tests` |
-| LLM (stage 4) | pseudonymiser, scanner, cap, `store:false` in the captured HTTP body, replayed responses through code checks | `TrueTally.Llm.Tests` |
+| LLM (stage 4) | cost tracking, `store:false` in the captured HTTP body, replayed responses through code checks | `TrueTally.Llm.Tests` |
 | Web | components with Vitest; type check with `tsc --noEmit` | `web/` |
 
 **Database for tests:** each test class creates a LocalDB database `tt_test_<guid>`, applies migrations, and drops it afterwards. A guard in the test base refuses any connection string whose server is not `(localdb)\…`.

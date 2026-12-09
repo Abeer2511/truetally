@@ -58,7 +58,7 @@ Real financial data lives in a Windows service under the `truetally-svc` account
 
 - Stack and versions are fixed (`docs/decisions.md` §2). No new package unless the task names it; pin any you add. Never upgrade a package unless the task says so.
 - `TrueTally.Core` references nothing but the BCL. Only `TrueTally.Data` touches the database.
-- No LLM call anywhere except through the stage-4 gateway. Bank statements are parsed in code only (D-070).
+- No LLM call anywhere except through the stage-4 gateway. Runtime bank statement parsing stays deterministic in code (SBI/Axis parsers or saved layout recipes); the gateway is used only for Stage 4 extraction, Stage 8 advice, and post-Stage 5 onboarding or layout-diff fallback (D-070).
 - Frontend components use tokens from `web/src/styles/tokens.css` only, never raw colours or pixel values. Before stage 6, build functional screens, not polished ones (D-092).
 - Comment only where the code needs explaining.
 - Tests cover the behaviour the task adds, including its failure cases. Use LocalDB for data tests and a fake clock for anything time-based.
@@ -73,6 +73,11 @@ Real financial data lives in a Windows service under the `truetally-svc` account
 5. Stop. Do not start the next task in the same turn unless he asks.
 
 Git: he commits. Do not commit, push, rebase, reset or create branches unless he asks in that message.
+
+## Communication style (owner preference)
+
+- Explain updates, decisions, doubts, and questions in plain, simple English with concrete real-world examples whenever helpful. Avoid unnecessary code jargon unless the owner asks for technical detail.
+- When the owner needs to choose between options, summarize only what they need to decide and ask **one question/decision at a time**, waiting for their answer before moving to the next.
 
 ## Commands
 
