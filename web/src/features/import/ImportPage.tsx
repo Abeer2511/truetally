@@ -1,6 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertCircle, CheckCircle2, FileUp, RotateCcw, Upload } from "lucide-react";
+import { Link } from "react-router";
 import {
   ApiError,
   commitImport,
@@ -623,6 +624,15 @@ export function ImportPage() {
                       </option>
                     ))}
                   </select>
+                  {importableAccounts.length === 0 ? (
+                    <p className="text-xs text-warning">
+                      No personal accounts found yet.{" "}
+                      <Link to="/accounts" className="text-primary underline">
+                        Add an account on Accounts
+                      </Link>{" "}
+                      first.
+                    </p>
+                  ) : null}
                 </div>
 
                 <Button

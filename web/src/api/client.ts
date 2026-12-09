@@ -11,6 +11,8 @@ export type BackupRunPatch = components["schemas"]["BackupRunPatch"];
 export type Job = components["schemas"]["Job"];
 export type JobRef = components["schemas"]["JobRef"];
 export type Account = components["schemas"]["Account"];
+export type AccountInput = components["schemas"]["AccountInput"];
+export type AccountPatch = components["schemas"]["AccountPatch"];
 export type Category = components["schemas"]["Category"];
 export type DocumentItem = components["schemas"]["Document"];
 export type UploadResult = components["schemas"]["UploadResult"];
@@ -209,6 +211,19 @@ export async function retryJob(jobId: number): Promise<JobRef> {
 export async function fetchAccounts(includeArchived = false): Promise<Account[]> {
   const result = await api.GET("/api/accounts", {
     params: { query: { includeArchived } },
+  });
+  return unwrap(result);
+}
+
+export async function createAccount(body: AccountInput): Promise<Account> {
+  const result = await api.POST("/api/accounts", { body });
+  return unwrap(result);
+}
+
+export async function updateAccount(accountId: number, body: AccountPatch): Promise<Account> {
+  const result = await api.PATCH("/api/accounts/{accountId}", {
+    params: { path: { accountId } },
+    body,
   });
   return unwrap(result);
 }
