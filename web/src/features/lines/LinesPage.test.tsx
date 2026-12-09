@@ -179,9 +179,22 @@ describe("LinesPage", () => {
     expect(await screen.findByText("UPI/DR/1001/MART/Groceries")).toBeInTheDocument();
     expect(screen.getByText("-₹1,000.00")).toBeInTheDocument();
 
-    // Open single-line editor -> switch to split -> verify sum enforcement + save splits.
+    // Open row 2's label editor inline directly below row 2, then close it.
+    const row2 = screen.getByText("UPI/DR/1002/CAFE/Lunch").closest("tr")!;
     const labelButtons = screen.getAllByRole("button", { name: "Label" });
-    fireEvent.click(labelButtons[0]);
+    fireEvent.click(labelButtons[1]);
+
+    const editorRegion = screen.getByRole("region", { name: "Edit line label" });
+    expect(row2.nextElementSibling).toContainElement(editorRegion);
+
+    // Single-label Transfer lets user pick a Target account (e.g. money_lent) directly.
+    fireEvent.change(screen.getByLabelText("Entry kind"), { target: { value: "transfer" } });
+    fireEvent.change(screen.getByLabelText("Target account (optional)"), { target: { value: "14" } });
+    expect((screen.getByLabelText("Target account (optional)") as HTMLSelectElement).value).toBe("14");
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+
+    // Open row 1 inline -> switch to split -> verify sum enforcement + save splits.
+    fireEvent.click(screen.getAllByRole("button", { name: "Label" })[0]);
 
     fireEvent.click(screen.getByRole("button", { name: "Split line" }));
     const amount1 = screen.getByLabelText("Split 1 amount");

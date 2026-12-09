@@ -285,6 +285,8 @@ Goal: he imports real SBI statements and sees a need/want spending chart, within
 
 Goal: everything the monthly session needs, so stage 5's checkpoint can start once stage 4 is done.
 
+> **Carry-over note from `dev` branch (interpersonal loans & splits):** Before starting **S3-01**, **S3-06**, and **S3-10**, read `git show dev:Readme.md`, `git show dev:apps/web/src/pages/LoansPage.tsx`, and `git show dev:apps/web/src/components/loans/LoanLinkModal.tsx`. Incorporate per-counterparty loan/advance balances ("who owes what"), **`matched_amount`** on `transfer_links` (so one split bill/loan settles partially across multiple months/accounts), and an **Open Loans / Counterparty Balances** view without distorting income or spending.
+
 - [ ] **S3-01 Stage 3 schema migration.** Owner: agent. Depends: S2-08.
   - `month_closes`, `coverage_exemptions` and `import_sessions` from `docs/schema.md`.
 
@@ -369,6 +371,8 @@ Two consecutive months closed through the monthly session, judged by the D-091 c
 ## Stage 6: Design system on real data (outline)
 
 Apply `docs/design-system.md` across every screen, using real data. This is the only stage where visual polish is the goal. It includes the mascot as a static image. He reviews each screen.
+
+> **Carry-over note from `dev` branch (dashboard widgets & chart polish):** When planning Stage 6, inspect `git show dev:Readme.md` and `git show dev:apps/web/src/components/dashboard/` + `pages/TransactionsPage.tsx` (`HeroNetPosition`, `CashFlowChart`, `OpenLoansCard`, `RecentTransactions`, sorting/filtering UX). Adapt that executive widget diversity, card hierarchy, and richer `@visx` chart styling onto the light-only palette and tokens of `docs/design-system.md` (`D-110`, `D-111`, `D-113`, `D-114`).
 
 ## Stage 7: Monitors (outline)
 

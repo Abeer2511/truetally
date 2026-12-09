@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { Fragment, useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertCircle, CheckCircle2, Plus, Scissors, Trash2 } from "lucide-react";
 import {
@@ -92,6 +92,7 @@ export function LinesPage() {
   const [editorMode, setEditorMode] = useState<"single" | "split">("single");
   const [editEntryKind, setEditEntryKind] = useState<EditorEntryKind>("spend");
   const [editCategoryId, setEditCategoryId] = useState<number | "">("");
+  const [editTargetAccountId, setEditTargetAccountId] = useState<number | "">("");
   const [editBucket, setEditBucket] = useState<"" | "need" | "want">("");
   const [editNote, setEditNote] = useState("");
   const [editDecideLater, setEditDecideLater] = useState(false);
@@ -201,14 +202,27 @@ export function LinesPage() {
   );
 
   function openEditor(line: LineItem, initialMode?: "single" | "split") {
+    if (editingLine && lineRefId(editingLine) === lineRefId(line) && initialMode === undefined) {
+      setEditingLine(null);
+      return;
+    }
+
     const kind = defaultEntryKindForLine(line);
-    const hasSplits = line.splits.length > 0;
-    const mode = initialMode ?? (hasSplits ? "split" : "single");
+    const hasSingleAccountTransferSplit =
+      (kind === "transfer" || kind === "investment") &&
+      line.splits.length === 1 &&
+      line.splits[0].accountId !== null;
+    const hasMultiSplit =
+      line.splits.length > 1 || (line.splits.length === 1 && !hasSingleAccountTransferSplit);
+    const mode = initialMode ?? (hasMultiSplit ? "split" : "single");
 
     setEditingLine(line);
     setEditorMode(mode);
     setEditEntryKind(kind);
     setEditCategoryId(line.categoryId ?? defaultCategoryIdForKind(categories, kind));
+    setEditTargetAccountId(
+      hasSingleAccountTransferSplit ? (line.splits[0].accountId ?? "") : "",
+    );
     setEditBucket(
       line.bucket === "need" || line.bucket === "want" ? line.bucket : "",
     );
@@ -216,7 +230,7 @@ export function LinesPage() {
     setEditDecideLater(line.decideLater);
     setActionError(null);
 
-    if (hasSplits) {
+    if (line.splits.length > 0) {
       setSplitRows(
         line.splits.map((s, idx) => ({
           key: `split-${idx}`,
@@ -355,6 +369,29 @@ export function LinesPage() {
       return;
     }
 
+    const isAccountTargetKind =
+      editEntryKind === "transfer" || editEntryKind === "investment";
+    if (isAccountTargetKind && typeof editTargetAccountId === "number") {
+      saveLabelMutation.mutate({
+        accountId: editingLine.accountId,
+        lineKey: editingLine.lineKey,
+        input: {
+          entryKind: editEntryKind,
+          note: editNote.trim() || null,
+          decideLater: editDecideLater,
+          splits: [
+            {
+              categoryId: null,
+              accountId: editTargetAccountId,
+              amount: editingLine.amount,
+              bucket: null,
+            },
+          ],
+        },
+      });
+      return;
+    }
+
     const needsCategory =
       editEntryKind === "spend" || editEntryKind === "income" || editEntryKind === "refund";
     const selectedCategory =
@@ -414,6 +451,395 @@ export function LinesPage() {
       },
     });
   }
+
+  const inlineEditorPanel = editingLine ? (
+    <div
+      role="region"
+      aria-label="Edit line label"
+      className="rounded-md border border-primary bg-surface-raised p-4"
+    >
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h2 className="text-sm font-medium text-foreground">
+            {editingLine.description}
+          </h2>
+          <p className="mt-0.5 text-xs text-muted-foreground tabular-nums">
+            {formatDateOnly(editingLine.postingDate)} ·{" "}
+            {accountById.get(editingLine.accountId)?.name ?? `Account #${editingLine.accountId}`} ·{" "}
+            {editingLine.direction === "D" ? "-" : "+"}
+            {formatInr(editingLine.amount)}
+          </p>
+        </div>
+
+        <div className="flex gap-2">
+          <Button
+            type="button"
+            size="sm"
+            variant={editorMode === "single" ? "default" : "outline"}
+            onClick={() => setEditorMode("single")}
+          >
+            Single label
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant={editorMode === "split" ? "default" : "outline"}
+            onClick={() => setEditorMode("split")}
+          >
+            <Scissors className="h-icon-sm w-icon-sm" aria-hidden="true" />
+            Split line
+          </Button>
+        </div>
+      </div>
+
+      <div className="mt-4 flex flex-col gap-4">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+          <div className="flex flex-col gap-1">
+            <label htmlFor="edit-entry-kind" className="text-xs font-medium text-secondary-foreground">
+              Entry kind
+            </label>
+            <select
+              id="edit-entry-kind"
+              value={editEntryKind}
+              onChange={(event) => {
+                const nextKind = event.target.value as EditorEntryKind;
+                setEditEntryKind(nextKind);
+                setEditCategoryId(defaultCategoryIdForKind(categories, nextKind));
+                if (nextKind !== "transfer" && nextKind !== "investment") {
+                  setEditTargetAccountId("");
+                }
+              }}
+              className="h-nav-row rounded-md border border-input bg-card px-3 text-sm text-foreground"
+            >
+              <option value="spend">Spend</option>
+              <option value="income">Income</option>
+              <option value="refund">Refund</option>
+              <option value="transfer">Transfer</option>
+              <option value="card_payment">Card payment</option>
+              <option value="investment">Investment</option>
+              <option value="unclassified">Unclassified</option>
+            </select>
+          </div>
+
+          {editorMode === "single" && editCategories.length > 0 ? (
+            <div className="flex flex-col gap-1">
+              <label htmlFor="edit-category" className="text-xs font-medium text-secondary-foreground">
+                Category
+              </label>
+              <select
+                id="edit-category"
+                value={editCategoryId}
+                onChange={(event) =>
+                  setEditCategoryId(event.target.value ? Number(event.target.value) : "")
+                }
+                className="h-nav-row rounded-md border border-input bg-card px-3 text-sm text-foreground"
+              >
+                <option value="">Select category...</option>
+                {editCategories.map((cat) => (
+                  <option key={cat.id} value={cat.id}>
+                    {cat.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          ) : null}
+
+          {editorMode === "single" &&
+          (editEntryKind === "transfer" || editEntryKind === "investment") ? (
+            <div className="flex flex-col gap-1">
+              <label htmlFor="edit-target-account" className="text-xs font-medium text-secondary-foreground">
+                Target account (optional)
+              </label>
+              <select
+                id="edit-target-account"
+                value={editTargetAccountId}
+                onChange={(event) =>
+                  setEditTargetAccountId(event.target.value ? Number(event.target.value) : "")
+                }
+                className="h-nav-row rounded-md border border-input bg-card px-3 text-sm text-foreground"
+              >
+                <option value="">Transfers in transit (default)</option>
+                {transferTargetAccounts
+                  .filter((acc) => acc.id !== editingLine.accountId)
+                  .map((acc) => (
+                    <option key={acc.id} value={acc.id}>
+                      {acc.name} ({acc.kind})
+                    </option>
+                  ))}
+              </select>
+            </div>
+          ) : null}
+
+          {editorMode === "single" &&
+          (editEntryKind === "spend" || editEntryKind === "refund") &&
+          typeof editCategoryId === "number" &&
+          categoryById.get(editCategoryId)?.kind === "expense" ? (
+            <div className="flex flex-col gap-1">
+              <label htmlFor="edit-bucket" className="text-xs font-medium text-secondary-foreground">
+                Bucket
+              </label>
+              <select
+                id="edit-bucket"
+                value={editBucket}
+                onChange={(event) => setEditBucket(event.target.value as "" | "need" | "want")}
+                className="h-nav-row rounded-md border border-input bg-card px-3 text-sm text-foreground"
+              >
+                <option value="">
+                  Category default ({categoryById.get(editCategoryId)?.defaultBucket})
+                </option>
+                <option value="need">Need</option>
+                <option value="want">Want</option>
+              </select>
+            </div>
+          ) : null}
+        </div>
+
+        {editorMode === "split" ? (
+          <div className="flex flex-col gap-3 rounded-md border border-border bg-card p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-medium text-foreground">
+                Split rows (line total: {formatInr(editingLine.amount)})
+              </span>
+              <Button
+                type="button"
+                size="xs"
+                variant="outline"
+                onClick={() => {
+                  const nextAmount =
+                    splitSummary && parsePaise(splitSummary.remaining) > 0n
+                      ? splitSummary.remaining
+                      : "0.00";
+                  setSplitRows((prev) => [
+                    ...prev,
+                    {
+                      key: `split-${Date.now()}-${prev.length}`,
+                      targetType: "category",
+                      categoryId: defaultCategoryIdForKind(categories, editEntryKind),
+                      accountId: "",
+                      amount: nextAmount,
+                      bucket: "",
+                    },
+                  ]);
+                }}
+              >
+                <Plus className="h-icon-sm w-icon-sm" aria-hidden="true" />
+                Add split row
+              </Button>
+            </div>
+
+            {splitRows.map((row, idx) => (
+              <div key={row.key} className="grid grid-cols-1 gap-2 sm:grid-cols-5">
+                <select
+                  aria-label={`Split ${idx + 1} target type`}
+                  value={row.targetType}
+                  onChange={(event) => {
+                    const targetType = event.target.value as "category" | "account";
+                    setSplitRows((prev) =>
+                      prev.map((r) =>
+                        r.key === row.key
+                          ? {
+                              ...r,
+                              targetType,
+                              categoryId:
+                                targetType === "category"
+                                  ? defaultCategoryIdForKind(categories, editEntryKind)
+                                  : "",
+                              accountId:
+                                targetType === "account"
+                                  ? (editEntryKind === "spend"
+                                      ? moneyLentAccounts[0]?.id
+                                      : transferTargetAccounts[0]?.id) ?? ""
+                                  : "",
+                            }
+                          : r,
+                      ),
+                    );
+                  }}
+                  className="h-8 rounded-md border border-input bg-card px-2 text-xs text-foreground"
+                >
+                  <option value="category">Category</option>
+                  <option value="account">Account</option>
+                </select>
+
+                {row.targetType === "category" ? (
+                  <select
+                    aria-label={`Split ${idx + 1} category`}
+                    value={row.categoryId}
+                    onChange={(event) => {
+                      const categoryId = event.target.value ? Number(event.target.value) : "";
+                      setSplitRows((prev) =>
+                        prev.map((r) => (r.key === row.key ? { ...r, categoryId } : r)),
+                      );
+                    }}
+                    className="h-8 rounded-md border border-input bg-card px-2 text-xs text-foreground sm:col-span-2"
+                  >
+                    <option value="">Select category...</option>
+                    {editCategories.map((cat) => (
+                      <option key={cat.id} value={cat.id}>
+                        {cat.name}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <select
+                    aria-label={`Split ${idx + 1} account`}
+                    value={row.accountId}
+                    onChange={(event) => {
+                      const accountId = event.target.value ? Number(event.target.value) : "";
+                      setSplitRows((prev) =>
+                        prev.map((r) => (r.key === row.key ? { ...r, accountId } : r)),
+                      );
+                    }}
+                    className="h-8 rounded-md border border-input bg-card px-2 text-xs text-foreground sm:col-span-2"
+                  >
+                    <option value="">Select account...</option>
+                    {(editEntryKind === "spend" ? moneyLentAccounts : transferTargetAccounts).map(
+                      (acc) => (
+                        <option key={acc.id} value={acc.id}>
+                          {acc.name} ({acc.kind})
+                        </option>
+                      ),
+                    )}
+                  </select>
+                )}
+
+                <input
+                  aria-label={`Split ${idx + 1} amount`}
+                  type="text"
+                  inputMode="decimal"
+                  value={row.amount}
+                  onChange={(event) => {
+                    const amount = event.target.value;
+                    setSplitRows((prev) =>
+                      prev.map((r) => (r.key === row.key ? { ...r, amount } : r)),
+                    );
+                  }}
+                  className="h-8 rounded-md border border-input bg-card px-2 text-xs text-foreground tabular-nums"
+                />
+
+                <div className="flex items-center justify-between gap-1">
+                  <select
+                    aria-label={`Split ${idx + 1} bucket`}
+                    value={row.bucket}
+                    disabled={row.targetType !== "category"}
+                    onChange={(event) => {
+                      const bucket = event.target.value as "" | "need" | "want";
+                      setSplitRows((prev) =>
+                        prev.map((r) => (r.key === row.key ? { ...r, bucket } : r)),
+                      );
+                    }}
+                    className="h-8 w-full rounded-md border border-input bg-card px-2 text-xs text-foreground disabled:opacity-50"
+                  >
+                    <option value="">Default</option>
+                    <option value="need">Need</option>
+                    <option value="want">Want</option>
+                  </select>
+
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="ghost"
+                    aria-label={`Remove split ${idx + 1}`}
+                    disabled={splitRows.length <= 1}
+                    onClick={() =>
+                      setSplitRows((prev) => prev.filter((r) => r.key !== row.key))
+                    }
+                  >
+                    <Trash2 className="h-icon-sm w-icon-sm" aria-hidden="true" />
+                  </Button>
+                </div>
+              </div>
+            ))}
+
+            {splitSummary ? (
+              <p
+                className={cn(
+                  "text-xs font-medium tabular-nums",
+                  splitSummary.matchesExact ? "text-positive" : "text-destructive",
+                )}
+              >
+                Allocated {formatInr(splitSummary.allocated)} of {formatInr(editingLine.amount)} ·
+                Remaining{" "}
+                {isValidMoneyString(splitSummary.remaining)
+                  ? formatInr(splitSummary.remaining)
+                  : formatPaise(0n)}
+                {!splitSummary.matchesExact
+                  ? " (splits must sum exactly to the line amount)"
+                  : ""}
+              </p>
+            ) : null}
+          </div>
+        ) : null}
+
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <div className="flex flex-col gap-1">
+            <label htmlFor="edit-note" className="text-xs font-medium text-secondary-foreground">
+              Note (optional)
+            </label>
+            <input
+              id="edit-note"
+              type="text"
+              maxLength={400}
+              value={editNote}
+              onChange={(event) => setEditNote(event.target.value)}
+              className="h-nav-row rounded-md border border-input bg-card px-3 text-sm text-foreground"
+            />
+          </div>
+
+          <label className="flex items-center gap-2 self-end pb-2 text-sm text-foreground">
+            <input
+              type="checkbox"
+              checked={editDecideLater}
+              onChange={(event) => setEditDecideLater(event.target.checked)}
+            />
+            Decide later
+          </label>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-3">
+          <div className="flex gap-2">
+            {editorMode === "single" ? (
+              <Button
+                type="button"
+                disabled={saveLabelMutation.isPending}
+                onClick={handleSaveSingle}
+              >
+                {saveLabelMutation.isPending ? "Saving..." : "Save label"}
+              </Button>
+            ) : (
+              <Button
+                type="button"
+                disabled={saveLabelMutation.isPending || !(splitSummary?.matchesExact ?? false)}
+                onClick={handleSaveSplits}
+              >
+                {saveLabelMutation.isPending ? "Saving..." : "Save splits"}
+              </Button>
+            )}
+
+            <Button type="button" variant="outline" onClick={() => setEditingLine(null)}>
+              Cancel
+            </Button>
+          </div>
+
+          {editingLine.labelSource === "manual" ? (
+            <Button
+              type="button"
+              variant="ghost"
+              disabled={clearLabelMutation.isPending}
+              onClick={() =>
+                clearLabelMutation.mutate({
+                  accountId: editingLine.accountId,
+                  lineKey: editingLine.lineKey,
+                })
+              }
+            >
+              Clear manual label
+            </Button>
+          ) : null}
+        </div>
+      </div>
+    </div>
+  ) : null;
 
   const allVisibleSelected =
     lines.length > 0 && lines.every((l) => selectedRefs.has(lineRefId(l)));
@@ -656,365 +1082,6 @@ export function LinesPage() {
         </section>
       ) : null}
 
-      {editingLine ? (
-        <section
-          aria-label="Edit line label"
-          className="rounded-lg border border-primary bg-card p-5"
-        >
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div>
-              <h2 className="text-base font-medium text-foreground">
-                {editingLine.description}
-              </h2>
-              <p className="mt-1 text-xs text-muted-foreground tabular-nums">
-                {formatDateOnly(editingLine.postingDate)} ·{" "}
-                {accountById.get(editingLine.accountId)?.name ?? `Account #${editingLine.accountId}`} ·{" "}
-                {editingLine.direction === "D" ? "-" : "+"}
-                {formatInr(editingLine.amount)}
-              </p>
-            </div>
-
-            <div className="flex gap-2">
-              <Button
-                type="button"
-                size="sm"
-                variant={editorMode === "single" ? "default" : "outline"}
-                onClick={() => setEditorMode("single")}
-              >
-                Single label
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                variant={editorMode === "split" ? "default" : "outline"}
-                onClick={() => setEditorMode("split")}
-              >
-                <Scissors className="h-icon-sm w-icon-sm" aria-hidden="true" />
-                Split line
-              </Button>
-            </div>
-          </div>
-
-          <div className="mt-4 flex flex-col gap-4">
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-              <div className="flex flex-col gap-1">
-                <label htmlFor="edit-entry-kind" className="text-xs font-medium text-secondary-foreground">
-                  Entry kind
-                </label>
-                <select
-                  id="edit-entry-kind"
-                  value={editEntryKind}
-                  onChange={(event) => {
-                    const nextKind = event.target.value as EditorEntryKind;
-                    setEditEntryKind(nextKind);
-                    setEditCategoryId(defaultCategoryIdForKind(categories, nextKind));
-                  }}
-                  className="h-nav-row rounded-md border border-input bg-card px-3 text-sm text-foreground"
-                >
-                  <option value="spend">Spend</option>
-                  <option value="income">Income</option>
-                  <option value="refund">Refund</option>
-                  <option value="transfer">Transfer</option>
-                  <option value="card_payment">Card payment</option>
-                  <option value="investment">Investment</option>
-                  <option value="unclassified">Unclassified</option>
-                </select>
-              </div>
-
-              {editorMode === "single" && editCategories.length > 0 ? (
-                <div className="flex flex-col gap-1">
-                  <label htmlFor="edit-category" className="text-xs font-medium text-secondary-foreground">
-                    Category
-                  </label>
-                  <select
-                    id="edit-category"
-                    value={editCategoryId}
-                    onChange={(event) =>
-                      setEditCategoryId(event.target.value ? Number(event.target.value) : "")
-                    }
-                    className="h-nav-row rounded-md border border-input bg-card px-3 text-sm text-foreground"
-                  >
-                    <option value="">Select category...</option>
-                    {editCategories.map((cat) => (
-                      <option key={cat.id} value={cat.id}>
-                        {cat.name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              ) : null}
-
-              {editorMode === "single" &&
-              (editEntryKind === "spend" || editEntryKind === "refund") &&
-              typeof editCategoryId === "number" &&
-              categoryById.get(editCategoryId)?.kind === "expense" ? (
-                <div className="flex flex-col gap-1">
-                  <label htmlFor="edit-bucket" className="text-xs font-medium text-secondary-foreground">
-                    Bucket
-                  </label>
-                  <select
-                    id="edit-bucket"
-                    value={editBucket}
-                    onChange={(event) => setEditBucket(event.target.value as "" | "need" | "want")}
-                    className="h-nav-row rounded-md border border-input bg-card px-3 text-sm text-foreground"
-                  >
-                    <option value="">
-                      Category default ({categoryById.get(editCategoryId)?.defaultBucket})
-                    </option>
-                    <option value="need">Need</option>
-                    <option value="want">Want</option>
-                  </select>
-                </div>
-              ) : null}
-            </div>
-
-            {editorMode === "split" ? (
-              <div className="flex flex-col gap-3 rounded-md border border-border bg-background p-4">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="text-xs font-medium text-foreground">
-                    Split rows (line total: {formatInr(editingLine.amount)})
-                  </span>
-                  <Button
-                    type="button"
-                    size="xs"
-                    variant="outline"
-                    onClick={() => {
-                      const nextAmount =
-                        splitSummary && parsePaise(splitSummary.remaining) > 0n
-                          ? splitSummary.remaining
-                          : "0.00";
-                      setSplitRows((prev) => [
-                        ...prev,
-                        {
-                          key: `split-${Date.now()}-${prev.length}`,
-                          targetType: "category",
-                          categoryId: defaultCategoryIdForKind(categories, editEntryKind),
-                          accountId: "",
-                          amount: nextAmount,
-                          bucket: "",
-                        },
-                      ]);
-                    }}
-                  >
-                    <Plus className="h-icon-sm w-icon-sm" aria-hidden="true" />
-                    Add split row
-                  </Button>
-                </div>
-
-                {splitRows.map((row, idx) => (
-                  <div key={row.key} className="grid grid-cols-1 gap-2 sm:grid-cols-5">
-                    <select
-                      aria-label={`Split ${idx + 1} target type`}
-                      value={row.targetType}
-                      onChange={(event) => {
-                        const targetType = event.target.value as "category" | "account";
-                        setSplitRows((prev) =>
-                          prev.map((r) =>
-                            r.key === row.key
-                              ? {
-                                  ...r,
-                                  targetType,
-                                  categoryId:
-                                    targetType === "category"
-                                      ? defaultCategoryIdForKind(categories, editEntryKind)
-                                      : "",
-                                  accountId:
-                                    targetType === "account"
-                                      ? (editEntryKind === "spend"
-                                          ? moneyLentAccounts[0]?.id
-                                          : transferTargetAccounts[0]?.id) ?? ""
-                                      : "",
-                                }
-                              : r,
-                          ),
-                        );
-                      }}
-                      className="h-8 rounded-md border border-input bg-card px-2 text-xs text-foreground"
-                    >
-                      <option value="category">Category</option>
-                      <option value="account">Account</option>
-                    </select>
-
-                    {row.targetType === "category" ? (
-                      <select
-                        aria-label={`Split ${idx + 1} category`}
-                        value={row.categoryId}
-                        onChange={(event) => {
-                          const categoryId = event.target.value ? Number(event.target.value) : "";
-                          setSplitRows((prev) =>
-                            prev.map((r) => (r.key === row.key ? { ...r, categoryId } : r)),
-                          );
-                        }}
-                        className="h-8 rounded-md border border-input bg-card px-2 text-xs text-foreground sm:col-span-2"
-                      >
-                        <option value="">Select category...</option>
-                        {editCategories.map((cat) => (
-                          <option key={cat.id} value={cat.id}>
-                            {cat.name}
-                          </option>
-                        ))}
-                      </select>
-                    ) : (
-                      <select
-                        aria-label={`Split ${idx + 1} account`}
-                        value={row.accountId}
-                        onChange={(event) => {
-                          const accountId = event.target.value ? Number(event.target.value) : "";
-                          setSplitRows((prev) =>
-                            prev.map((r) => (r.key === row.key ? { ...r, accountId } : r)),
-                          );
-                        }}
-                        className="h-8 rounded-md border border-input bg-card px-2 text-xs text-foreground sm:col-span-2"
-                      >
-                        <option value="">Select account...</option>
-                        {(editEntryKind === "spend" ? moneyLentAccounts : transferTargetAccounts).map(
-                          (acc) => (
-                            <option key={acc.id} value={acc.id}>
-                              {acc.name} ({acc.kind})
-                            </option>
-                          ),
-                        )}
-                      </select>
-                    )}
-
-                    <input
-                      aria-label={`Split ${idx + 1} amount`}
-                      type="text"
-                      inputMode="decimal"
-                      value={row.amount}
-                      onChange={(event) => {
-                        const amount = event.target.value;
-                        setSplitRows((prev) =>
-                          prev.map((r) => (r.key === row.key ? { ...r, amount } : r)),
-                        );
-                      }}
-                      className="h-8 rounded-md border border-input bg-card px-2 text-xs text-foreground tabular-nums"
-                    />
-
-                    <div className="flex items-center justify-between gap-1">
-                      <select
-                        aria-label={`Split ${idx + 1} bucket`}
-                        value={row.bucket}
-                        disabled={row.targetType !== "category"}
-                        onChange={(event) => {
-                          const bucket = event.target.value as "" | "need" | "want";
-                          setSplitRows((prev) =>
-                            prev.map((r) => (r.key === row.key ? { ...r, bucket } : r)),
-                          );
-                        }}
-                        className="h-8 w-full rounded-md border border-input bg-card px-2 text-xs text-foreground disabled:opacity-50"
-                      >
-                        <option value="">Default</option>
-                        <option value="need">Need</option>
-                        <option value="want">Want</option>
-                      </select>
-
-                      <Button
-                        type="button"
-                        size="xs"
-                        variant="ghost"
-                        aria-label={`Remove split ${idx + 1}`}
-                        disabled={splitRows.length <= 1}
-                        onClick={() =>
-                          setSplitRows((prev) => prev.filter((r) => r.key !== row.key))
-                        }
-                      >
-                        <Trash2 className="h-icon-sm w-icon-sm" aria-hidden="true" />
-                      </Button>
-                    </div>
-                  </div>
-                ))}
-
-                {splitSummary ? (
-                  <p
-                    className={cn(
-                      "text-xs font-medium tabular-nums",
-                      splitSummary.matchesExact ? "text-positive" : "text-destructive",
-                    )}
-                  >
-                    Allocated {formatInr(splitSummary.allocated)} of {formatInr(editingLine.amount)} ·
-                    Remaining{" "}
-                    {isValidMoneyString(splitSummary.remaining)
-                      ? formatInr(splitSummary.remaining)
-                      : formatPaise(0n)}
-                    {!splitSummary.matchesExact
-                      ? " (splits must sum exactly to the line amount)"
-                      : ""}
-                  </p>
-                ) : null}
-              </div>
-            ) : null}
-
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <div className="flex flex-col gap-1">
-                <label htmlFor="edit-note" className="text-xs font-medium text-secondary-foreground">
-                  Note (optional)
-                </label>
-                <input
-                  id="edit-note"
-                  type="text"
-                  maxLength={400}
-                  value={editNote}
-                  onChange={(event) => setEditNote(event.target.value)}
-                  className="h-nav-row rounded-md border border-input bg-card px-3 text-sm text-foreground"
-                />
-              </div>
-
-              <label className="flex items-center gap-2 self-end pb-2 text-sm text-foreground">
-                <input
-                  type="checkbox"
-                  checked={editDecideLater}
-                  onChange={(event) => setEditDecideLater(event.target.checked)}
-                />
-                Decide later
-              </label>
-            </div>
-
-            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-3">
-              <div className="flex gap-2">
-                {editorMode === "single" ? (
-                  <Button
-                    type="button"
-                    disabled={saveLabelMutation.isPending}
-                    onClick={handleSaveSingle}
-                  >
-                    {saveLabelMutation.isPending ? "Saving..." : "Save label"}
-                  </Button>
-                ) : (
-                  <Button
-                    type="button"
-                    disabled={saveLabelMutation.isPending || !(splitSummary?.matchesExact ?? false)}
-                    onClick={handleSaveSplits}
-                  >
-                    {saveLabelMutation.isPending ? "Saving..." : "Save splits"}
-                  </Button>
-                )}
-
-                <Button type="button" variant="outline" onClick={() => setEditingLine(null)}>
-                  Cancel
-                </Button>
-              </div>
-
-              {editingLine.labelSource === "manual" ? (
-                <Button
-                  type="button"
-                  variant="ghost"
-                  disabled={clearLabelMutation.isPending}
-                  onClick={() =>
-                    clearLabelMutation.mutate({
-                      accountId: editingLine.accountId,
-                      lineKey: editingLine.lineKey,
-                    })
-                  }
-                >
-                  Clear manual label
-                </Button>
-              ) : null}
-            </div>
-          </div>
-        </section>
-      ) : null}
-
       <section className="rounded-lg border border-border bg-card p-5">
         {linesQuery.isLoading ? (
           <p className="text-sm text-muted-foreground">Loading statement lines...</p>
@@ -1063,106 +1130,117 @@ export function LinesPage() {
                     const category =
                       line.categoryId !== null ? categoryById.get(line.categoryId) : undefined;
                     const isChecked = selectedRefs.has(key);
+                    const isEditing = editingLine !== null && lineRefId(editingLine) === key;
 
                     return (
-                      <tr key={key} className="h-table-row">
-                        <td className="pr-3">
-                          <input
-                            type="checkbox"
-                            aria-label={`Select line ${line.description}`}
-                            checked={isChecked}
-                            onChange={(event) => {
-                              setSelectedRefs((prev) => {
-                                const next = new Set(prev);
-                                if (event.target.checked) {
-                                  next.add(key);
-                                } else {
-                                  next.delete(key);
-                                }
-                                return next;
-                              });
-                            }}
-                          />
-                        </td>
-                        <td className="pr-4 whitespace-nowrap text-secondary-foreground tabular-nums">
-                          {formatDateOnly(line.postingDate)}
-                        </td>
-                        <td className="pr-4 whitespace-nowrap text-secondary-foreground">
-                          {account?.name ?? `#${line.accountId}`}
-                        </td>
-                        <td className="pr-4">
-                          <div className="font-medium text-foreground">{line.description}</div>
-                          <div className="text-xs text-muted-foreground">
-                            {line.channel.toUpperCase()}
-                            {line.upiKind ? ` · ${line.upiKind}` : ""}
-                            {line.counterpartyVpa ? ` · ${line.counterpartyVpa}` : ""}
-                            {line.note ? ` · Note: ${line.note}` : ""}
-                          </div>
-                        </td>
-                        <td
-                          className={cn(
-                            "pr-4 text-right font-medium whitespace-nowrap tabular-nums",
-                            line.direction === "D" ? "text-foreground" : "text-positive",
-                          )}
-                        >
-                          {line.direction === "D" ? "-" : "+"}
-                          {formatInr(line.amount)}
-                        </td>
-                        <td className="pr-4">
-                          <div className="flex flex-wrap items-center gap-1">
-                            <StatusBadge
-                              tone={
-                                line.entryKind === "unclassified"
-                                  ? "warn"
-                                  : line.labelSource === "manual"
-                                    ? "ok"
-                                    : "warn"
-                              }
-                              label={line.entryKind}
+                      <Fragment key={key}>
+                        <tr className="h-table-row">
+                          <td className="pr-3">
+                            <input
+                              type="checkbox"
+                              aria-label={`Select line ${line.description}`}
+                              checked={isChecked}
+                              onChange={(event) => {
+                                setSelectedRefs((prev) => {
+                                  const next = new Set(prev);
+                                  if (event.target.checked) {
+                                    next.add(key);
+                                  } else {
+                                    next.delete(key);
+                                  }
+                                  return next;
+                                });
+                              }}
                             />
-                            {line.splits.length > 0 ? (
-                              <span className="text-xs text-secondary-foreground">
-                                Split ({line.splits.length})
-                              </span>
-                            ) : category ? (
-                              <span className="text-xs text-foreground">
-                                {category.name}
-                                {line.bucket && line.bucket !== "none" ? ` · ${line.bucket}` : ""}
-                              </span>
-                            ) : null}
-                            {line.decideLater ? (
-                              <StatusBadge tone="warn" label="decide later" />
-                            ) : null}
-                          </div>
-                        </td>
-                        <td className="text-right whitespace-nowrap">
-                          <div className="flex justify-end gap-2">
-                            <Button
-                              type="button"
-                              variant="outline"
-                              size="sm"
-                              onClick={() => openEditor(line)}
-                            >
-                              Label
-                            </Button>
-                            {line.labelSource === "manual" ? (
+                          </td>
+                          <td className="pr-4 whitespace-nowrap text-secondary-foreground tabular-nums">
+                            {formatDateOnly(line.postingDate)}
+                          </td>
+                          <td className="pr-4 whitespace-nowrap text-secondary-foreground">
+                            {account?.name ?? `#${line.accountId}`}
+                          </td>
+                          <td className="pr-4">
+                            <div className="font-medium text-foreground">{line.description}</div>
+                            <div className="text-xs text-muted-foreground">
+                              {line.channel.toUpperCase()}
+                              {line.upiKind ? ` · ${line.upiKind}` : ""}
+                              {line.counterpartyVpa ? ` · ${line.counterpartyVpa}` : ""}
+                              {line.note ? ` · Note: ${line.note}` : ""}
+                            </div>
+                          </td>
+                          <td
+                            className={cn(
+                              "pr-4 text-right font-medium whitespace-nowrap tabular-nums",
+                              line.direction === "D" ? "text-foreground" : "text-positive",
+                            )}
+                          >
+                            {line.direction === "D" ? "-" : "+"}
+                            {formatInr(line.amount)}
+                          </td>
+                          <td className="pr-4">
+                            <div className="flex flex-wrap items-center gap-1">
+                              <StatusBadge
+                                tone={
+                                  line.entryKind === "unclassified"
+                                    ? "warn"
+                                    : line.labelSource === "manual"
+                                      ? "ok"
+                                      : "warn"
+                                }
+                                label={line.entryKind}
+                              />
+                              {line.splits.length > 0 ? (
+                                <span className="text-xs text-secondary-foreground">
+                                  Split ({line.splits.length})
+                                </span>
+                              ) : category ? (
+                                <span className="text-xs text-foreground">
+                                  {category.name}
+                                  {line.bucket && line.bucket !== "none" ? ` · ${line.bucket}` : ""}
+                                </span>
+                              ) : null}
+                              {line.decideLater ? (
+                                <StatusBadge tone="warn" label="decide later" />
+                              ) : null}
+                            </div>
+                          </td>
+                          <td className="text-right whitespace-nowrap">
+                            <div className="flex justify-end gap-2">
                               <Button
                                 type="button"
-                                variant="ghost"
+                                variant={isEditing ? "default" : "outline"}
                                 size="sm"
-                                onClick={() =>
-                                  clearLabelMutation.mutate({
-                                    accountId: line.accountId,
-                                    lineKey: line.lineKey,
-                                  })
-                                }
+                                aria-expanded={isEditing}
+                                onClick={() => openEditor(line)}
                               >
-                                Clear
+                                {isEditing ? "Close" : "Label"}
                               </Button>
-                            ) : null}
-                          </div>
-                        </td>
-                      </tr>
+                              {line.labelSource === "manual" ? (
+                                <Button
+                                  type="button"
+                                  variant="ghost"
+                                  size="sm"
+                                  onClick={() =>
+                                    clearLabelMutation.mutate({
+                                      accountId: line.accountId,
+                                      lineKey: line.lineKey,
+                                    })
+                                  }
+                                >
+                                  Clear
+                                </Button>
+                              ) : null}
+                            </div>
+                          </td>
+                        </tr>
+                        {isEditing && inlineEditorPanel ? (
+                          <tr className="bg-background">
+                            <td colSpan={7} className="p-3">
+                              {inlineEditorPanel}
+                            </td>
+                          </tr>
+                        ) : null}
+                      </Fragment>
                     );
                   })}
                 </tbody>
