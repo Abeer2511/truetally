@@ -1374,6 +1374,10 @@ namespace TrueTally.Data.Migrations
                         .HasColumnType("varchar(60)")
                         .HasColumnName("reject_code");
 
+                    b.Property<string>("RejectDetail")
+                        .HasColumnType("nvarchar(400)")
+                        .HasColumnName("reject_detail");
+
                     b.Property<byte[]>("Sha256")
                         .IsRequired()
                         .HasColumnType("binary(32)")
@@ -1410,6 +1414,199 @@ namespace TrueTally.Data.Migrations
                             t.HasCheckConstraint("CK_source_documents_size_bytes", "[size_bytes] >= 0");
 
                             t.HasCheckConstraint("CK_source_documents_status", "[status] IN ('received', 'parsing', 'parsed', 'committed', 'rejected', 'undone')");
+                        });
+                });
+
+            modelBuilder.Entity("TrueTally.Data.Entities.StagedStatementLineEntity", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint")
+                        .HasColumnName("id");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<long>("Id"));
+
+                    b.Property<decimal>("Amount")
+                        .HasColumnType("decimal(18,2)")
+                        .HasColumnName("amount");
+
+                    b.Property<string>("Channel")
+                        .IsRequired()
+                        .HasColumnType("varchar(10)")
+                        .HasColumnName("channel");
+
+                    b.Property<string>("CounterpartyBank")
+                        .HasColumnType("varchar(20)")
+                        .HasColumnName("counterparty_bank");
+
+                    b.Property<string>("CounterpartyName")
+                        .HasColumnType("nvarchar(100)")
+                        .HasColumnName("counterparty_name");
+
+                    b.Property<string>("CounterpartyVpa")
+                        .HasColumnType("varchar(100)")
+                        .HasColumnName("counterparty_vpa");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("datetimeoffset(3)")
+                        .HasColumnName("created_at")
+                        .HasDefaultValueSql("sysutcdatetime()");
+
+                    b.Property<string>("Description")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(400)")
+                        .HasColumnName("description");
+
+                    b.Property<string>("Direction")
+                        .IsRequired()
+                        .HasColumnType("char(1)")
+                        .HasColumnName("direction");
+
+                    b.Property<int>("DocumentId")
+                        .HasColumnType("int")
+                        .HasColumnName("document_id");
+
+                    b.Property<int>("LineIndex")
+                        .HasColumnType("int")
+                        .HasColumnName("line_index");
+
+                    b.Property<byte>("Occurrence")
+                        .HasColumnType("tinyint")
+                        .HasColumnName("occurrence");
+
+                    b.Property<short>("Page")
+                        .HasColumnType("smallint")
+                        .HasColumnName("page");
+
+                    b.Property<DateOnly>("PostingDate")
+                        .HasColumnType("date")
+                        .HasColumnName("posting_date");
+
+                    b.Property<string>("Reference")
+                        .HasColumnType("varchar(40)")
+                        .HasColumnName("reference");
+
+                    b.Property<short>("RowOnPage")
+                        .HasColumnType("smallint")
+                        .HasColumnName("row_on_page");
+
+                    b.Property<decimal?>("RunningBalance")
+                        .HasColumnType("decimal(18,2)")
+                        .HasColumnName("running_balance");
+
+                    b.Property<int>("SectionId")
+                        .HasColumnType("int")
+                        .HasColumnName("section_id");
+
+                    b.Property<string>("UpiKind")
+                        .HasColumnType("varchar(3)")
+                        .HasColumnName("upi_kind");
+
+                    b.Property<DateOnly?>("ValueDate")
+                        .HasColumnType("date")
+                        .HasColumnName("value_date");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("DocumentId");
+
+                    b.HasIndex("SectionId", "LineIndex")
+                        .IsUnique();
+
+                    b.ToTable("staged_statement_lines", "tt", t =>
+                        {
+                            t.HasCheckConstraint("CK_staged_lines_amount_positive", "[amount] > 0");
+
+                            t.HasCheckConstraint("CK_staged_lines_channel", "[channel] IN ('upi', 'imps', 'neft', 'rtgs', 'ach', 'atm', 'card', 'rd', 'cheque', 'interest', 'charge', 'other')");
+
+                            t.HasCheckConstraint("CK_staged_lines_direction", "[direction] IN ('D', 'C')");
+
+                            t.HasCheckConstraint("CK_staged_lines_index", "[line_index] >= 0");
+
+                            t.HasCheckConstraint("CK_staged_lines_occurrence", "[occurrence] >= 1");
+
+                            t.HasCheckConstraint("CK_staged_lines_page", "[page] >= 1");
+
+                            t.HasCheckConstraint("CK_staged_lines_row", "[row_on_page] >= 1");
+
+                            t.HasCheckConstraint("CK_staged_lines_upi_kind", "[upi_kind] IS NULL OR [upi_kind] IN ('P2A', 'P2M', 'CR', 'DR')");
+                        });
+                });
+
+            modelBuilder.Entity("TrueTally.Data.Entities.StagedStatementSectionEntity", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int")
+                        .HasColumnName("id");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<string>("AccountType")
+                        .IsRequired()
+                        .HasColumnType("varchar(40)")
+                        .HasColumnName("account_type");
+
+                    b.Property<decimal>("ClosingBalance")
+                        .HasColumnType("decimal(18,2)")
+                        .HasColumnName("closing_balance");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("datetimeoffset(3)")
+                        .HasColumnName("created_at")
+                        .HasDefaultValueSql("sysutcdatetime()");
+
+                    b.Property<int>("DocumentId")
+                        .HasColumnType("int")
+                        .HasColumnName("document_id");
+
+                    b.Property<bool>("IsLiability")
+                        .HasColumnType("bit")
+                        .HasDefaultValue(false)
+                        .HasColumnName("is_liability");
+
+                    b.Property<string>("MaskedAccountNumber")
+                        .HasColumnType("varchar(32)")
+                        .HasColumnName("masked_account_number");
+
+                    b.Property<string>("MaskedLast4")
+                        .HasColumnType("char(4)")
+                        .HasColumnName("masked_last4");
+
+                    b.Property<int?>("MatchedAccountId")
+                        .HasColumnType("int")
+                        .HasColumnName("matched_account_id");
+
+                    b.Property<decimal>("OpeningBalance")
+                        .HasColumnType("decimal(18,2)")
+                        .HasColumnName("opening_balance");
+
+                    b.Property<DateOnly>("PeriodEnd")
+                        .HasColumnType("date")
+                        .HasColumnName("period_end");
+
+                    b.Property<DateOnly>("PeriodStart")
+                        .HasColumnType("date")
+                        .HasColumnName("period_start");
+
+                    b.Property<int>("SectionIndex")
+                        .HasColumnType("int")
+                        .HasColumnName("section_index");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("MatchedAccountId");
+
+                    b.HasIndex("DocumentId", "SectionIndex")
+                        .IsUnique();
+
+                    b.ToTable("staged_statement_sections", "tt", t =>
+                        {
+                            t.HasCheckConstraint("CK_staged_sections_index", "[section_index] >= 0");
+
+                            t.HasCheckConstraint("CK_staged_sections_range", "[period_end] >= [period_start]");
                         });
                 });
 
@@ -1825,6 +2022,35 @@ namespace TrueTally.Data.Migrations
                     b.HasOne("TrueTally.Data.Entities.AccountEntity", null)
                         .WithMany()
                         .HasForeignKey("AccountId")
+                        .OnDelete(DeleteBehavior.Restrict);
+                });
+
+            modelBuilder.Entity("TrueTally.Data.Entities.StagedStatementLineEntity", b =>
+                {
+                    b.HasOne("TrueTally.Data.Entities.SourceDocumentEntity", null)
+                        .WithMany()
+                        .HasForeignKey("DocumentId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("TrueTally.Data.Entities.StagedStatementSectionEntity", null)
+                        .WithMany()
+                        .HasForeignKey("SectionId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("TrueTally.Data.Entities.StagedStatementSectionEntity", b =>
+                {
+                    b.HasOne("TrueTally.Data.Entities.SourceDocumentEntity", null)
+                        .WithMany()
+                        .HasForeignKey("DocumentId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("TrueTally.Data.Entities.AccountEntity", null)
+                        .WithMany()
+                        .HasForeignKey("MatchedAccountId")
                         .OnDelete(DeleteBehavior.Restrict);
                 });
 

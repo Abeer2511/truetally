@@ -12,6 +12,8 @@ internal static class Stage1ModelConfiguration
         ConfigureCategories(modelBuilder);
         ConfigureSourceDocuments(modelBuilder);
         ConfigureSourceDocumentContents(modelBuilder);
+        ConfigureStagedStatementSections(modelBuilder);
+        ConfigureStagedStatementLines(modelBuilder);
         ConfigureStatementPeriods(modelBuilder);
         ConfigureStatementLines(modelBuilder);
         ConfigureStatementLineSources(modelBuilder);
@@ -119,6 +121,7 @@ internal static class Stage1ModelConfiguration
             b.Property(x => x.PageCount).HasColumnName("page_count").HasColumnType("smallint");
             b.Property(x => x.Status).HasColumnName("status").HasColumnType("varchar(12)").IsRequired();
             b.Property(x => x.RejectCode).HasColumnName("reject_code").HasColumnType("varchar(60)");
+            b.Property(x => x.RejectDetail).HasColumnName("reject_detail").HasColumnType("nvarchar(400)");
             b.Property(x => x.ParserName).HasColumnName("parser_name").HasColumnType("varchar(60)");
             b.Property(x => x.ParserVersion).HasColumnName("parser_version").HasColumnType("varchar(20)");
             b.Property(x => x.ReceivedAt).HasColumnName("received_at").HasColumnType("datetimeoffset(3)").IsRequired();
@@ -147,6 +150,94 @@ internal static class Stage1ModelConfiguration
             b.HasOne<SourceDocumentEntity>()
                 .WithOne()
                 .HasForeignKey<SourceDocumentContentEntity>(x => x.SourceDocumentId)
+                .OnDelete(DeleteBehavior.Restrict);
+        });
+    }
+
+    private static void ConfigureStagedStatementSections(ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<StagedStatementSectionEntity>(b =>
+        {
+            b.ToTable("staged_statement_sections", t =>
+            {
+                t.HasCheckConstraint("CK_staged_sections_index", "[section_index] >= 0");
+                t.HasCheckConstraint("CK_staged_sections_range", "[period_end] >= [period_start]");
+            });
+
+            b.HasKey(x => x.Id);
+            b.Property(x => x.Id).HasColumnName("id").UseIdentityColumn();
+            b.Property(x => x.DocumentId).HasColumnName("document_id").IsRequired();
+            b.Property(x => x.SectionIndex).HasColumnName("section_index").IsRequired();
+            b.Property(x => x.AccountType).HasColumnName("account_type").HasColumnType("varchar(40)").IsRequired();
+            b.Property(x => x.IsLiability).HasColumnName("is_liability").HasColumnType("bit").HasDefaultValue(false).ValueGeneratedNever().IsRequired();
+            b.Property(x => x.MaskedAccountNumber).HasColumnName("masked_account_number").HasColumnType("varchar(32)");
+            b.Property(x => x.MaskedLast4).HasColumnName("masked_last4").HasColumnType("char(4)");
+            b.Property(x => x.MatchedAccountId).HasColumnName("matched_account_id");
+            b.Property(x => x.PeriodStart).HasColumnName("period_start").HasColumnType("date").IsRequired();
+            b.Property(x => x.PeriodEnd).HasColumnName("period_end").HasColumnType("date").IsRequired();
+            b.Property(x => x.OpeningBalance).HasColumnName("opening_balance").HasColumnType("decimal(18,2)").IsRequired();
+            b.Property(x => x.ClosingBalance).HasColumnName("closing_balance").HasColumnType("decimal(18,2)").IsRequired();
+            CheckSql.ConfigureCreatedAt(b, x => x.CreatedAt);
+
+            b.HasIndex(x => new { x.DocumentId, x.SectionIndex }).IsUnique();
+            b.HasOne<SourceDocumentEntity>()
+                .WithMany()
+                .HasForeignKey(x => x.DocumentId)
+                .OnDelete(DeleteBehavior.Restrict);
+            b.HasOne<AccountEntity>()
+                .WithMany()
+                .HasForeignKey(x => x.MatchedAccountId)
+                .OnDelete(DeleteBehavior.Restrict);
+        });
+    }
+
+    private static void ConfigureStagedStatementLines(ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<StagedStatementLineEntity>(b =>
+        {
+            b.ToTable("staged_statement_lines", t =>
+            {
+                t.HasCheckConstraint("CK_staged_lines_index", "[line_index] >= 0");
+                t.HasCheckConstraint("CK_staged_lines_amount_positive", "[amount] > 0");
+                t.HasCheckConstraint("CK_staged_lines_direction", CheckSql.InList("direction", LineDirections.All));
+                t.HasCheckConstraint("CK_staged_lines_occurrence", "[occurrence] >= 1");
+                t.HasCheckConstraint("CK_staged_lines_channel", CheckSql.InList("channel", Channels.All));
+                t.HasCheckConstraint("CK_staged_lines_upi_kind", CheckSql.NullableInList("upi_kind", UpiKinds.All));
+                t.HasCheckConstraint("CK_staged_lines_page", "[page] >= 1");
+                t.HasCheckConstraint("CK_staged_lines_row", "[row_on_page] >= 1");
+            });
+
+            b.HasKey(x => x.Id);
+            b.Property(x => x.Id).HasColumnName("id").HasColumnType("bigint").UseIdentityColumn();
+            b.Property(x => x.SectionId).HasColumnName("section_id").IsRequired();
+            b.Property(x => x.DocumentId).HasColumnName("document_id").IsRequired();
+            b.Property(x => x.LineIndex).HasColumnName("line_index").IsRequired();
+            b.Property(x => x.PostingDate).HasColumnName("posting_date").HasColumnType("date").IsRequired();
+            b.Property(x => x.ValueDate).HasColumnName("value_date").HasColumnType("date");
+            b.Property(x => x.Amount).HasColumnName("amount").HasColumnType("decimal(18,2)").IsRequired();
+            b.Property(x => x.Direction).HasColumnName("direction").HasColumnType("char(1)").IsRequired();
+            b.Property(x => x.Reference).HasColumnName("reference").HasColumnType("varchar(40)");
+            b.Property(x => x.Occurrence).HasColumnName("occurrence").HasColumnType("tinyint").IsRequired();
+            b.Property(x => x.Description).HasColumnName("description").HasColumnType("nvarchar(400)").IsRequired();
+            b.Property(x => x.RunningBalance).HasColumnName("running_balance").HasColumnType("decimal(18,2)");
+            b.Property(x => x.Channel).HasColumnName("channel").HasColumnType("varchar(10)").IsRequired();
+            b.Property(x => x.UpiKind).HasColumnName("upi_kind").HasColumnType("varchar(3)");
+            b.Property(x => x.CounterpartyName).HasColumnName("counterparty_name").HasColumnType("nvarchar(100)");
+            b.Property(x => x.CounterpartyVpa).HasColumnName("counterparty_vpa").HasColumnType("varchar(100)");
+            b.Property(x => x.CounterpartyBank).HasColumnName("counterparty_bank").HasColumnType("varchar(20)");
+            b.Property(x => x.Page).HasColumnName("page").HasColumnType("smallint").IsRequired();
+            b.Property(x => x.RowOnPage).HasColumnName("row_on_page").HasColumnType("smallint").IsRequired();
+            CheckSql.ConfigureCreatedAt(b, x => x.CreatedAt);
+
+            b.HasIndex(x => new { x.SectionId, x.LineIndex }).IsUnique();
+            b.HasIndex(x => x.DocumentId);
+            b.HasOne<StagedStatementSectionEntity>()
+                .WithMany()
+                .HasForeignKey(x => x.SectionId)
+                .OnDelete(DeleteBehavior.Cascade);
+            b.HasOne<SourceDocumentEntity>()
+                .WithMany()
+                .HasForeignKey(x => x.DocumentId)
                 .OnDelete(DeleteBehavior.Restrict);
         });
     }

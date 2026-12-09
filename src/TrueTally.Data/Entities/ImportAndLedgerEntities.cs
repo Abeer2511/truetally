@@ -11,12 +11,54 @@ public sealed class SourceDocumentEntity
     public short? PageCount { get; set; }
     public string Status { get; set; } = string.Empty;
     public string? RejectCode { get; set; }
+    public string? RejectDetail { get; set; }
     public string? ParserName { get; set; }
     public string? ParserVersion { get; set; }
     public DateTimeOffset ReceivedAt { get; set; }
     public DateTimeOffset? CommittedAt { get; set; }
     public DateTimeOffset CreatedAt { get; set; }
     public DateTimeOffset UpdatedAt { get; set; }
+}
+
+public sealed class StagedStatementSectionEntity
+{
+    public int Id { get; set; }
+    public int DocumentId { get; set; }
+    public int SectionIndex { get; set; }
+    public string AccountType { get; set; } = string.Empty;
+    public bool IsLiability { get; set; }
+    public string? MaskedAccountNumber { get; set; }
+    public string? MaskedLast4 { get; set; }
+    public int? MatchedAccountId { get; set; }
+    public DateOnly PeriodStart { get; set; }
+    public DateOnly PeriodEnd { get; set; }
+    public decimal OpeningBalance { get; set; }
+    public decimal ClosingBalance { get; set; }
+    public DateTimeOffset CreatedAt { get; set; }
+}
+
+public sealed class StagedStatementLineEntity
+{
+    public long Id { get; set; }
+    public int SectionId { get; set; }
+    public int DocumentId { get; set; }
+    public int LineIndex { get; set; }
+    public DateOnly PostingDate { get; set; }
+    public DateOnly? ValueDate { get; set; }
+    public decimal Amount { get; set; }
+    public string Direction { get; set; } = string.Empty;
+    public string? Reference { get; set; }
+    public byte Occurrence { get; set; }
+    public string Description { get; set; } = string.Empty;
+    public decimal? RunningBalance { get; set; }
+    public string Channel { get; set; } = string.Empty;
+    public string? UpiKind { get; set; }
+    public string? CounterpartyName { get; set; }
+    public string? CounterpartyVpa { get; set; }
+    public string? CounterpartyBank { get; set; }
+    public short Page { get; set; }
+    public short RowOnPage { get; set; }
+    public DateTimeOffset CreatedAt { get; set; }
 }
 
 public sealed class SourceDocumentContentEntity

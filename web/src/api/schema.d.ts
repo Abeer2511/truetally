@@ -1004,6 +1004,19 @@ export interface components {
             }[];
             /** @description YearMonth that would be marked changed_after_close (D-081) */
             overlapsClosedMonth: string | null;
+            sections?: {
+                sectionIndex: number;
+                accountType: string;
+                maskedAccountNumber: string | null;
+                accountId: number | null;
+                /** Format: date */
+                periodStart: string;
+                /** Format: date */
+                periodEnd: string;
+                openingBalance: components["schemas"]["Money"];
+                closingBalance: components["schemas"]["Money"];
+                totalLines: number;
+            }[];
         };
         PreviewLine: {
             /** Format: date */
@@ -1814,7 +1827,9 @@ export interface operations {
     };
     getImportPreview: {
         parameters: {
-            query?: never;
+            query?: {
+                sectionIndex?: number;
+            };
             header?: never;
             path: {
                 documentId: components["parameters"]["DocumentId"];
@@ -1851,6 +1866,8 @@ export interface operations {
                 "application/json": {
                     /** @description Required when the preview could not match the account by masked number. */
                     accountId?: number;
+                    /** @description Optional section index when committing a specific section from a multi-account statement. */
+                    sectionIndex?: number;
                     duplicateDecisions?: {
                         lineIndex: number;
                         /** @enum {string} */

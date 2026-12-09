@@ -3,6 +3,7 @@ using System.Text.Json.Serialization;
 using Microsoft.EntityFrameworkCore;
 using TrueTally.Api.Logging;
 using TrueTally.Data;
+using TrueTally.Importers;
 
 namespace TrueTally.Api.Endpoints;
 
@@ -72,7 +73,10 @@ public static class DiagnosticsEndpoints
             return Results.Ok(new DiagnosticBundleDto(
                 AppVersion: appVersion,
                 GeneratedAt: timeProvider.GetUtcNow(),
-                Parsers: [],
+                Parsers:
+                [
+                    new DiagnosticParserDto(SbiStatementParser.ParserName, SbiStatementParser.ParserVersion),
+                ],
                 Jobs: recentJobs,
                 TableCounts: tableCounts,
                 LogLines: logLines));

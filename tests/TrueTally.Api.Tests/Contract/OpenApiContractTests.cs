@@ -5,9 +5,11 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.OpenApi;
 using Shouldly;
+using TrueTally.Api.Tests.Documents;
 using TrueTally.Api.Tests.Logging;
 using TrueTally.Api.Tests.TestSupport;
 using TrueTally.Core;
+using TrueTally.Jobs;
 
 namespace TrueTally.Api.Tests.Contract;
 
@@ -115,6 +117,7 @@ public sealed class OpenApiContractTests
     {
         int? createdAccountId = null;
         int? createdCategoryId = null;
+        int? uploadedDocumentId = null;
 
         return new(StringComparer.Ordinal)
         {
@@ -375,6 +378,82 @@ public sealed class OpenApiContractTests
                 {
                     await harness.UnlockAsync();
                     return await harness.Client.PatchAsJsonAsync("/api/backups/999999", new { copiedToExternal = true });
+                },
+            ],
+            ["uploadDocuments"] =
+            [
+                async () =>
+                {
+                    await harness.UnlockAsync();
+                    var pdfBytes = DocumentEndpointsTests.BuildSyntheticSbiPdf(
+                        maskedAccount: "XXXXXXX7701",
+                        opening: 1000.00m,
+                        rows:
+                        [
+                            ("01-11-26", "UPI/DR/123456789012/VENDOR/SBIN/vendor@oksbi/Tea", "-", 0m, 100.00m, 900.00m),
+                        ],
+                        closingDate: "30-11-26",
+                        closing: 900.00m);
+
+                    using var form = new MultipartFormDataContent();
+                    form.Add(new ByteArrayContent(pdfBytes), "files", "contract-sbi.pdf");
+                    var response = await harness.Client.PostAsync("/api/documents", form);
+                    if (response.StatusCode == HttpStatusCode.Accepted)
+                    {
+                        using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+                        uploadedDocumentId = doc.RootElement[0].GetProperty("documentId").GetInt32();
+                        var runner = harness.Services.GetRequiredService<JobRunner>();
+                        await runner.ProcessNextPendingJobAsync();
+                    }
+
+                    return response;
+                },
+            ],
+            ["listDocuments"] =
+            [
+                async () =>
+                {
+                    await harness.UnlockAsync();
+                    return await harness.Client.GetAsync("/api/documents");
+                },
+            ],
+            ["getDocument"] =
+            [
+                async () =>
+                {
+                    await harness.UnlockAsync();
+                    return await harness.Client.GetAsync($"/api/documents/{uploadedDocumentId!.Value}");
+                },
+                async () =>
+                {
+                    await harness.UnlockAsync();
+                    return await harness.Client.GetAsync("/api/documents/999999");
+                },
+            ],
+            ["getImportPreview"] =
+            [
+                async () =>
+                {
+                    await harness.UnlockAsync();
+                    return await harness.Client.GetAsync($"/api/documents/{uploadedDocumentId!.Value}/preview");
+                },
+            ],
+            ["commitImport"] =
+            [
+                async () =>
+                {
+                    await harness.UnlockAsync();
+                    return await harness.Client.PostAsJsonAsync(
+                        $"/api/documents/{uploadedDocumentId!.Value}/commit",
+                        new { accountId = createdAccountId!.Value });
+                },
+            ],
+            ["undoImport"] =
+            [
+                async () =>
+                {
+                    await harness.UnlockAsync();
+                    return await harness.Client.PostAsync($"/api/documents/{uploadedDocumentId!.Value}/undo", content: null);
                 },
             ],
             ["lock"] =

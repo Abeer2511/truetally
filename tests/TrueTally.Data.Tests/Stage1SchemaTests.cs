@@ -38,6 +38,8 @@ public sealed class Stage1SchemaTests(LocalDbDatabaseFixture fixture)
             "settings",
             "source_document_contents",
             "source_documents",
+            "staged_statement_lines",
+            "staged_statement_sections",
             "statement_line_sources",
             "statement_lines",
             "statement_periods",

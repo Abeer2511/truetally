@@ -10,6 +10,8 @@ public sealed class TrueTallyDbContext(DbContextOptions<TrueTallyDbContext> opti
     public DbSet<CategoryEntity> Categories => Set<CategoryEntity>();
     public DbSet<SourceDocumentEntity> SourceDocuments => Set<SourceDocumentEntity>();
     public DbSet<SourceDocumentContentEntity> SourceDocumentContents => Set<SourceDocumentContentEntity>();
+    public DbSet<StagedStatementSectionEntity> StagedStatementSections => Set<StagedStatementSectionEntity>();
+    public DbSet<StagedStatementLineEntity> StagedStatementLines => Set<StagedStatementLineEntity>();
     public DbSet<StatementPeriodEntity> StatementPeriods => Set<StatementPeriodEntity>();
     public DbSet<StatementLineEntity> StatementLines => Set<StatementLineEntity>();
     public DbSet<StatementLineSourceEntity> StatementLineSources => Set<StatementLineSourceEntity>();

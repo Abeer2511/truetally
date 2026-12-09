@@ -29,6 +29,7 @@ public sealed class LocalDbMigrationRoundTripTests(LocalDbDatabaseFixture fixtur
         applied.ShouldContain(m => m.EndsWith("_LedgerTriggers", StringComparison.Ordinal));
         applied.ShouldContain(m => m.EndsWith("_SimplifyDocumentStorage", StringComparison.Ordinal));
         applied.ShouldContain(m => m.EndsWith("_AddBackupMirrorAndExternalConfirmation", StringComparison.Ordinal));
+        applied.ShouldContain(m => m.EndsWith("_AddDocumentStagingAndRejectDetail", StringComparison.Ordinal));
         pending.ShouldBeEmpty();
     }
 
@@ -47,6 +48,7 @@ public sealed class LocalDbMigrationRoundTripTests(LocalDbDatabaseFixture fixtur
             var triggers = allMigrations.Single(m => m.EndsWith("_LedgerTriggers", StringComparison.Ordinal));
             var simplify = allMigrations.Single(m => m.EndsWith("_SimplifyDocumentStorage", StringComparison.Ordinal));
             var backupMirror = allMigrations.Single(m => m.EndsWith("_AddBackupMirrorAndExternalConfirmation", StringComparison.Ordinal));
+            var staging = allMigrations.Single(m => m.EndsWith("_AddDocumentStagingAndRejectDetail", StringComparison.Ordinal));
 
             await migrator.MigrateAsync(initialEmpty);
             (await db.Database.GetAppliedMigrationsAsync()).ShouldBe([initialEmpty]);
@@ -65,11 +67,14 @@ public sealed class LocalDbMigrationRoundTripTests(LocalDbDatabaseFixture fixtur
             await migrator.MigrateAsync(backupMirror);
             (await db.Database.GetAppliedMigrationsAsync()).ShouldBe([initialEmpty, stage1, triggers, simplify, backupMirror]);
 
+            await migrator.MigrateAsync(staging);
+            (await db.Database.GetAppliedMigrationsAsync()).ShouldBe([initialEmpty, stage1, triggers, simplify, backupMirror, staging]);
+
             await migrator.MigrateAsync("0");
             (await db.Database.GetAppliedMigrationsAsync()).ShouldBeEmpty();
 
             await migrator.MigrateAsync();
-            (await db.Database.GetAppliedMigrationsAsync()).ShouldBe([initialEmpty, stage1, triggers, simplify, backupMirror]);
+            (await db.Database.GetAppliedMigrationsAsync()).ShouldBe([initialEmpty, stage1, triggers, simplify, backupMirror, staging]);
         }
         finally
         {
@@ -163,22 +168,27 @@ public sealed class LocalDbMigrationRoundTripTests(LocalDbDatabaseFixture fixtur
             // Migrate UP again -> SimplifyDocumentStorage
             await migrator.MigrateAsync(simplify);
 
-            (await db.SourceDocuments.CountAsync()).ShouldBe(2);
+            var docCount = await db.Database
+                .SqlQueryRaw<int>("SELECT COUNT(*) AS [Value] FROM [tt].[source_documents]")
+                .SingleAsync();
+            docCount.ShouldBe(2);
             (await TableExistsAsync(db, "source_document_contents")).ShouldBeTrue();
             (await TableExistsAsync(db, "document_passwords")).ShouldBeFalse();
             (await ColumnExistsAsync(db, "source_documents", "stored_path")).ShouldBeFalse();
 
-            var seededDoc = await db.SourceDocuments.OrderBy(d => d.Id).FirstAsync();
+            var seededDocId = await db.Database
+                .SqlQueryRaw<int>("SELECT TOP 1 [id] AS [Value] FROM [tt].[source_documents] ORDER BY [id]")
+                .SingleAsync();
             db.SourceDocumentContents.Add(new SourceDocumentContentEntity
             {
-                SourceDocumentId = seededDoc.Id,
+                SourceDocumentId = seededDocId,
                 Content = [10, 20, 30, 40],
             });
             await db.SaveChangesAsync();
 
             var savedContent = await db.SourceDocumentContents
                 .AsNoTracking()
-                .SingleAsync(c => c.SourceDocumentId == seededDoc.Id);
+                .SingleAsync(c => c.SourceDocumentId == seededDocId);
             savedContent.Content.ShouldBe([10, 20, 30, 40]);
         }
         finally
@@ -228,6 +238,54 @@ public sealed class LocalDbMigrationRoundTripTests(LocalDbDatabaseFixture fixtur
 
             await migrator.MigrateAsync(backupMirror);
             (await db.BackupRuns.AsNoTracking().CountAsync()).ShouldBe(1);
+        }
+        finally
+        {
+            await isolatedFixture.DisposeAsync();
+        }
+    }
+
+    [Fact]
+    public async Task Add_document_staging_and_reject_detail_migration_preserves_documents_and_round_trips()
+    {
+        var isolatedFixture = new LocalDbDatabaseFixture();
+        try
+        {
+            await using var db = isolatedFixture.CreateDbContext();
+            var migrator = db.GetService<IMigrator>();
+
+            var allMigrations = db.Database.GetMigrations().ToList();
+            var backupMirror = allMigrations.Single(m => m.EndsWith("_AddBackupMirrorAndExternalConfirmation", StringComparison.Ordinal));
+            var staging = allMigrations.Single(m => m.EndsWith("_AddDocumentStagingAndRejectDetail", StringComparison.Ordinal));
+
+            await migrator.MigrateAsync(backupMirror);
+            await db.Database.ExecuteSqlRawAsync("""
+                INSERT INTO [tt].[source_documents]
+                    ([sha256], [doc_type], [original_filename], [size_bytes], [status], [received_at])
+                VALUES
+                    (0x11223344, 'sbi_statement', 'stmt.pdf', 1024, 'received', '2026-12-09T10:00:00Z');
+                """);
+
+            await migrator.MigrateAsync(staging);
+            (await ColumnExistsAsync(db, "source_documents", "reject_detail")).ShouldBeTrue();
+            (await TableExistsAsync(db, "staged_statement_sections")).ShouldBeTrue();
+            (await TableExistsAsync(db, "staged_statement_lines")).ShouldBeTrue();
+
+            var doc = await db.SourceDocuments.AsNoTracking().SingleAsync();
+            doc.RejectDetail.ShouldBeNull();
+
+            await migrator.MigrateAsync(backupMirror);
+            (await ColumnExistsAsync(db, "source_documents", "reject_detail")).ShouldBeFalse();
+            (await TableExistsAsync(db, "staged_statement_sections")).ShouldBeFalse();
+            (await TableExistsAsync(db, "staged_statement_lines")).ShouldBeFalse();
+
+            var countAfterDown = await db.Database
+                .SqlQueryRaw<int>("SELECT COUNT(*) AS [Value] FROM [tt].[source_documents]")
+                .SingleAsync();
+            countAfterDown.ShouldBe(1);
+
+            await migrator.MigrateAsync(staging);
+            (await db.SourceDocuments.AsNoTracking().CountAsync()).ShouldBe(1);
         }
         finally
         {

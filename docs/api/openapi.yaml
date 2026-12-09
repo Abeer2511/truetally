@@ -325,6 +325,8 @@ paths:
     get:
       tags: [documents]
       operationId: getImportPreview
+      parameters:
+        - { name: sectionIndex, in: query, schema: { type: integer, minimum: 0 } }
       responses:
         '200':
           description: What committing would do. No ledger writes.
@@ -350,6 +352,10 @@ paths:
                 accountId:
                   type: integer
                   description: Required when the preview could not match the account by masked number.
+                sectionIndex:
+                  type: integer
+                  minimum: 0
+                  description: Optional section index when committing a specific section from a multi-account statement.
                 duplicateDecisions:
                   type: array
                   items:
@@ -1299,6 +1305,21 @@ components:
         overlapsClosedMonth:
           type: [string, 'null']
           description: YearMonth that would be marked changed_after_close (D-081)
+        sections:
+          type: array
+          items:
+            type: object
+            required: [sectionIndex, accountType, maskedAccountNumber, accountId, periodStart, periodEnd, openingBalance, closingBalance, totalLines]
+            properties:
+              sectionIndex: { type: integer }
+              accountType: { type: string }
+              maskedAccountNumber: { type: [string, 'null'] }
+              accountId: { type: [integer, 'null'] }
+              periodStart: { type: string, format: date }
+              periodEnd: { type: string, format: date }
+              openingBalance: { $ref: '#/components/schemas/Money' }
+              closingBalance: { $ref: '#/components/schemas/Money' }
+              totalLines: { type: integer }
     PreviewLine:
       type: object
       required: [postingDate, amount, direction, reference, description, page, rowOnPage]

@@ -1,0 +1,146 @@
+using TrueTally.Core;
+
+namespace TrueTally.Importers;
+
+public enum UploadInspectionOutcome
+{
+    Queued,
+    Unsupported,
+    PasswordProtected,
+}
+
+public sealed record UploadInspectionResult(
+    UploadInspectionOutcome Outcome,
+    string DocType,
+    WordDocument? WordDocument);
+
+/// <summary>
+/// Inspects uploaded bytes without persisting passwords or storing encrypted files (D-042, D-070).
+/// </summary>
+public static class DocumentTypeDetector
+{
+    private static readonly byte[] CfbMagic = [0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1];
+    private static readonly byte[] PdfMagic = "%PDF-"u8.ToArray();
+
+    public static UploadInspectionResult InspectForUpload(string? fileName, byte[] bytes)
+    {
+        ArgumentNullException.ThrowIfNull(bytes);
+
+        // Encrypted Excel workbooks (.xlsx) are OLE2/CFB packages starting with D0 CF 11 E0 A1 B1 1A E1 (D-042).
+        if (bytes.Length >= CfbMagic.Length && bytes.AsSpan(0, CfbMagic.Length).SequenceEqual(CfbMagic))
+        {
+            return new UploadInspectionResult(UploadInspectionOutcome.PasswordProtected, DocTypes.Unknown, null);
+        }
+
+        var looksLikePdf = LooksLikePdf(fileName, bytes);
+        if (!looksLikePdf)
+        {
+            return new UploadInspectionResult(UploadInspectionOutcome.Unsupported, DocTypes.Unknown, null);
+        }
+
+        try
+        {
+            var wordDocument = PdfWordReader.Read(bytes);
+            var docType = DetectPdfDocType(wordDocument);
+            return new UploadInspectionResult(UploadInspectionOutcome.Queued, docType, wordDocument);
+        }
+        catch (PdfWordReadException ex) when (ex.Code == "password_protected")
+        {
+            return new UploadInspectionResult(UploadInspectionOutcome.PasswordProtected, DocTypes.Unknown, null);
+        }
+        catch (PdfWordReadException)
+        {
+            // Unencrypted PDF with missing text layer or malformed content is queued so parse_document
+            // records the rejection cleanly (schema.md: reject_code = no_text_layer / invalid_pdf).
+            return new UploadInspectionResult(UploadInspectionOutcome.Queued, DocTypes.Unknown, null);
+        }
+    }
+
+    public static string DetectPdfDocType(WordDocument document)
+    {
+        ArgumentNullException.ThrowIfNull(document);
+
+        var hasSbiBrand = false;
+        var hasTransaction = false;
+        var hasCredit = false;
+        var hasDebit = false;
+        var hasBalance = false;
+        var hasDate = false;
+        var hasRefChqHeader = false;
+        var hasAxisBrand = false;
+        var hasParticulars = false;
+        var hasTran = false;
+
+        foreach (var page in document.Pages)
+        {
+            foreach (var word in page.Words)
+            {
+                var token = word.Text.Trim(',', '.', ':', ';', '(', ')', '[', ']');
+                if (token.Equals("SBI", StringComparison.OrdinalIgnoreCase)
+                    || token.Contains("sbi.co.in", StringComparison.OrdinalIgnoreCase))
+                {
+                    hasSbiBrand = true;
+                }
+                else if (token.Equals("Axis", StringComparison.OrdinalIgnoreCase))
+                {
+                    hasAxisBrand = true;
+                }
+                else if (token.Equals("Transaction", StringComparison.OrdinalIgnoreCase))
+                {
+                    hasTransaction = true;
+                }
+                else if (token.Equals("Credit", StringComparison.OrdinalIgnoreCase))
+                {
+                    hasCredit = true;
+                }
+                else if (token.Equals("Debit", StringComparison.OrdinalIgnoreCase))
+                {
+                    hasDebit = true;
+                }
+                else if (token.Equals("Balance", StringComparison.OrdinalIgnoreCase))
+                {
+                    hasBalance = true;
+                }
+                else if (token.Equals("Date", StringComparison.OrdinalIgnoreCase))
+                {
+                    hasDate = true;
+                }
+                else if (token.StartsWith("Ref.No", StringComparison.OrdinalIgnoreCase))
+                {
+                    hasRefChqHeader = true;
+                }
+                else if (token.Equals("Particulars", StringComparison.OrdinalIgnoreCase))
+                {
+                    hasParticulars = true;
+                }
+                else if (token.Equals("Tran", StringComparison.OrdinalIgnoreCase))
+                {
+                    hasTran = true;
+                }
+            }
+        }
+
+        if (hasRefChqHeader || (hasSbiBrand && (hasBalance || hasTransaction)) || (hasDate && hasTransaction && hasCredit && hasDebit && hasBalance))
+        {
+            return DocTypes.SbiStatement;
+        }
+
+        if ((hasAxisBrand || hasTran) && hasParticulars && hasBalance && hasDebit && hasCredit)
+        {
+            return DocTypes.AxisStatement;
+        }
+
+        return DocTypes.Unknown;
+    }
+
+    private static bool LooksLikePdf(string? fileName, byte[] bytes)
+    {
+        if (bytes.Length >= PdfMagic.Length && bytes.AsSpan(0, PdfMagic.Length).SequenceEqual(PdfMagic))
+        {
+            return true;
+        }
+
+        return !string.IsNullOrWhiteSpace(fileName)
+            && fileName.Trim().EndsWith(".pdf", StringComparison.OrdinalIgnoreCase);
+    }
+}

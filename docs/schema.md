@@ -76,6 +76,7 @@ Layer 1 (D-053). One row per distinct file.
 | page_count | smallint null | |
 | status | varchar(12) not null | `received`, `parsing`, `parsed`, `committed`, `rejected`, `undone` |
 | reject_code | varchar(60) null | e.g. `no_text_layer`, `balance_break`, `password_protected` |
+| reject_detail | nvarchar(400) null | check name, location, expected and found (D-063) |
 | parser_name | varchar(60) null | |
 | parser_version | varchar(20) null | |
 | received_at | datetimeoffset(3) not null | |
@@ -90,6 +91,53 @@ Layer 1 bytes (D-053). Listing documents never loads this table.
 |---|---|---|
 | source_document_id | int PK, FK source_documents | restrict delete |
 | content | varbinary(max) not null | original file bytes |
+
+### `staged_statement_sections`
+Staging sections produced by `parse_document` before commit.
+
+| Column | Type | Notes |
+|---|---|---|
+| id | int identity PK | |
+| document_id | int not null FK source_documents | |
+| section_index | int not null | 0-based order inside document |
+| account_type | varchar(40) not null | e.g. `SAVING ACCOUNT`, `DL/TL ACCOUNT` |
+| is_liability | bit not null default 0 | `1` when printed balance increases on debits |
+| masked_account_number | varchar(32) null | e.g. `XXXXXXX5951` |
+| masked_last4 | char(4) null | |
+| matched_account_id | int null FK accounts | |
+| period_start | date not null | |
+| period_end | date not null | |
+| opening_balance | decimal(18,2) not null | |
+| closing_balance | decimal(18,2) not null | |
+
+Unique: (`document_id`, `section_index`).
+
+### `staged_statement_lines`
+Staging lines produced by `parse_document` before commit.
+
+| Column | Type | Notes |
+|---|---|---|
+| id | bigint identity PK | |
+| section_id | int not null FK staged_statement_sections | cascade delete |
+| document_id | int not null FK source_documents | |
+| line_index | int not null | 0-based within section |
+| posting_date | date not null | |
+| value_date | date null | |
+| amount | decimal(18,2) not null | |
+| direction | char(1) not null | `D` or `C` |
+| reference | varchar(40) null | |
+| occurrence | tinyint not null | |
+| description | nvarchar(400) not null | |
+| running_balance | decimal(18,2) null | |
+| channel | varchar(10) not null | |
+| upi_kind | varchar(3) null | |
+| counterparty_name | nvarchar(100) null | |
+| counterparty_vpa | varchar(100) null | |
+| counterparty_bank | varchar(20) null | |
+| page | smallint not null | |
+| row_on_page | smallint not null | |
+
+Unique: (`section_id`, `line_index`).
 
 ### `statement_periods`
 One row per account per statement.

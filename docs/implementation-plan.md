@@ -225,11 +225,11 @@ Goal: he imports real SBI statements and sees a need/want spending chart, within
 
   Done when tests show that a synthetic statement scrubbed and parsed back keeps the row count, has balances that still reconcile, and has no original value left.
 
-- [ ] **S2-04 SBI fixtures.** Owner: him. Depends: S2-02, S2-03.
+- [x] **S2-04 SBI fixtures.** Owner: him. Depends: S2-02, S2-03.
   - Make 2–3 fixtures with the Scrubber from different months: at least one with a duplicate ACH row on the same day and one with multi-line narrations.
   - Review them with runbooks §13.2 and commit them under `tests/TrueTally.Importers.Tests/Fixtures/sbi/`.
 
-- [ ] **S2-05 SBI parser.** Owner: agent. Depends: S2-04.
+- [x] **S2-05 SBI parser.** Owner: agent. Depends: S2-04.
   - Columns Date (DD-MM-YY), Transaction Reference, Ref.No./Chq.No., Credit, Debit, Balance.
   - Opening and closing balances are printed outside the table.
   - Joins multi-line narrations.
@@ -238,12 +238,12 @@ Goal: he imports real SBI statements and sees a need/want spending chart, within
 
   Done when every fixture parses with exact counts and balances, and a fixture with one altered balance is rejected at the right page and row.
 
-- [ ] **S2-06 Narration splitter for SBI.** Owner: agent. Depends: S2-05.
+- [x] **S2-06 Narration splitter for SBI.** Owner: agent. Depends: S2-05.
   - Channel, UPI kind, 12-digit UPI ref, counterparty name (truncated as printed), VPA, NACH mandate reference, ATM, interest and charges, using the patterns in architecture §4.2.
 
   Done when a table-driven test covers each pattern seen in the fixtures. Unmatched narrations fall back to `other` and do not crash.
 
-- [ ] **S2-07 Documents: upload, preview, commit, undo.** Owner: agent. Depends: S1-11, S1-20, S2-05, S2-06.
+- [x] **S2-07 Documents: upload, preview, commit, undo.** Owner: agent. Depends: S1-11, S1-20, S2-05, S2-06.
   - `uploadDocuments`: hash the file, skip duplicates, refuse a password-protected PDF or `.xlsx` with outcome `password_protected` without storing it (D-042), store the original bytes in `source_document_contents` in the same transaction as the `source_documents` row, detect the doc type, and queue `parse_document`.
   - The parse job writes parsed lines to staging.
   - `getImportPreview`: new, existing and possible duplicates; checks; account match by masked number.

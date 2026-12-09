@@ -102,9 +102,13 @@ public static class TrueTallyProblem
         int status,
         string code,
         string? title = null,
-        string? detail = null) =>
+        string? detail = null,
+        string? check = null,
+        string? location = null,
+        string? expected = null,
+        string? found = null) =>
         Results.Json(
-            Create(status, code, title, detail),
+            Create(status, code, title, detail, check, location, expected, found),
             options: JsonOptions,
             contentType: MediaType,
             statusCode: status);

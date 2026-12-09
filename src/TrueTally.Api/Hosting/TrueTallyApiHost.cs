@@ -8,6 +8,7 @@ using Microsoft.Extensions.Hosting.WindowsServices;
 using Serilog;
 using TrueTally.Api.Auth;
 using TrueTally.Api.Backups;
+using TrueTally.Api.Documents;
 using TrueTally.Api.Endpoints;
 using TrueTally.Api.Http;
 using TrueTally.Api.Logging;
@@ -172,10 +173,12 @@ public static class TrueTallyApiHost
             services.TryAddSingleton<IJobStore, EfJobStore>();
             services.TryAddSingleton<ISqlBackupOperations, SqlBackupOperations>();
             services.TryAddSingleton<BackupService>();
+            services.TryAddSingleton<DocumentImportService>();
             services.TryAddSingleton<SchemaGuardService>();
             services.TryAddSingleton<ISchemaReadiness>(static sp => sp.GetRequiredService<SchemaGuardService>());
             services.AddHostedService<SchemaGuardStartupHostedService>();
             services.TryAddEnumerable(ServiceDescriptor.Singleton<IJobHandler, BackupJobHandler>());
+            services.TryAddEnumerable(ServiceDescriptor.Singleton<IJobHandler, ParseDocumentJobHandler>());
             services.TryAddSingleton<JobRunner>();
             services.TryAddSingleton<BackupScheduler>();
             if (hostOptions?.RunBackgroundWorkers ?? true)
@@ -450,6 +453,7 @@ public static class TrueTallyApiHost
             app.MapSettingsEndpoints();
             app.MapAccountEndpoints();
             app.MapCategoryEndpoints();
+            app.MapDocumentEndpoints();
             app.MapJobEndpoints();
             app.MapBackupEndpoints();
         }
