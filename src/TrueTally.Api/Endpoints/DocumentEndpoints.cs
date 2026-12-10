@@ -86,10 +86,12 @@ public sealed record ImportPreviewSectionDto(
     [property: JsonPropertyName("periodEnd")] string PeriodEnd,
     [property: JsonPropertyName("openingBalance")] string OpeningBalance,
     [property: JsonPropertyName("closingBalance")] string ClosingBalance,
-    [property: JsonPropertyName("totalLines")] int TotalLines);
+    [property: JsonPropertyName("totalLines")] int TotalLines,
+    [property: JsonPropertyName("committed")] bool Committed);
 
 public sealed record ImportPreviewDto(
     [property: JsonPropertyName("documentId")] int DocumentId,
+    [property: JsonPropertyName("sectionIndex")] int SectionIndex,
     [property: JsonPropertyName("docType")] string DocType,
     [property: JsonPropertyName("accountId")] int? AccountId,
     [property: JsonPropertyName("candidateAccountIds")] IReadOnlyList<int> CandidateAccountIds,
@@ -104,6 +106,7 @@ public sealed record ImportPreviewDto(
     [property: JsonPropertyName("lines")] IReadOnlyList<PreviewLineDto> Lines,
     [property: JsonPropertyName("checks")] IReadOnlyList<ImportCheckDto> Checks,
     [property: JsonPropertyName("overlapsClosedMonth")] string? OverlapsClosedMonth,
+    [property: JsonPropertyName("committed")] bool Committed,
     [property: JsonPropertyName("sections")] IReadOnlyList<ImportPreviewSectionDto> Sections);
 
 public sealed record ImportResultDto(

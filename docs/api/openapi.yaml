@@ -1307,6 +1307,7 @@ components:
       required: [documentId, docType, accountId, candidateAccountIds, periodStart, periodEnd, openingBalance, closingBalance, totalLines, newLines, existingLines, possibleDuplicates, checks, overlapsClosedMonth]
       properties:
         documentId: { type: integer }
+        sectionIndex: { type: integer }
         docType: { $ref: '#/components/schemas/DocType' }
         accountId: { type: [integer, 'null'], description: null when the masked number matched no single account }
         candidateAccountIds:
@@ -1344,6 +1345,9 @@ components:
         overlapsClosedMonth:
           type: [string, 'null']
           description: YearMonth that would be marked changed_after_close (D-081)
+        committed:
+          type: boolean
+          description: True when the selected statement section has already been committed.
         sections:
           type: array
           items:
@@ -1359,6 +1363,7 @@ components:
               openingBalance: { $ref: '#/components/schemas/Money' }
               closingBalance: { $ref: '#/components/schemas/Money' }
               totalLines: { type: integer }
+              committed: { type: boolean }
     PreviewLine:
       type: object
       required: [postingDate, amount, direction, reference, description, page, rowOnPage]

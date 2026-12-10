@@ -500,17 +500,6 @@ public sealed partial class DocumentImportService(
             throw new DocumentImportProblemException(409, "not_parsed", "Document has no parsed sections");
         }
 
-        var section = SelectSection(sections, requestedSectionIndex, explicitAccountId: null);
-        var stagedLines = await db.StagedStatementLines
-            .AsNoTracking()
-            .Where(l => l.SectionId == section.Id)
-            .OrderBy(static l => l.LineIndex)
-            .ToListAsync(cancellationToken)
-            .ConfigureAwait(false);
-
-        var candidateAccountIds = await FindCandidateAccountIdsAsync(db, section, cancellationToken)
-            .ConfigureAwait(false);
-
         var lineCountsBySection = await db.StagedStatementLines
             .AsNoTracking()
             .Where(l => l.DocumentId == documentId)
@@ -519,11 +508,34 @@ public sealed partial class DocumentImportService(
             .ToDictionaryAsync(static x => x.SectionId, static x => x.Count, cancellationToken)
             .ConfigureAwait(false);
 
+        var committedPeriods = await db.StatementPeriods
+            .AsNoTracking()
+            .Where(sp => sp.DocumentId == documentId)
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false);
+
+        var section = requestedSectionIndex is not null
+            ? SelectSection(sections, requestedSectionIndex, explicitAccountId: null)
+            : SelectDefaultPreviewSection(sections, committedPeriods, lineCountsBySection);
+
+        var stagedLines = await db.StagedStatementLines
+            .AsNoTracking()
+            .Where(l => l.SectionId == section.Id)
+            .OrderBy(static l => l.LineIndex)
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false);
+
+        var matchedPeriodForSelected = FindCommittedPeriod(section, committedPeriods, sections.Count);
+        var effectiveSectionAccountId = section.MatchedAccountId ?? matchedPeriodForSelected?.AccountId;
+
+        var candidateAccountIds = await FindCandidateAccountIdsAsync(db, section, cancellationToken)
+            .ConfigureAwait(false);
+
         var newLines = stagedLines.Count;
         var existingLines = 0;
         var possibleDuplicates = new List<PossibleDuplicateDto>();
 
-        if (section.MatchedAccountId is int matchedAccountId)
+        if (effectiveSectionAccountId is int matchedAccountId)
         {
             var existingByKey = await db.StatementLines
                 .AsNoTracking()
@@ -614,17 +626,21 @@ public sealed partial class DocumentImportService(
             }
         }
 
-        var sectionDtos = sections.Select(s => new ImportPreviewSectionDto(
-            SectionIndex: s.SectionIndex,
-            AccountType: s.AccountType,
-            MaskedAccountNumber: s.MaskedAccountNumber,
-            AccountId: s.MatchedAccountId,
-            PeriodStart: s.PeriodStart.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
-            PeriodEnd: s.PeriodEnd.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
-            OpeningBalance: Money.FromDecimal(s.OpeningBalance).ToApiString(),
-            ClosingBalance: Money.FromDecimal(s.ClosingBalance).ToApiString(),
-            TotalLines: lineCountsBySection.GetValueOrDefault(s.Id)))
-            .ToList();
+        var sectionDtos = sections.Select(s =>
+        {
+            var matchedPeriod = FindCommittedPeriod(s, committedPeriods, sections.Count);
+            return new ImportPreviewSectionDto(
+                SectionIndex: s.SectionIndex,
+                AccountType: s.AccountType,
+                MaskedAccountNumber: s.MaskedAccountNumber,
+                AccountId: s.MatchedAccountId ?? matchedPeriod?.AccountId,
+                PeriodStart: s.PeriodStart.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+                PeriodEnd: s.PeriodEnd.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+                OpeningBalance: Money.FromDecimal(s.OpeningBalance).ToApiString(),
+                ClosingBalance: Money.FromDecimal(s.ClosingBalance).ToApiString(),
+                TotalLines: lineCountsBySection.GetValueOrDefault(s.Id),
+                Committed: matchedPeriod is not null);
+        }).ToList();
 
         var spannedMonths = MonthCoverageService.EnumerateMonths(section.PeriodStart, section.PeriodEnd).ToList();
         var overlapsClosedMonth = await db.MonthCloses
@@ -637,8 +653,9 @@ public sealed partial class DocumentImportService(
 
         return new ImportPreviewDto(
             DocumentId: doc.Id,
+            SectionIndex: section.SectionIndex,
             DocType: doc.DocType,
-            AccountId: section.MatchedAccountId,
+            AccountId: effectiveSectionAccountId,
             CandidateAccountIds: candidateAccountIds,
             PeriodStart: section.PeriodStart.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
             PeriodEnd: section.PeriodEnd.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
@@ -655,6 +672,7 @@ public sealed partial class DocumentImportService(
                 new ImportCheckDto("opening_closing", true),
             ],
             OverlapsClosedMonth: overlapsClosedMonth,
+            Committed: matchedPeriodForSelected is not null,
             Sections: sectionDtos);
     }
 
@@ -1195,6 +1213,59 @@ public sealed partial class DocumentImportService(
             location: location,
             expected: expected,
             found: found);
+    }
+
+    private static StagedStatementSectionEntity SelectDefaultPreviewSection(
+        IReadOnlyList<StagedStatementSectionEntity> sections,
+        IReadOnlyList<StatementPeriodEntity> committedPeriods,
+        IReadOnlyDictionary<int, int> lineCountsBySection)
+    {
+        if (committedPeriods.Count > 0 && sections.Count > 1)
+        {
+            var uncommittedWithLines = sections
+                .Where(s => FindCommittedPeriod(s, committedPeriods, sections.Count) is null
+                    && lineCountsBySection.GetValueOrDefault(s.Id) > 0)
+                .ToList();
+
+            if (uncommittedWithLines.Count > 0)
+            {
+                return SelectSection(uncommittedWithLines, requestedSectionIndex: null, explicitAccountId: null);
+            }
+        }
+
+        return SelectSection(sections, requestedSectionIndex: null, explicitAccountId: null);
+    }
+
+    private static StatementPeriodEntity? FindCommittedPeriod(
+        StagedStatementSectionEntity section,
+        IReadOnlyList<StatementPeriodEntity> committedPeriods,
+        int totalSections)
+    {
+        if (committedPeriods.Count == 0)
+        {
+            return null;
+        }
+
+        if (section.MatchedAccountId is int matchedAccountId)
+        {
+            var byAccount = committedPeriods.FirstOrDefault(p => p.AccountId == matchedAccountId);
+            if (byAccount is not null)
+            {
+                return byAccount;
+            }
+        }
+
+        var byPeriod = committedPeriods.FirstOrDefault(p =>
+            p.PeriodStart == section.PeriodStart
+            && p.PeriodEnd == section.PeriodEnd
+            && p.OpeningBalance == section.OpeningBalance
+            && p.ClosingBalance == section.ClosingBalance);
+        if (byPeriod is not null)
+        {
+            return byPeriod;
+        }
+
+        return totalSections == 1 ? committedPeriods[0] : null;
     }
 
     private static StagedStatementSectionEntity SelectSection(

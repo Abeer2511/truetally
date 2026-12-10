@@ -329,7 +329,7 @@ describe("ImportPage", () => {
     expect(await screen.findByText(/15 removed/)).toBeInTheDocument();
   });
 
-  it("shows extracted lines for every dropped and re-uploaded file in a multi-file drop", async () => {
+  it("opens uploaded and re-uploaded files in horizontal tabs without duplicate preview panels, hiding commit on committed sections", async () => {
     vi.stubGlobal(
       "fetch",
       vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -351,6 +351,22 @@ describe("ImportPage", () => {
               balanceAsOf: "2026-10-31",
               coveredTo: "2026-10-31",
               isSpendingAccount: true,
+              statementDueDay: null,
+              archived: false,
+            },
+            {
+              id: 11,
+              kind: "loan",
+              name: "SBI Loan",
+              institution: "sbi",
+              maskedIdentifier: "8411",
+              currency: "INR",
+              openingDate: "2026-04-01",
+              openingBalance: "-100000.00",
+              balance: "-100000.00",
+              balanceAsOf: "2026-10-31",
+              coveredTo: "2026-10-31",
+              isSpendingAccount: false,
               statementDueDay: null,
               archived: false,
             },
@@ -420,6 +436,7 @@ describe("ImportPage", () => {
         if (url.includes("/api/documents/1/preview") && method === "GET") {
           return jsonResponse({
             documentId: 1,
+            sectionIndex: 0,
             docType: "sbi_statement",
             accountId: 10,
             candidateAccountIds: [10],
@@ -448,13 +465,40 @@ describe("ImportPage", () => {
               { name: "opening_closing", passed: true },
             ],
             overlapsClosedMonth: null,
-            sections: [],
+            committed: false,
+            sections: [
+              {
+                sectionIndex: 0,
+                accountType: "SAVING ACCOUNT",
+                maskedAccountNumber: "XXXXXXX5951",
+                accountId: 10,
+                periodStart: "2026-11-01",
+                periodEnd: "2026-11-30",
+                openingBalance: "5000.00",
+                closingBalance: "4800.00",
+                totalLines: 1,
+                committed: false,
+              },
+              {
+                sectionIndex: 1,
+                accountType: "DL/TL ACCOUNT",
+                maskedAccountNumber: "XXXXXXX8411",
+                accountId: 11,
+                periodStart: "2026-11-01",
+                periodEnd: "2026-11-30",
+                openingBalance: "100000.00",
+                closingBalance: "95000.00",
+                totalLines: 1,
+                committed: false,
+              },
+            ],
           });
         }
 
         if (url.includes("/api/documents/2/preview") && method === "GET") {
           return jsonResponse({
             documentId: 2,
+            sectionIndex: 0,
             docType: "sbi_statement",
             accountId: 10,
             candidateAccountIds: [10],
@@ -483,7 +527,33 @@ describe("ImportPage", () => {
               { name: "opening_closing", passed: true },
             ],
             overlapsClosedMonth: null,
-            sections: [],
+            committed: true,
+            sections: [
+              {
+                sectionIndex: 0,
+                accountType: "SAVING ACCOUNT",
+                maskedAccountNumber: "XXXXXXX5951",
+                accountId: 10,
+                periodStart: "2026-08-01",
+                periodEnd: "2026-08-31",
+                openingBalance: "3000.00",
+                closingBalance: "3500.00",
+                totalLines: 1,
+                committed: true,
+              },
+              {
+                sectionIndex: 1,
+                accountType: "DL/TL ACCOUNT",
+                maskedAccountNumber: "XXXXXXX8411",
+                accountId: 11,
+                periodStart: "2026-08-01",
+                periodEnd: "2026-08-31",
+                openingBalance: "100000.00",
+                closingBalance: "95000.00",
+                totalLines: 1,
+                committed: true,
+              },
+            ],
           });
         }
 
@@ -508,10 +578,21 @@ describe("ImportPage", () => {
     ];
     fireEvent.change(input, { target: { files } });
 
-    expect(await screen.findByText("Recent upload results")).toBeInTheDocument();
+    const tablist = await screen.findByRole("tablist", { name: "Imported file previews" });
+    expect(tablist).toBeInTheDocument();
+    const tabs = screen.getAllByRole("tab");
+    expect(tabs.length).toBe(2);
+
+    // Tab 1 (uncommitted) shows its extracted line and Target account + Commit import, with only ONE preview panel.
+    expect(await screen.findByText("UPI/DR/999888777666/GROCER/HDFC/grocer@ok")).toBeInTheDocument();
+    expect(screen.queryByText("Recent upload results")).not.toBeInTheDocument();
+    expect(screen.getAllByRole("tabpanel").length).toBe(1);
+    expect(screen.getByRole("button", { name: "Commit import" })).toBeInTheDocument();
+
+    // Switching to Tab 2 (duplicate_file, committed section) shows its lines and hides Commit import.
+    fireEvent.click(tabs[1]);
     expect(await screen.findByText("UPI/CR/111222333444/SALARY/ICIC/pay@ok")).toBeInTheDocument();
-    expect(screen.getAllByText("UPI/DR/999888777666/GROCER/HDFC/grocer@ok").length).toBeGreaterThanOrEqual(1);
-    expect(screen.getByText("duplicate_file")).toBeInTheDocument();
-    expect(screen.getByText("queued")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Commit import" })).not.toBeInTheDocument();
+    expect(screen.getByText("This account section has already been committed to the ledger.")).toBeInTheDocument();
   });
 });

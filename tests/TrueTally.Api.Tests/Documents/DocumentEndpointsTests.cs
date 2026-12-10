@@ -82,6 +82,8 @@ public sealed class DocumentEndpointsTests
 
         var preview = await harness.Client.GetFromJsonAsync<ImportPreviewDto>($"/api/documents/{upload1[0].DocumentId}/preview");
         preview.ShouldNotBeNull();
+        preview.SectionIndex.ShouldBe(0);
+        preview.Committed.ShouldBeFalse();
         preview.AccountId.ShouldBe(accountId);
         preview.TotalLines.ShouldBe(2);
         preview.NewLines.ShouldBe(2);
@@ -107,6 +109,7 @@ public sealed class DocumentEndpointsTests
         // Preview remains available after commit so re-uploaded/committed files still show extracted lines.
         var committedPreview = await harness.Client.GetFromJsonAsync<ImportPreviewDto>($"/api/documents/{upload1[0].DocumentId}/preview");
         committedPreview.ShouldNotBeNull();
+        committedPreview.Committed.ShouldBeTrue();
         committedPreview.TotalLines.ShouldBe(2);
         committedPreview.NewLines.ShouldBe(0);
         committedPreview.ExistingLines.ShouldBe(2);

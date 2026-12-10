@@ -995,6 +995,7 @@ export interface components {
         };
         ImportPreview: {
             documentId: number;
+            sectionIndex?: number;
             docType: components["schemas"]["DocType"];
             /** @description null when the masked number matched no single account */
             accountId: number | null;
@@ -1021,6 +1022,8 @@ export interface components {
             }[];
             /** @description YearMonth that would be marked changed_after_close (D-081) */
             overlapsClosedMonth: string | null;
+            /** @description True when the selected statement section has already been committed. */
+            committed?: boolean;
             sections?: {
                 sectionIndex: number;
                 accountType: string;
@@ -1033,6 +1036,7 @@ export interface components {
                 openingBalance: components["schemas"]["Money"];
                 closingBalance: components["schemas"]["Money"];
                 totalLines: number;
+                committed?: boolean;
             }[];
         };
         PreviewLine: {
