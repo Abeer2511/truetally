@@ -229,18 +229,29 @@ public sealed partial class DocumentImportService(
                 doc.DocType = detectedType;
             }
 
-            if (doc.DocType != DocTypes.SbiStatement && detectedType != DocTypes.SbiStatement)
-            {
-                await RejectDocumentAsync(db, doc, "unknown_layout", "unknown_layout at document", "document", cancellationToken)
-                    .ConfigureAwait(false);
-                throw new JobFailureException("unknown_layout", "unknown_layout at document");
-            }
+            var effectiveType = doc.DocType != DocTypes.Unknown ? doc.DocType : detectedType;
+            ParsedStatement parsed;
+            string targetInstitution;
 
-            var parsed = SbiStatementParser.Parse(wordDocument);
+            switch (effectiveType)
+            {
+                case DocTypes.SbiStatement:
+                    parsed = SbiStatementParser.Parse(wordDocument);
+                    targetInstitution = Institutions.Sbi;
+                    break;
+                case DocTypes.AxisStatement:
+                    parsed = AxisStatementParser.Parse(wordDocument);
+                    targetInstitution = Institutions.Axis;
+                    break;
+                default:
+                    await RejectDocumentAsync(db, doc, "unknown_layout", "unknown_layout at document", "document", cancellationToken)
+                        .ConfigureAwait(false);
+                    throw new JobFailureException("unknown_layout", "unknown_layout at document");
+            }
 
             var activeAccounts = await db.Accounts
                 .AsNoTracking()
-                .Where(a => a.ArchivedAt == null && a.Institution == Institutions.Sbi)
+                .Where(a => a.ArchivedAt == null && a.Institution == targetInstitution)
                 .ToListAsync(cancellationToken)
                 .ConfigureAwait(false);
 

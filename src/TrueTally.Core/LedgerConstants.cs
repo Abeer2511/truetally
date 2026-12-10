@@ -261,6 +261,18 @@ public static class TransferMatchedOn
     ];
 }
 
+public static class MonthCloseStates
+{
+    public const string Open = "open";
+    public const string Closed = "closed";
+    public const string ChangedAfterClose = "changed_after_close";
+
+    public static readonly IReadOnlyList<string> All =
+    [
+        Open, Closed, ChangedAfterClose,
+    ];
+}
+
 public static class AuditActors
 {
     public const string Owner = "owner";

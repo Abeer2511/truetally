@@ -548,6 +548,32 @@ public static partial class StatementScrubber
                     continue;
                 }
 
+                if (IsTransactionTotalLine(rowText))
+                {
+                    var target = current ?? StartNewSection();
+                    if (target.ActiveColumns is { } cols)
+                    {
+                        if (cols.Debit is { } dTotalBounds)
+                        {
+                            var debitTotalWord = FindWordInColumn(row, dTotalBounds, requireMoney: true);
+                            if (debitTotalWord is not null && TryParseMoney(debitTotalWord.Box.Text, out var debitTotalVal))
+                            {
+                                target.TotalDebitWords.Add((debitTotalWord, debitTotalVal));
+                            }
+                        }
+
+                        if (cols.Credit is { } cTotalBounds)
+                        {
+                            var creditTotalWord = FindWordInColumn(row, cTotalBounds, requireMoney: true);
+                            if (creditTotalWord is not null && TryParseMoney(creditTotalWord.Box.Text, out var creditTotalVal))
+                            {
+                                target.TotalCreditWords.Add((creditTotalWord, creditTotalVal));
+                            }
+                        }
+                    }
+                    continue;
+                }
+
                 if (IsSummaryTotalLine(rowText, out var isCreditSummary, out var isDebitSummary))
                 {
                     var target = current ?? StartNewSection();
@@ -584,6 +610,24 @@ public static partial class StatementScrubber
                 var debitWord = activeColumns.Debit is { } dBounds
                     ? FindWordInColumn(row, dBounds, requireMoney: true)
                     : null;
+
+                if (creditWord is not null && debitWord is not null
+                    && ReferenceEquals(creditWord, debitWord)
+                    && activeColumns.Credit is { } cb
+                    && activeColumns.Debit is { } db)
+                {
+                    var wMid = creditWord.Box.X + creditWord.Box.Width / 2.0;
+                    var cMid = (cb.MinX + cb.MaxX) / 2.0;
+                    var dMid = (db.MinX + db.MaxX) / 2.0;
+                    if (Math.Abs(wMid - dMid) <= Math.Abs(wMid - cMid))
+                    {
+                        creditWord = null;
+                    }
+                    else
+                    {
+                        debitWord = null;
+                    }
+                }
 
                 var origCredit = creditWord is not null && TryParseMoney(creditWord.Box.Text, out var cv) ? cv : 0m;
                 var origDebit = debitWord is not null && TryParseMoney(debitWord.Box.Text, out var dv) ? dv : 0m;
@@ -1123,6 +1167,7 @@ public static partial class StatementScrubber
         WordRef? creditWord = null;
         WordRef? debitWord = null;
         WordRef? balanceWord = null;
+        WordRef? initWord = null;
 
         foreach (var w in row)
         {
@@ -1144,6 +1189,10 @@ public static partial class StatementScrubber
             else if (text.Equals("Balance", StringComparison.OrdinalIgnoreCase))
             {
                 balanceWord = w;
+            }
+            else if (text.Equals("Init", StringComparison.OrdinalIgnoreCase))
+            {
+                initWord = w;
             }
         }
 
@@ -1169,16 +1218,59 @@ public static partial class StatementScrubber
             return false;
         }
 
-        const double padding = 24.0;
+        // Build strictly disjoint bounds between adjacent numeric columns so right-aligned Debit
+        // values (e.g. Axis x2 ~= 379) are never captured by Credit padding (header x ~= 400).
+        var ordered = new (string Kind, WordRef Word)[]
+        {
+            ("credit", creditWord),
+            ("debit", debitWord),
+            ("balance", balanceWord),
+        }
+        .OrderBy(static item => item.Word.Box.X)
+        .ToArray();
+
+        const double outerLeftPadding = 24.0;
+        const double outerRightPadding = 36.0;
+        var computed = new Dictionary<string, (double MinX, double MaxX)>(3, StringComparer.Ordinal);
+
+        for (var i = 0; i < ordered.Length; i++)
+        {
+            var currentWord = ordered[i].Word;
+            var minX = i == 0
+                ? currentWord.Box.X - outerLeftPadding
+                : ((ordered[i - 1].Word.Box.X + ordered[i - 1].Word.Box.Width + currentWord.Box.X) / 2.0) + 0.01;
+
+            double maxX;
+            if (i < ordered.Length - 1)
+            {
+                var nextWord = ordered[i + 1].Word;
+                maxX = ((currentWord.Box.X + currentWord.Box.Width + nextWord.Box.X) / 2.0) - 0.01;
+            }
+            else
+            {
+                maxX = currentWord.Box.X + currentWord.Box.Width + outerRightPadding;
+                if (initWord is not null)
+                {
+                    maxX = Math.Min(maxX, initWord.Box.X - 2.0);
+                }
+            }
+
+            computed[ordered[i].Kind] = (minX, maxX);
+        }
+
         bounds = new TableColumnBounds
         {
             Date = (dateWord.Box.X - 10.0, dateWord.Box.X + dateWord.Box.Width + 30.0),
-            Credit = (creditWord.Box.X - padding, creditWord.Box.X + creditWord.Box.Width + padding),
-            Debit = (debitWord.Box.X - padding, debitWord.Box.X + debitWord.Box.Width + padding),
-            Balance = (balanceWord.Box.X - padding, balanceWord.Box.X + balanceWord.Box.Width + padding),
+            Credit = computed["credit"],
+            Debit = computed["debit"],
+            Balance = computed["balance"],
         };
         return true;
     }
+
+    private static bool IsTransactionTotalLine(string rowText) =>
+        rowText.Contains("TRANSACTION", StringComparison.OrdinalIgnoreCase)
+        && rowText.Contains("TOTAL", StringComparison.OrdinalIgnoreCase);
 
     private static bool IsOpeningBalanceLine(string rowText) =>
         rowText.Contains("Opening", StringComparison.OrdinalIgnoreCase)
@@ -1252,12 +1344,20 @@ public static partial class StatementScrubber
 
         foreach (var w in row)
         {
-            if (!OverlapsColumn(w.Box, bounds))
+            if (requireMoney)
             {
-                continue;
-            }
+                var wMidCheck = w.Box.X + w.Box.Width / 2.0;
+                if (wMidCheck < bounds.MinX || wMidCheck > bounds.MaxX)
+                {
+                    continue;
+                }
 
-            if (requireMoney && !IsMoneyToken(w.Box.Text))
+                if (!IsMoneyToken(w.Box.Text))
+                {
+                    continue;
+                }
+            }
+            else if (!OverlapsColumn(w.Box, bounds))
             {
                 continue;
             }

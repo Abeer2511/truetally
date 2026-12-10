@@ -120,14 +120,16 @@ public static class DocumentTypeDetector
             }
         }
 
-        if (hasRefChqHeader || (hasSbiBrand && (hasBalance || hasTransaction)) || (hasDate && hasTransaction && hasCredit && hasDebit && hasBalance))
-        {
-            return DocTypes.SbiStatement;
-        }
-
-        if ((hasAxisBrand || hasTran) && hasParticulars && hasBalance && hasDebit && hasCredit)
+        if (hasParticulars && (hasAxisBrand || hasTran) && hasBalance && hasDebit && hasCredit && !hasRefChqHeader)
         {
             return DocTypes.AxisStatement;
+        }
+
+        if (hasRefChqHeader
+            || (hasSbiBrand && !hasParticulars && (hasBalance || hasTransaction))
+            || (hasDate && hasTransaction && hasCredit && hasDebit && hasBalance && !hasParticulars))
+        {
+            return DocTypes.SbiStatement;
         }
 
         return DocTypes.Unknown;

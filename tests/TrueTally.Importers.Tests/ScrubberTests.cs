@@ -184,6 +184,77 @@ public sealed class ScrubberTests
     }
 
     [Fact]
+    public void Scrubbing_axis_statement_with_right_aligned_debit_near_credit_header_reconciles_totals()
+    {
+        var doc = new WordDocument(
+            FormatVersion: WordDocument.CurrentFormatVersion,
+            Pages:
+            [
+                new WordPage(
+                    PageNumber: 1,
+                    Width: 595,
+                    Height: 842,
+                    Words:
+                    [
+                        new WordBox("Tran", 39.66, 596, 19.50, 9, 9),
+                        new WordBox("Date", 61.41, 596, 17.99, 9, 9),
+                        new WordBox("Chq", 91.73, 596, 16.51, 9, 9),
+                        new WordBox("No", 110.49, 596, 11.00, 9, 9),
+                        new WordBox("Particulars", 202.78, 596, 42.99, 9, 9),
+                        new WordBox("Debit", 339.30, 596, 21.00, 9, 9),
+                        new WordBox("Credit", 400.06, 596, 24.99, 9, 9),
+                        new WordBox("Balance", 473.14, 596, 30.50, 9, 9),
+                        new WordBox("Init.", 537.80, 596, 16.25, 9, 9),
+
+                        new WordBox("OPENING", 132.14, 567, 42.00, 9, 9),
+                        new WordBox("BALANCE", 176.39, 567, 44.00, 9, 9),
+                        new WordBox("50000.00", 492.60, 567, 38.25, 9, 9),
+
+                        // Right-aligned Debit ends at x2 = 379.18 (> Credit.X - 24 = 376.06).
+                        new WordBox("01-11-2026", 38.54, 545, 41.99, 9, 9),
+                        new WordBox("UPI/P2M/123456789012/SHOP", 132.14, 545, 110.00, 9, 9),
+                        new WordBox("100.00", 354.43, 545, 24.75, 9, 9),
+                        new WordBox("49900.00", 492.60, 545, 38.25, 9, 9),
+                        new WordBox("858", 539.17, 545, 13.50, 9, 9),
+
+                        new WordBox("06-11-2026", 38.54, 523, 41.99, 9, 9),
+                        new WordBox("NEFT/99887766/ACME", 132.14, 523, 95.00, 9, 9),
+                        new WordBox("1000.00", 408.19, 523, 33.75, 9, 9),
+                        new WordBox("50900.00", 492.60, 523, 38.25, 9, 9),
+                        new WordBox("858", 539.17, 523, 13.50, 9, 9),
+
+                        new WordBox("TRANSACTION", 132.14, 490, 66.50, 9, 9),
+                        new WordBox("TOTAL", 200.89, 490, 31.51, 9, 9),
+                        new WordBox("100.00", 354.43, 490, 24.75, 9, 9),
+                        new WordBox("1000.00", 408.19, 490, 33.75, 9, 9),
+
+                        new WordBox("CLOSING", 132.14, 470, 41.51, 9, 9),
+                        new WordBox("BALANCE", 175.90, 470, 44.00, 9, 9),
+                        new WordBox("50900.00", 492.60, 470, 38.25, 9, 9),
+                    ]),
+            ]);
+
+        var scrubbed = StatementScrubber.Scrub(doc, ScrubBank.Axis, seed: 23);
+        scrubbed.TransactionRowsReconciled.ShouldBe(2);
+
+        var words = scrubbed.Document.Pages[0].Words;
+        var openBal = ParseDecimal(words.Single(w => w.Y == 567 && w.X > 480).Text);
+        var row1Debit = ParseDecimal(words.Single(w => w.Y == 545 && w.X > 340 && w.X < 380).Text);
+        var row1Bal = ParseDecimal(words.Single(w => w.Y == 545 && w.X > 480 && w.X < 535).Text);
+        var row2Credit = ParseDecimal(words.Single(w => w.Y == 523 && w.X > 400 && w.X < 445).Text);
+        var row2Bal = ParseDecimal(words.Single(w => w.Y == 523 && w.X > 480 && w.X < 535).Text);
+        var totalDebit = ParseDecimal(words.Single(w => w.Y == 490 && w.X > 340 && w.X < 380).Text);
+        var totalCredit = ParseDecimal(words.Single(w => w.Y == 490 && w.X > 400 && w.X < 445).Text);
+        var closeBal = ParseDecimal(words.Single(w => w.Y == 470 && w.X > 480).Text);
+
+        row1Bal.ShouldBe(openBal - row1Debit);
+        row2Bal.ShouldBe(row1Bal + row2Credit);
+        totalDebit.ShouldBe(row1Debit);
+        totalCredit.ShouldBe(row2Credit);
+        closeBal.ShouldBe(row2Bal);
+    }
+
+    [Fact]
     public async Task Scrubber_cli_fails_cleanly_on_invalid_args_or_encrypted_pdf()
     {
         using var stdout = new StringWriter();

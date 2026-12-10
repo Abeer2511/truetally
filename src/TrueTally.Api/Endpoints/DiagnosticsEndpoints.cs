@@ -76,6 +76,7 @@ public static class DiagnosticsEndpoints
                 Parsers:
                 [
                     new DiagnosticParserDto(SbiStatementParser.ParserName, SbiStatementParser.ParserVersion),
+                    new DiagnosticParserDto(AxisStatementParser.ParserName, AxisStatementParser.ParserVersion),
                 ],
                 Jobs: recentJobs,
                 TableCounts: tableCounts,

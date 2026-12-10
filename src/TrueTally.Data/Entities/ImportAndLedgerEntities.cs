@@ -183,6 +183,7 @@ public sealed class TransferLinkEntity
     public string? ToLineKey { get; set; }
     public string State { get; set; } = string.Empty;
     public string? MatchedOn { get; set; }
+    public decimal? MatchedAmount { get; set; }
     public DateTimeOffset? DecidedAt { get; set; }
     public DateTimeOffset CreatedAt { get; set; }
     public DateTimeOffset UpdatedAt { get; set; }

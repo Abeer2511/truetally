@@ -854,6 +854,28 @@ namespace TrueTally.Data.Migrations
                         });
                 });
 
+            modelBuilder.Entity("TrueTally.Data.Entities.CoverageExemptionEntity", b =>
+                {
+                    b.Property<int>("AccountId")
+                        .HasColumnType("int")
+                        .HasColumnName("account_id");
+
+                    b.Property<string>("YearMonth")
+                        .HasColumnType("char(7)")
+                        .HasColumnName("year_month");
+
+                    b.Property<string>("Reason")
+                        .HasColumnType("nvarchar(100)")
+                        .HasColumnName("reason");
+
+                    b.HasKey("AccountId", "YearMonth");
+
+                    b.ToTable("coverage_exemptions", "tt", t =>
+                        {
+                            t.HasCheckConstraint("CK_coverage_exemptions_year_month", "LEN([year_month]) = 7 AND [year_month] LIKE '[0-9][0-9][0-9][0-9]-[0-9][0-9]'");
+                        });
+                });
+
             modelBuilder.Entity("TrueTally.Data.Entities.EntryEntity", b =>
                 {
                     b.Property<long>("Id")
@@ -941,6 +963,43 @@ namespace TrueTally.Data.Migrations
                         });
 
                     b.HasAnnotation("SqlServer:UseSqlOutputClause", false);
+                });
+
+            modelBuilder.Entity("TrueTally.Data.Entities.ImportSessionEntity", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int")
+                        .HasColumnName("id");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<int>("DocumentsCount")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int")
+                        .HasDefaultValue(0)
+                        .HasColumnName("documents_count");
+
+                    b.Property<DateTimeOffset?>("EndedAt")
+                        .HasColumnType("datetimeoffset(3)")
+                        .HasColumnName("ended_at");
+
+                    b.Property<DateTimeOffset>("StartedAt")
+                        .HasColumnType("datetimeoffset(3)")
+                        .HasColumnName("started_at");
+
+                    b.Property<string>("TargetMonth")
+                        .HasColumnType("char(7)")
+                        .HasColumnName("target_month");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("import_sessions", "tt", t =>
+                        {
+                            t.HasCheckConstraint("CK_import_sessions_documents_count", "[documents_count] >= 0");
+
+                            t.HasCheckConstraint("CK_import_sessions_target_month", "[target_month] IS NULL OR (LEN([target_month]) = 7 AND [target_month] LIKE '[0-9][0-9][0-9][0-9]-[0-9][0-9]')");
+                        });
                 });
 
             modelBuilder.Entity("TrueTally.Data.Entities.JobEntity", b =>
@@ -1146,6 +1205,41 @@ namespace TrueTally.Data.Migrations
                             t.HasCheckConstraint("CK_label_splits_bucket", "[bucket] IS NULL OR [bucket] IN ('need', 'want', 'none')");
 
                             t.HasCheckConstraint("CK_label_splits_target", "([account_id] IS NOT NULL AND [category_id] IS NULL) OR ([account_id] IS NULL AND [category_id] IS NOT NULL)");
+                        });
+                });
+
+            modelBuilder.Entity("TrueTally.Data.Entities.MonthCloseEntity", b =>
+                {
+                    b.Property<string>("YearMonth")
+                        .HasColumnType("char(7)")
+                        .HasColumnName("year_month");
+
+                    b.Property<DateTimeOffset?>("ClosedAt")
+                        .HasColumnType("datetimeoffset(3)")
+                        .HasColumnName("closed_at");
+
+                    b.Property<int?>("ImportSessionId")
+                        .HasColumnType("int")
+                        .HasColumnName("import_session_id");
+
+                    b.Property<DateTimeOffset?>("ReopenedAt")
+                        .HasColumnType("datetimeoffset(3)")
+                        .HasColumnName("reopened_at");
+
+                    b.Property<string>("State")
+                        .IsRequired()
+                        .HasColumnType("varchar(20)")
+                        .HasColumnName("state");
+
+                    b.HasKey("YearMonth");
+
+                    b.HasIndex("ImportSessionId");
+
+                    b.ToTable("month_closes", "tt", t =>
+                        {
+                            t.HasCheckConstraint("CK_month_closes_state", "[state] IN ('open', 'closed', 'changed_after_close')");
+
+                            t.HasCheckConstraint("CK_month_closes_year_month", "LEN([year_month]) = 7 AND [year_month] LIKE '[0-9][0-9][0-9][0-9]-[0-9][0-9]'");
                         });
                 });
 
@@ -1860,6 +1954,10 @@ namespace TrueTally.Data.Migrations
                         .HasColumnType("varchar(14)")
                         .HasColumnName("kind");
 
+                    b.Property<decimal?>("MatchedAmount")
+                        .HasColumnType("decimal(18,2)")
+                        .HasColumnName("matched_amount");
+
                     b.Property<string>("MatchedOn")
                         .HasColumnType("varchar(10)")
                         .HasColumnName("matched_on");
@@ -1893,6 +1991,8 @@ namespace TrueTally.Data.Migrations
                             t.HasCheckConstraint("CK_transfer_links_from_key_len", "LEN([from_line_key]) = 64");
 
                             t.HasCheckConstraint("CK_transfer_links_kind", "[kind] IN ('own_account', 'card_payment', 'investment', 'lrs', 'loan_given', 'loan_repaid')");
+
+                            t.HasCheckConstraint("CK_transfer_links_matched_amount_positive", "[matched_amount] IS NULL OR [matched_amount] > 0");
 
                             t.HasCheckConstraint("CK_transfer_links_matched_on", "[matched_on] IS NULL OR [matched_on] IN ('upi_ref', 'window', 'manual')");
 
@@ -1935,6 +2035,15 @@ namespace TrueTally.Data.Migrations
                     b.HasOne("TrueTally.Data.Entities.CounterpartyEntity", null)
                         .WithMany()
                         .HasForeignKey("CounterpartyId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("TrueTally.Data.Entities.CoverageExemptionEntity", b =>
+                {
+                    b.HasOne("TrueTally.Data.Entities.AccountEntity", null)
+                        .WithMany()
+                        .HasForeignKey("AccountId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
                 });
@@ -1987,6 +2096,14 @@ namespace TrueTally.Data.Migrations
                         .HasForeignKey("LabelId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
+                });
+
+            modelBuilder.Entity("TrueTally.Data.Entities.MonthCloseEntity", b =>
+                {
+                    b.HasOne("TrueTally.Data.Entities.ImportSessionEntity", null)
+                        .WithMany()
+                        .HasForeignKey("ImportSessionId")
+                        .OnDelete(DeleteBehavior.Restrict);
                 });
 
             modelBuilder.Entity("TrueTally.Data.Entities.PostingEntity", b =>

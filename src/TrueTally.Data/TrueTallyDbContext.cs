@@ -26,11 +26,15 @@ public sealed class TrueTallyDbContext(DbContextOptions<TrueTallyDbContext> opti
     public DbSet<JobEntity> Jobs => Set<JobEntity>();
     public DbSet<BackupRunEntity> BackupRuns => Set<BackupRunEntity>();
     public DbSet<SettingEntity> Settings => Set<SettingEntity>();
+    public DbSet<MonthCloseEntity> MonthCloses => Set<MonthCloseEntity>();
+    public DbSet<CoverageExemptionEntity> CoverageExemptions => Set<CoverageExemptionEntity>();
+    public DbSet<ImportSessionEntity> ImportSessions => Set<ImportSessionEntity>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         base.OnModelCreating(modelBuilder);
         modelBuilder.HasDefaultSchema("tt");
         modelBuilder.ApplyStage1Configuration();
+        modelBuilder.ApplyStage3Configuration();
     }
 }

@@ -275,7 +275,7 @@ Goal: he imports real SBI statements and sees a need/want spending chart, within
 
   Done when Vitest covers the preview and labelling flows, and he confirms the screens work on his machine.
 
-- [ ] **S2-12 Use it.** Owner: him. Depends: S2-11.
+- [x] **S2-12 Use it.** Owner: him. Depends: S2-11.
   - Deploy. Import the last 2–3 months of SBI statements and label them.
   - Record in `progress.md`: time taken, problems, and the unlabelled share.
 
@@ -287,13 +287,13 @@ Goal: everything the monthly session needs, so stage 5's checkpoint can start on
 
 > **Carry-over note from `dev` branch (interpersonal loans & splits):** Before starting **S3-01**, **S3-06**, and **S3-10**, read `git show dev:Readme.md`, `git show dev:apps/web/src/pages/LoansPage.tsx`, and `git show dev:apps/web/src/components/loans/LoanLinkModal.tsx`. Incorporate per-counterparty loan/advance balances ("who owes what"), **`matched_amount`** on `transfer_links` (so one split bill/loan settles partially across multiple months/accounts), and an **Open Loans / Counterparty Balances** view without distorting income or spending.
 
-- [ ] **S3-01 Stage 3 schema migration.** Owner: agent. Depends: S2-08.
+- [x] **S3-01 Stage 3 schema migration.** Owner: agent. Depends: S2-08.
   - `month_closes`, `coverage_exemptions` and `import_sessions` from `docs/schema.md`.
 
-- [ ] **S3-02 Axis fixtures.** Owner: him. Depends: S2-03.
+- [x] **S3-02 Axis fixtures.** Owner: him. Depends: S2-03.
   - As in S2-04, for Axis savings. Include a month where the opening balance is printed as a row.
 
-- [ ] **S3-03 Axis parser.** Owner: agent. Depends: S3-02, S2-06.
+- [x] **S3-03 Axis parser.** Owner: agent. Depends: S3-02, S2-06.
   - Columns Tran Date (DD-MM-YYYY), Chq No, Particulars, Debit, Credit, Balance, Init. Br.
   - The opening balance row becomes the opening balance, not a line.
   - Extend the narration splitter for Axis formats.

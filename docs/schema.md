@@ -322,6 +322,7 @@ Pairing two lines, for checking only (RFC Major A). Keyed by line keys so links 
 | to_line_key | char(64) null | null while unmatched |
 | state | varchar(10) not null | `unmatched`, `suggested`, `confirmed`, `rejected` |
 | matched_on | varchar(10) null | `upi_ref`, `window`, `manual` |
+| matched_amount | decimal(18,2) null | optional partial-settlement amount (positive when set) |
 | decided_at | datetimeoffset(3) null | |
 
 Unique: (`from_account_id`, `from_line_key`, `to_account_id`, `to_line_key`). A rejected pair is never suggested again.

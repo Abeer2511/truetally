@@ -30,6 +30,7 @@ public sealed class LocalDbMigrationRoundTripTests(LocalDbDatabaseFixture fixtur
         applied.ShouldContain(m => m.EndsWith("_SimplifyDocumentStorage", StringComparison.Ordinal));
         applied.ShouldContain(m => m.EndsWith("_AddBackupMirrorAndExternalConfirmation", StringComparison.Ordinal));
         applied.ShouldContain(m => m.EndsWith("_AddDocumentStagingAndRejectDetail", StringComparison.Ordinal));
+        applied.ShouldContain(m => m.EndsWith("_Stage3Schema", StringComparison.Ordinal));
         pending.ShouldBeEmpty();
     }
 
@@ -49,6 +50,7 @@ public sealed class LocalDbMigrationRoundTripTests(LocalDbDatabaseFixture fixtur
             var simplify = allMigrations.Single(m => m.EndsWith("_SimplifyDocumentStorage", StringComparison.Ordinal));
             var backupMirror = allMigrations.Single(m => m.EndsWith("_AddBackupMirrorAndExternalConfirmation", StringComparison.Ordinal));
             var staging = allMigrations.Single(m => m.EndsWith("_AddDocumentStagingAndRejectDetail", StringComparison.Ordinal));
+            var stage3 = allMigrations.Single(m => m.EndsWith("_Stage3Schema", StringComparison.Ordinal));
 
             await migrator.MigrateAsync(initialEmpty);
             (await db.Database.GetAppliedMigrationsAsync()).ShouldBe([initialEmpty]);
@@ -70,11 +72,14 @@ public sealed class LocalDbMigrationRoundTripTests(LocalDbDatabaseFixture fixtur
             await migrator.MigrateAsync(staging);
             (await db.Database.GetAppliedMigrationsAsync()).ShouldBe([initialEmpty, stage1, triggers, simplify, backupMirror, staging]);
 
+            await migrator.MigrateAsync(stage3);
+            (await db.Database.GetAppliedMigrationsAsync()).ShouldBe([initialEmpty, stage1, triggers, simplify, backupMirror, staging, stage3]);
+
             await migrator.MigrateAsync("0");
             (await db.Database.GetAppliedMigrationsAsync()).ShouldBeEmpty();
 
             await migrator.MigrateAsync();
-            (await db.Database.GetAppliedMigrationsAsync()).ShouldBe([initialEmpty, stage1, triggers, simplify, backupMirror, staging]);
+            (await db.Database.GetAppliedMigrationsAsync()).ShouldBe([initialEmpty, stage1, triggers, simplify, backupMirror, staging, stage3]);
         }
         finally
         {
@@ -257,6 +262,7 @@ public sealed class LocalDbMigrationRoundTripTests(LocalDbDatabaseFixture fixtur
             var allMigrations = db.Database.GetMigrations().ToList();
             var backupMirror = allMigrations.Single(m => m.EndsWith("_AddBackupMirrorAndExternalConfirmation", StringComparison.Ordinal));
             var staging = allMigrations.Single(m => m.EndsWith("_AddDocumentStagingAndRejectDetail", StringComparison.Ordinal));
+            var stage3 = allMigrations.Single(m => m.EndsWith("_Stage3Schema", StringComparison.Ordinal));
 
             await migrator.MigrateAsync(backupMirror);
             await db.Database.ExecuteSqlRawAsync("""

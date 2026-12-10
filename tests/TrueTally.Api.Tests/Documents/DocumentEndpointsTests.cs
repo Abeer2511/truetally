@@ -307,6 +307,129 @@ public sealed class DocumentEndpointsTests
         commitRes.LinesAdded.ShouldBe(1);
     }
 
+    [Fact]
+    public async Task Axis_statement_pdf_uploads_parses_matches_account_commits_and_passes_log_scan()
+    {
+        await using var dbOwner = new TemporaryLocalDbDatabase();
+        await dbOwner.InitializeAsync();
+
+        await using var harness = await ApiTestHostHarness.StartAsync(connectionString: dbOwner.ConnectionString);
+        await harness.UnlockAsync();
+
+        using var acctResp = await harness.Client.PostAsJsonAsync("/api/accounts", new
+        {
+            kind = AccountKinds.Savings,
+            name = "Axis Savings Test",
+            institution = Institutions.Axis,
+            maskedIdentifier = "7788",
+            currency = "INR",
+            openingDate = "2026-10-01",
+            openingBalance = "5000.00",
+            isSpendingAccount = true,
+        });
+        acctResp.StatusCode.ShouldBe(HttpStatusCode.Created);
+        var acct = await acctResp.Content.ReadFromJsonAsync<AccountDto>();
+        acct.ShouldNotBeNull();
+
+        var pdfBytes = BuildSyntheticAxisPdf(
+            "911010012347788",
+            "01-11-2026",
+            "30-11-2026",
+            5000.00m,
+            [
+                ("05-11-2026", "UPI/P2M/123456789012/GROCER", "150.00", "", "4850.00"),
+                ("06-11-2026", "NEFT/AXIC1234567890/EMPLOYER/HDFC BANK", "", "2000.00", "6850.00"),
+            ],
+            150.00m,
+            2000.00m,
+            6850.00m);
+
+        var uploaded = await UploadSingleFileAsync(harness, "axis-nov.pdf", pdfBytes);
+        uploaded.Count.ShouldBe(1);
+        uploaded[0].Outcome.ShouldBe("queued");
+
+        var runner = harness.Services.GetRequiredService<JobRunner>();
+        (await runner.ProcessNextPendingJobAsync()).ShouldBeTrue();
+
+        var docDto = await harness.Client.GetFromJsonAsync<DocumentDto>($"/api/documents/{uploaded[0].DocumentId}");
+        docDto.ShouldNotBeNull();
+        docDto.RejectCode.ShouldBeNull(docDto.RejectDetail);
+        docDto.Status.ShouldBe(DocumentStatuses.Parsed);
+        docDto.DocType.ShouldBe(DocTypes.AxisStatement);
+        docDto.ParserName.ShouldBe("axis_statement");
+        docDto.ParserVersion.ShouldBe("1.0.0");
+
+        var preview = await harness.Client.GetFromJsonAsync<ImportPreviewDto>($"/api/documents/{uploaded[0].DocumentId}/preview");
+        preview.ShouldNotBeNull();
+        preview.AccountId.ShouldBe(acct.Id);
+        preview.NewLines.ShouldBe(2);
+
+        using var commitResp = await harness.Client.PostAsJsonAsync($"/api/documents/{uploaded[0].DocumentId}/commit", new { });
+        commitResp.StatusCode.ShouldBe(HttpStatusCode.OK);
+        var commitRes = await commitResp.Content.ReadFromJsonAsync<ImportResultDto>();
+        commitRes.ShouldNotBeNull();
+        commitRes.LinesAdded.ShouldBe(2);
+
+        LogScan.AssertClean(harness.LogSink, ["GROCER", "EMPLOYER", "911010012347788"]);
+    }
+
+    private static byte[] BuildSyntheticAxisPdf(
+        string accountNumber,
+        string periodStart,
+        string periodEnd,
+        decimal openingBalance,
+        IReadOnlyList<(string Date, string Particulars, string Debit, string Credit, string Balance)> rows,
+        decimal totalDebit,
+        decimal totalCredit,
+        decimal closingBalance)
+    {
+        using var builder = new PdfDocumentBuilder();
+        var font = builder.AddStandard14Font(Standard14Font.Helvetica);
+        var p1 = builder.AddPage(PageSize.A4);
+
+        p1.AddText($"Statement of Axis Account No: {accountNumber} for period (From: {periodStart} To: {periodEnd})", 9, new PdfPoint(50, 790), font);
+        p1.AddText("Tran", 9, new PdfPoint(39.66, 750), font);
+        p1.AddText("Date", 9, new PdfPoint(61.41, 750), font);
+        p1.AddText("Chq", 9, new PdfPoint(91.73, 750), font);
+        p1.AddText("No", 9, new PdfPoint(110.49, 750), font);
+        p1.AddText("Particulars", 9, new PdfPoint(202.78, 750), font);
+        p1.AddText("Debit", 9, new PdfPoint(339.30, 750), font);
+        p1.AddText("Credit", 9, new PdfPoint(400.06, 750), font);
+        p1.AddText("Balance", 9, new PdfPoint(473.14, 750), font);
+        p1.AddText("Init.", 9, new PdfPoint(537.80, 750), font);
+        p1.AddText("Br", 9, new PdfPoint(540.90, 741), font);
+
+        p1.AddText("OPENING BALANCE", 9, new PdfPoint(132.14, 720), font);
+        p1.AddText(openingBalance.ToString("0.00", CultureInfo.InvariantCulture), 9, new PdfPoint(492.60, 720), font);
+
+        var y = 695.0;
+        foreach (var r in rows)
+        {
+            p1.AddText(r.Date, 9, new PdfPoint(38.54, y), font);
+            p1.AddText(r.Particulars, 9, new PdfPoint(132.14, y), font);
+            if (!string.IsNullOrEmpty(r.Debit))
+            {
+                p1.AddText(r.Debit, 9, new PdfPoint(354.43, y), font);
+            }
+            if (!string.IsNullOrEmpty(r.Credit))
+            {
+                p1.AddText(r.Credit, 9, new PdfPoint(408.19, y), font);
+            }
+            p1.AddText(r.Balance, 9, new PdfPoint(492.60, y), font);
+            p1.AddText("858", 9, new PdfPoint(539.17, y), font);
+            y -= 20.0;
+        }
+
+        p1.AddText("TRANSACTION TOTAL", 9, new PdfPoint(132.14, y), font);
+        p1.AddText(totalDebit.ToString("0.00", CultureInfo.InvariantCulture), 9, new PdfPoint(354.43, y), font);
+        p1.AddText(totalCredit.ToString("0.00", CultureInfo.InvariantCulture), 9, new PdfPoint(408.19, y), font);
+        y -= 20.0;
+        p1.AddText("CLOSING BALANCE", 9, new PdfPoint(132.14, y), font);
+        p1.AddText(closingBalance.ToString("0.00", CultureInfo.InvariantCulture), 9, new PdfPoint(492.60, y), font);
+
+        return builder.Build();
+    }
+
     private sealed record OverlapScenarioOutcome(List<string> LineKeys, string FinalBalance, string? CoveredTo);
 
     private static async Task<OverlapScenarioOutcome> RunOverlappingImportScenarioAsync(

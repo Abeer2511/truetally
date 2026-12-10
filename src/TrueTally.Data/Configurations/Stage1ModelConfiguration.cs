@@ -614,6 +614,9 @@ internal static class Stage1ModelConfiguration
                     "([to_account_id] IS NULL AND [to_line_key] IS NULL) OR ([to_account_id] IS NOT NULL AND [to_line_key] IS NOT NULL)");
                 t.HasCheckConstraint("CK_transfer_links_state", CheckSql.InList("state", TransferStates.All));
                 t.HasCheckConstraint("CK_transfer_links_matched_on", CheckSql.NullableInList("matched_on", TransferMatchedOn.All));
+                t.HasCheckConstraint(
+                    "CK_transfer_links_matched_amount_positive",
+                    "[matched_amount] IS NULL OR [matched_amount] > 0");
             });
 
             b.HasKey(x => x.Id);
@@ -625,6 +628,7 @@ internal static class Stage1ModelConfiguration
             b.Property(x => x.ToLineKey).HasColumnName("to_line_key").HasColumnType("char(64)");
             b.Property(x => x.State).HasColumnName("state").HasColumnType("varchar(10)").IsRequired();
             b.Property(x => x.MatchedOn).HasColumnName("matched_on").HasColumnType("varchar(10)");
+            b.Property(x => x.MatchedAmount).HasColumnName("matched_amount").HasColumnType("decimal(18,2)");
             b.Property(x => x.DecidedAt).HasColumnName("decided_at").HasColumnType("datetimeoffset(3)");
             CheckSql.ConfigureTimestamps(b, x => x.CreatedAt, x => x.UpdatedAt);
 
