@@ -108,6 +108,9 @@ public sealed partial class TransferMatchingService(
             .ConfigureAwait(false)
             ?? throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "to line was not found.");
 
+        await EnsureLinesClassifiedBeforePairingAsync(db, fromLine, toLine, cancellationToken)
+            .ConfigureAwait(false);
+
         var isLoanKind = kind is TransferKinds.LoanGiven or TransferKinds.LoanRepaid;
         var fromMoney = Money.FromDecimal(fromLine.Amount);
         var toMoney = Money.FromDecimal(toLine.Amount);
@@ -254,6 +257,32 @@ public sealed partial class TransferMatchingService(
 
         var mapped = await MapLinkDtosAsync(db, [savedLink], cancellationToken).ConfigureAwait(false);
         return mapped[0];
+    }
+
+    private static async Task EnsureLinesClassifiedBeforePairingAsync(
+        TrueTallyDbContext db,
+        StatementLineEntity fromLine,
+        StatementLineEntity toLine,
+        CancellationToken cancellationToken)
+    {
+        var lineIds = new[] { fromLine.Id, toLine.Id };
+        var entriesByLineId = await db.Entries
+            .AsNoTracking()
+            .Where(e => e.StatementLineId != null && lineIds.Contains(e.StatementLineId.Value))
+            .ToDictionaryAsync(static e => e.StatementLineId!.Value, cancellationToken)
+            .ConfigureAwait(false);
+
+        if (!entriesByLineId.TryGetValue(fromLine.Id, out var fromEntry)
+            || fromEntry.Kind == EntryKinds.Unclassified
+            || !entriesByLineId.TryGetValue(toLine.Id, out var toEntry)
+            || toEntry.Kind == EntryKinds.Unclassified)
+        {
+            throw new LineLabelProblemException(
+                400,
+                "validation_failed",
+                "Validation failed",
+                "Both lines must be classified before pairing.");
+        }
     }
 
     public async Task<TransferLinkDto> ConfirmTransferAsync(
@@ -632,7 +661,20 @@ public sealed partial class TransferMatchingService(
                     cancellationToken)
                 .ConfigureAwait(false);
 
-            if (manualLabel is not null && manualLabel.EntryKind != EntryKinds.Unclassified)
+            var isToLine = link.ToAccountId == accId && string.Equals(link.ToLineKey, lineKey, StringComparison.Ordinal);
+            var hasSplits = manualLabel is not null && await db.LabelSplits
+                .AsNoTracking()
+                .AnyAsync(sp => sp.LabelId == manualLabel.Id, cancellationToken)
+                .ConfigureAwait(false);
+
+            var allowLoanRepayOverride = isLoan
+                && isToLine
+                && loanTargetAccount is not null
+                && manualLabel is not null
+                && manualLabel.EntryKind == EntryKinds.Transfer
+                && !hasSplits;
+
+            if (manualLabel is not null && manualLabel.EntryKind != EntryKinds.Unclassified && !allowLoanRepayOverride)
             {
                 // Preserve explicit manual classification (e.g. spend+money_lent split or manual transfer).
                 continue;

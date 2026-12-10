@@ -827,6 +827,13 @@ public sealed class OpenApiContractTests
                         secondLineKey = linesDoc.RootElement.GetProperty("items")[0].GetProperty("lineKey").GetString();
                     }
 
+                    using (var labelSecondResp = await harness.Client.PutAsJsonAsync(
+                        $"/api/lines/{secondAccountId.Value}/{secondLineKey!}/label",
+                        new { entryKind = "transfer" }))
+                    {
+                        labelSecondResp.EnsureSuccessStatusCode();
+                    }
+
                     var createResp = await harness.Client.PostAsJsonAsync("/api/transfers", new
                     {
                         kind = "own_account",

@@ -143,7 +143,20 @@ public sealed class TransferMatchingTests
         var accountsAfterCard = await harness.Client.GetFromJsonAsync<List<AccountDto>>("/api/accounts");
         accountsAfterCard!.Single(a => a.Name == SystemNames.CardPaymentsInTransitAccount).Balance.ShouldBe("0.00");
 
-        // Partial loan settlement (250.00 of 400.00 lent): Friend Loan balance becomes 150.00!
+        // Pairing an unclassified repayment must be rejected until classified.
+        var unclassifiedPairResp = await harness.Client.PostAsJsonAsync("/api/transfers", new
+        {
+            kind = "loan_given",
+            from = new { accountId = sbiId, lineKey = sbiSplitLine.LineKey },
+            to = new { accountId = axisId, lineKey = axisRepayLine.LineKey },
+            matchedAmount = "250.00",
+        });
+        unclassifiedPairResp.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+
+        // Classify the repayment line first, then partial loan settlement (250.00 of 400.00 lent): Friend Loan balance becomes 150.00!
+        (await harness.Client.PutAsJsonAsync($"/api/lines/{axisId}/{axisRepayLine.LineKey}/label", new { entryKind = "transfer" }))
+            .StatusCode.ShouldBe(HttpStatusCode.OK);
+
         var loanLinkResp = await harness.Client.PostAsJsonAsync("/api/transfers", new
         {
             kind = "loan_given",

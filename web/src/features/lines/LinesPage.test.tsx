@@ -265,7 +265,9 @@ describe("LinesPage", () => {
     const repay1Key = "b".repeat(64);
     const repay2Key = "c".repeat(64);
     const repay3Key = "d".repeat(64);
+    const unclassifiedKey = "e".repeat(64);
     const createdLinks: Array<Record<string, unknown>> = [];
+    let paired = false;
 
     const makeLine = (
       lineKey: string,
@@ -274,6 +276,7 @@ describe("LinesPage", () => {
       direction: "D" | "C",
       description: string,
       splits: Array<{ categoryId: number | null; accountId: number | null; amount: string; bucket: string | null }> = [],
+      entryKind: "spend" | "transfer" | "unclassified" = splits.length > 0 ? "spend" : "transfer",
     ) => ({
       accountId: 10,
       lineKey,
@@ -287,9 +290,9 @@ describe("LinesPage", () => {
       upiKind: "P2A",
       counterpartyName: "Trip",
       counterpartyVpa: "trip@okaxis",
-      labelSource: splits.length > 0 ? "manual" : "none",
+      labelSource: entryKind === "unclassified" ? "none" : "manual",
       ruleId: null,
-      entryKind: splits.length > 0 ? "spend" : "unclassified",
+      entryKind,
       counterpartyId: null,
       categoryId: null,
       bucket: null,
@@ -297,16 +300,19 @@ describe("LinesPage", () => {
       decideLater: false,
       splits,
       entryId: 901,
-      transferState: null,
+      transferState: paired && entryKind !== "unclassified" ? "confirmed" : null,
     });
 
-    const tripLine = makeLine(tripKey, "2026-10-05", "84000.00", "D", "GROUP TRIP BOOKING", [
-      { categoryId: 22, accountId: null, amount: "21000.00", bucket: "want" },
-      { categoryId: null, accountId: 14, amount: "63000.00", bucket: null },
-    ]);
-    const repay1 = makeLine(repay1Key, "2026-11-02", "21000.00", "C", "FRIEND 1 REPAY");
-    const repay2 = makeLine(repay2Key, "2026-11-05", "21000.00", "C", "FRIEND 2 REPAY");
-    const repay3 = makeLine(repay3Key, "2026-11-12", "21000.00", "C", "FRIEND 3 REPAY");
+    const tripLine = () =>
+      makeLine(tripKey, "2026-10-05", "84000.00", "D", "GROUP TRIP BOOKING", [
+        { categoryId: 22, accountId: null, amount: "21000.00", bucket: "want" },
+        { categoryId: null, accountId: 14, amount: "63000.00", bucket: null },
+      ]);
+    const repay1 = () => makeLine(repay1Key, "2026-11-02", "21000.00", "C", "FRIEND 1 REPAY");
+    const repay2 = () => makeLine(repay2Key, "2026-11-05", "21000.00", "C", "FRIEND 2 REPAY");
+    const repay3 = () => makeLine(repay3Key, "2026-11-12", "21000.00", "C", "FRIEND 3 REPAY");
+    const unclassifiedCredit = () =>
+      makeLine(unclassifiedKey, "2026-11-15", "500.00", "C", "UNKNOWN CREDIT", [], "unclassified");
 
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = typeof input === "string" ? input : input instanceof Request ? input.url : String(input);
@@ -357,14 +363,18 @@ describe("LinesPage", () => {
 
       if (url.includes("/api/lines?") && method === "GET") {
         if (url.includes("direction=C")) {
-          return jsonResponse({ items: [repay1, repay2, repay3], nextCursor: null });
+          return jsonResponse({
+            items: [repay1(), repay2(), repay3(), unclassifiedCredit()],
+            nextCursor: null,
+          });
         }
-        return jsonResponse({ items: [tripLine], nextCursor: null });
+        return jsonResponse({ items: [tripLine()], nextCursor: null });
       }
 
       if (url.endsWith("/api/transfers") && method === "POST") {
         const bodyText = typeof init?.body === "string" ? init.body : await (input as Request).text();
         createdLinks.push(JSON.parse(bodyText));
+        paired = true;
         return jsonResponse(
           {
             id: createdLinks.length,
@@ -372,8 +382,8 @@ describe("LinesPage", () => {
             state: "confirmed",
             matchedOn: "manual",
             matchedAmount: "21000.00",
-            from: tripLine,
-            to: repay1,
+            from: tripLine(),
+            to: repay1(),
             waitingDays: null,
           },
           201,
@@ -400,13 +410,16 @@ describe("LinesPage", () => {
     fireEvent.click(screen.getByRole("button", { name: "Pair" }));
     expect(await screen.findByText(/Pair \/ settle staged lines \(1\)/)).toBeInTheDocument();
 
-    // Filter to Credits (different month) -> 84k debit remains staged in the Pairing Tray.
+    // Filter to Credits -> unclassified credit cannot be paired (disabled); classified credits can.
     fireEvent.change(screen.getByLabelText("Polarity"), { target: { value: "C" } });
     expect(await screen.findByText("FRIEND 1 REPAY")).toBeInTheDocument();
 
     const pairButtons = screen.getAllByRole("button", { name: "Pair" });
-    for (const btn of pairButtons) {
-      fireEvent.click(btn);
+    expect(pairButtons).toHaveLength(4);
+    expect(pairButtons[3]).toBeDisabled();
+
+    for (let i = 0; i < 3; i += 1) {
+      fireEvent.click(pairButtons[i]);
     }
 
     expect(screen.getByText(/Total matched: ₹63,000\.00/)).toBeInTheDocument();
@@ -427,5 +440,15 @@ describe("LinesPage", () => {
       to: { accountId: 10, lineKey: repay3Key },
       matchedAmount: "21000.00",
     });
+
+    // Paired lines now display 'paired' badge and 'Paired' button (disabled on 1-to-1 credits).
+    const pairedButtons = await screen.findAllByRole("button", { name: "Paired" });
+    expect(pairedButtons).toHaveLength(3);
+    expect(pairedButtons[0]).toBeDisabled();
+    expect(screen.getAllByText("paired").length).toBe(3);
+
+    // Partial loan split debit shows 'Paired (+)' and stays enabled for extra repayments.
+    fireEvent.change(screen.getByLabelText("Polarity"), { target: { value: "D" } });
+    expect(await screen.findByRole("button", { name: "Paired (+)" })).toBeEnabled();
   });
 });

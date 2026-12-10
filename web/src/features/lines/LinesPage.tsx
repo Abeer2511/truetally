@@ -242,6 +242,11 @@ export function LinesPage({
     [accounts],
   );
 
+  const moneyLentAccountIds = useMemo(
+    () => new Set(moneyLentAccounts.map((a) => a.id)),
+    [moneyLentAccounts],
+  );
+
   const transferTargetAccounts = useMemo(
     () => accounts.filter((a) => a.kind !== "clearing" && !a.archived),
     [accounts],
@@ -1216,6 +1221,22 @@ export function LinesPage({
               variant="outline"
               onClick={() => {
                 const picked = lines.filter((l) => selectedRefs.has(lineRefId(l)));
+                if (picked.some((l) => l.entryKind === "unclassified")) {
+                  setFeedback(null);
+                  setActionError("Classify all selected lines before pairing them.");
+                  return;
+                }
+                const hasNonLoanPaired = picked.some((l) => {
+                  const hasLentSplit = l.splits.some(
+                    (s) => s.accountId !== null && s.accountId !== undefined && moneyLentAccountIds.has(s.accountId),
+                  );
+                  return l.transferState === "confirmed" && !hasLentSplit;
+                });
+                if (hasNonLoanPaired) {
+                  setFeedback(null);
+                  setActionError("Already-paired lines cannot be paired again (except partial loan splits).");
+                  return;
+                }
                 stagePairLines(picked);
                 setSelectedRefs(new Set());
                 setActionError(null);
@@ -1316,6 +1337,11 @@ export function LinesPage({
                     const isEditing = editingLine !== null && lineRefId(editingLine) === key;
                     const isStagedForPair =
                       !isExternal && stagedPairLines.some((s) => lineRefId(s) === key);
+                    const isUnclassified = line.entryKind === "unclassified";
+                    const isPaired = line.transferState === "confirmed";
+                    const hasMoneyLentSplit = line.splits.some(
+                      (s) => s.accountId !== null && s.accountId !== undefined && moneyLentAccountIds.has(s.accountId),
+                    );
                     const isLabelled =
                       line.labelSource !== "none" || line.entryKind !== "unclassified";
 
@@ -1389,6 +1415,11 @@ export function LinesPage({
                               {line.decideLater ? (
                                 <StatusBadge tone="warn" label="decide later" />
                               ) : null}
+                              {isPaired ? (
+                                <StatusBadge tone="ok" label="paired" />
+                              ) : line.transferState === "suggested" ? (
+                                <StatusBadge tone="info" label="suggested pair" />
+                              ) : null}
                             </div>
                           </td>
                           <td className="py-2.5 text-right whitespace-nowrap">
@@ -1396,13 +1427,38 @@ export function LinesPage({
                               {!isExternal ? (
                                 <Button
                                   type="button"
-                                  variant={isStagedForPair ? "default" : "outline"}
+                                  variant={
+                                    isStagedForPair
+                                      ? "default"
+                                      : isPaired && !hasMoneyLentSplit
+                                        ? "ghost"
+                                        : "outline"
+                                  }
                                   size="sm"
+                                  disabled={
+                                    !isStagedForPair &&
+                                    (isUnclassified || (isPaired && !hasMoneyLentSplit))
+                                  }
+                                  title={
+                                    isUnclassified
+                                      ? "Classify this line before pairing"
+                                      : isPaired && !hasMoneyLentSplit
+                                        ? "Already paired in a confirmed transfer"
+                                        : isPaired && hasMoneyLentSplit
+                                          ? "Already paired; click to pair another partial repayment"
+                                          : "Stage this line for pairing"
+                                  }
                                   aria-pressed={isStagedForPair}
                                   onClick={() => toggleStagedPairLine(line)}
                                 >
                                   <Link2 className="size-icon-sm" aria-hidden="true" />
-                                  {isStagedForPair ? "Staged" : "Pair"}
+                                  {isStagedForPair
+                                    ? "Staged"
+                                    : isPaired
+                                      ? hasMoneyLentSplit
+                                        ? "Paired (+)"
+                                        : "Paired"
+                                      : "Pair"}
                                 </Button>
                               ) : null}
                               <Button

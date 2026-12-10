@@ -160,6 +160,10 @@ export function TransferPairingTray({
 
   const confirmMutation = useMutation({
     mutationFn: async () => {
+      if (stagedLines.some((l) => l.entryKind === "unclassified")) {
+        throw new Error("Classify all staged lines before pairing them.");
+      }
+
       for (const pair of pairDrafts) {
         const trimmed = pair.value.trim();
         let matchedAmount: string | undefined;

@@ -166,13 +166,28 @@ export function TransfersPanel({ embedded = false }: { embedded?: boolean }) {
     [moneyLentAccounts],
   );
 
+  const moneyLentIds = useMemo(
+    () => new Set(moneyLentAccounts.map((a) => a.id)),
+    [moneyLentAccounts],
+  );
+
   const allLines = linesQuery.data?.items ?? [];
   const debitLines = useMemo(() => {
     const base = (
       outflowSearch.trim() && outflowSearchQuery.data
         ? outflowSearchQuery.data.items
         : allLines
-    ).filter((l) => l.direction === "D");
+    ).filter((l) => {
+      if (l.direction !== "D" || l.entryKind === "unclassified") {
+        return false;
+      }
+      if (l.transferState === "confirmed") {
+        return l.splits.some(
+          (s) => s.accountId !== null && s.accountId !== undefined && moneyLentIds.has(s.accountId),
+        );
+      }
+      return true;
+    });
 
     if (
       pinnedFromLine &&
@@ -183,14 +198,19 @@ export function TransfersPanel({ embedded = false }: { embedded?: boolean }) {
       return [pinnedFromLine, ...base];
     }
     return base;
-  }, [allLines, outflowSearch, outflowSearchQuery.data, pinnedFromLine]);
+  }, [allLines, outflowSearch, outflowSearchQuery.data, pinnedFromLine, moneyLentIds]);
 
   const creditLines = useMemo(
     () =>
       (inflowSearch.trim() && inflowSearchQuery.data
         ? inflowSearchQuery.data.items
         : allLines
-      ).filter((l) => l.direction === "C"),
+      ).filter(
+        (l) =>
+          l.direction === "C" &&
+          l.entryKind !== "unclassified" &&
+          l.transferState !== "confirmed",
+      ),
     [allLines, inflowSearch, inflowSearchQuery.data],
   );
 
@@ -620,6 +640,9 @@ export function TransfersPanel({ embedded = false }: { embedded?: boolean }) {
               </select>
             </div>
 
+            <p className="text-xs text-muted-foreground md:col-span-2">
+              Only classified, unpaired lines (or partial loan splits) can be selected. Label unclassified rows in Review → All lines first.
+            </p>
             <div className="flex items-center justify-end gap-2 md:col-span-2">
               <Button
                 type="button"
