@@ -1201,7 +1201,7 @@ export function ReviewPage({ initialTab = "unknown" }: { initialTab?: ReviewTab 
         </section>
       ) : null}
 
-      {activeTab === "lines" ? <LinesPage embedded /> : null}
+      {activeTab === "lines" ? <LinesPage initialLabelState="unlabelled" embedded /> : null}
     </div>
   );
 }

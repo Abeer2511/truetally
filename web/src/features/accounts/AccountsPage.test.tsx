@@ -1,8 +1,10 @@
 import { QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { MemoryRouter } from "react-router";
+import { MemoryRouter, Route, Routes } from "react-router";
 import { describe, expect, it, vi } from "vitest";
 import { createAppQueryClient } from "@/app/App";
+import { LedgerFilterProvider } from "@/app/LedgerFilterContext";
+import { LedgerPage } from "@/features/ledger/LedgerPage";
 import { AccountsPage } from "./AccountsPage";
 
 function jsonResponse(body: unknown, status = 200): Response {
@@ -120,5 +122,103 @@ describe("AccountsPage create and edit", () => {
       expect(patchedPayload).not.toBeNull();
     });
     expect(await screen.findByText("₹25,000.00")).toBeInTheDocument();
+  });
+
+  it("opens Ledger filtered to the clicked account while Edit stays on Accounts", async () => {
+    const accounts = [
+      {
+        id: 14,
+        kind: "rd",
+        name: "AXIS RD",
+        institution: "axis",
+        maskedIdentifier: null,
+        currency: "INR",
+        openingDate: "2026-01-01",
+        openingBalance: "0.00",
+        balance: "150000.00",
+        balanceAsOf: "2026-11-06",
+        isSpendingAccount: false,
+        statementDueDay: null,
+        coveredTo: null,
+        archived: false,
+      },
+    ];
+
+    const entryQueries: string[] = [];
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input instanceof Request ? input.url : String(input);
+      const method = (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase();
+
+      if (url.includes("/api/accounts") && method === "GET") {
+        return jsonResponse(accounts);
+      }
+
+      if (url.includes("/api/categories") && method === "GET") {
+        return jsonResponse([]);
+      }
+
+      if (url.includes("/api/entries") && method === "GET") {
+        entryQueries.push(url);
+        return jsonResponse({
+          items: [
+            {
+              id: 201,
+              entryDate: "2026-11-06",
+              kind: "transfer",
+              origin: "derived",
+              description: "RD maturity leg",
+              source: null,
+              documentId: null,
+              reversesEntryId: null,
+              postings: [
+                {
+                  id: 1,
+                  accountId: 14,
+                  categoryId: null,
+                  amount: "-150000.00",
+                  originalAmount: null,
+                  originalCurrency: null,
+                  fxRate: null,
+                  bucket: "none",
+                  memo: null,
+                },
+              ],
+            },
+          ],
+          nextCursor: null,
+        });
+      }
+
+      throw new Error(`Unexpected request: ${method} ${url}`);
+    });
+
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(
+      <QueryClientProvider client={createAppQueryClient()}>
+        <LedgerFilterProvider>
+          <MemoryRouter initialEntries={["/accounts"]}>
+            <Routes>
+              <Route path="/accounts" element={<AccountsPage />} />
+              <Route path="/ledger" element={<LedgerPage />} />
+            </Routes>
+          </MemoryRouter>
+        </LedgerFilterProvider>
+      </QueryClientProvider>,
+    );
+
+    const accountLink = await screen.findByRole("link", { name: "AXIS RD" });
+
+    // Edit must not trigger navigation to Ledger.
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    expect(screen.getByRole("heading", { name: /Edit AXIS RD/i })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+
+    // Clicking the account opens Ledger filtered to that account.
+    fireEvent.click(accountLink);
+    expect(await screen.findByText("RD maturity leg")).toBeInTheDocument();
+    expect((screen.getByLabelText("Account") as HTMLSelectElement).value).toBe("14");
+    expect(entryQueries.some((u) => u.includes("accountId=14"))).toBe(true);
   });
 });

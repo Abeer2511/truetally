@@ -218,6 +218,76 @@ public sealed class SbiStatementParserTests
         parsed.Sections[0].Lines[1].RowOnPage.ShouldBe((short)1);
     }
 
+    [Fact]
+    public void Parses_sbi_04_fixture_with_exact_sections_counts_and_balances()
+    {
+        var doc = WordDocumentJson.ReadFromFile(LocateFixturePath("sbi-04.words.json"));
+        var parsed = SbiStatementParser.Parse(doc);
+
+        parsed.DocType.ShouldBe(DocTypes.SbiStatement);
+        parsed.PageCount.ShouldBe(11);
+        parsed.Sections.Count.ShouldBe(3);
+
+        var savings1 = parsed.Sections[0];
+        savings1.AccountType.ShouldBe("SAVING ACCOUNT");
+        savings1.IsLiabilityAccount.ShouldBeFalse();
+        savings1.MaskedAccountNumber.ShouldBe("XXXXXXX1676");
+        savings1.OpeningBalance.ShouldBe(Money.FromDecimal(9894.69m));
+        savings1.ClosingBalance.ShouldBe(Money.FromDecimal(11676.89m));
+        savings1.Lines.Count.ShouldBe(7);
+
+        var savings2 = parsed.Sections[1];
+        savings2.AccountType.ShouldBe("SAVING ACCOUNT");
+        savings2.IsLiabilityAccount.ShouldBeFalse();
+        savings2.MaskedAccountNumber.ShouldBe("XXXXXXX9395");
+        savings2.OpeningBalance.ShouldBe(Money.FromDecimal(30510.20m));
+        savings2.ClosingBalance.ShouldBe(Money.FromDecimal(30564.73m));
+        savings2.Lines.Count.ShouldBe(5);
+
+        var loan = parsed.Sections[2];
+        loan.AccountType.ShouldBe("DL/TL ACCOUNT");
+        loan.IsLiabilityAccount.ShouldBeTrue();
+        loan.MaskedAccountNumber.ShouldBe("XXXXXXX8122");
+        loan.OpeningBalance.ShouldBe(Money.FromDecimal(660097.62m));
+        loan.ClosingBalance.ShouldBe(Money.FromDecimal(649581.31m));
+        loan.Lines.Count.ShouldBe(2);
+    }
+
+    [Fact]
+    public void Parses_multi_page_table_with_rows_near_bottom_margin_above_footer()
+    {
+        using var builder = new PdfDocumentBuilder();
+        var font = builder.AddStandard14Font(Standard14Font.Helvetica);
+
+        var p1 = builder.AddPage(PageSize.A4);
+        p1.AddText("TRANSACTION DETAILS", 10, new PdfPoint(10, 760), font);
+        p1.AddText("SAVING ACCOUNT", 10, new PdfPoint(15, 745), font);
+        p1.AddText("XXXXXXX4321", 10, new PdfPoint(15, 730), font);
+        AddRow(p1, font, 700, "Date", "Transaction Reference", "Ref.No./Chq.No.", "Credit", "Debit", "Balance");
+        p1.AddText("Your Opening Balance on 01-12-25: 5,000.00", 8, new PdfPoint(12, 685), font);
+        // Bottom rows at y=60 and y=45 (below 65pt, above y=28 footer) must not be discarded as footers.
+        AddRow(p1, font, 60, "26-12-25", "ACHDr MANDATE01", "-", "0", "1,000.00", "4,000.00");
+        AddRow(p1, font, 45, "26-12-25", "UPI/DR/123456789012/ALICE/SBIN/alice@oksbi/", "-", "0", "250.00", "3,750.00");
+        p1.AddText("https://sbi.co.in 1 of 2", 8, new PdfPoint(20, 28), font);
+
+        var p2 = builder.AddPage(PageSize.A4);
+        p2.AddText("Transaction Fixed Deposits Details", 8, new PdfPoint(144, 737), font);
+        AddRow(p2, font, 685, "Date", "Transaction Reference", "Ref.No./Chq.No.", "Credit", "Debit", "Balance");
+        AddRow(p2, font, 670, "27-12-25", "INTEREST CREDIT", "-", "50.00", "0", "3,800.00");
+        p2.AddText("Your Closing Balance on 31-12-25: 3,800.00", 8, new PdfPoint(12, 650), font);
+        p2.AddText("https://sbi.co.in 2 of 2", 8, new PdfPoint(20, 28), font);
+
+        var doc = PdfWordReader.Read(builder.Build());
+        var parsed = SbiStatementParser.Parse(doc);
+
+        parsed.Sections.Count.ShouldBe(1);
+        parsed.Sections[0].Lines.Count.ShouldBe(3);
+        parsed.Sections[0].Lines[0].RunningBalance.ShouldBe(Money.FromDecimal(4000.00m));
+        parsed.Sections[0].Lines[1].RunningBalance.ShouldBe(Money.FromDecimal(3750.00m));
+        parsed.Sections[0].Lines[2].RunningBalance.ShouldBe(Money.FromDecimal(3800.00m));
+        parsed.Sections[0].ClosingBalance.ShouldBe(Money.FromDecimal(3800.00m));
+    }
+
     private static void AddRow(
         PdfPageBuilder page,
         PdfDocumentBuilder.AddedFont font,

@@ -614,11 +614,20 @@ describe("ReviewPage", () => {
       expect(lastUrl).toContain('"term":"SALARY"');
     });
 
-    // Switch to All lines: From/To dates and other filters stay fixed.
+    // Switch to All lines: defaults label state to Unlabelled while keeping From/To dates and other filters fixed.
     fireEvent.click(screen.getByRole("button", { name: "All lines" }));
     expect(await screen.findByLabelText("Filter statement lines")).toBeInTheDocument();
+    expect((screen.getByLabelText("Label state") as HTMLSelectElement).value).toBe("unlabelled");
     expect((screen.getByLabelText("From date") as HTMLInputElement).value).toBe("2026-11-01");
     expect((screen.getByLabelText("To date") as HTMLInputElement).value).toBe("2026-11-30");
     expect((screen.getByLabelText("Polarity") as HTMLSelectElement).value).toBe("C");
+
+    await waitFor(() => {
+      const lineUrls = fetchMock.mock.calls
+        .map(([u]) => (typeof u === "string" ? u : u instanceof Request ? u.url : String(u)))
+        .filter((u) => u.includes("/api/lines"));
+      const lastLineUrl = lineUrls[lineUrls.length - 1] ?? "";
+      expect(lastLineUrl).toContain("labelState=unlabelled");
+    });
   });
 });

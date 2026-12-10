@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useState, type ReactNode } from "react";
-import type { LineItem } from "@/api/client";
+import type { EntryItem, LineItem } from "@/api/client";
 
 export interface SearchClauseItem {
   id: string;
@@ -19,6 +19,14 @@ export interface LedgerFilterState {
   searchClauses: SearchClauseItem[];
 }
 
+export interface LedgerEntryFilterState {
+  accountId: number | "";
+  categoryId: number | "";
+  kind: "" | EntryItem["kind"];
+  from: string;
+  to: string;
+}
+
 export interface LedgerFilterContextValue {
   filters: LedgerFilterState;
   setAccountIds: (accountIds: number[]) => void;
@@ -29,6 +37,14 @@ export interface LedgerFilterContextValue {
   setDirection: (direction: PolarityFilter) => void;
   setSearchClauses: (clauses: SearchClauseItem[]) => void;
   resetSharedFilters: () => void;
+  ledgerFilters: LedgerEntryFilterState;
+  setLedgerAccountId: (accountId: number | "") => void;
+  setLedgerCategoryId: (categoryId: number | "") => void;
+  setLedgerKind: (kind: "" | EntryItem["kind"]) => void;
+  setLedgerFrom: (from: string) => void;
+  setLedgerTo: (to: string) => void;
+  openAccountInLedger: (accountId: number) => void;
+  resetLedgerFilters: () => void;
   stagedPairLines: LineItem[];
   toggleStagedPairLine: (line: LineItem) => void;
   stagePairLines: (lines: LineItem[]) => void;
@@ -49,6 +65,16 @@ export function createInitialLedgerFilters(): LedgerFilterState {
     maxAmount: "",
     direction: "any",
     searchClauses: createInitialSearchClauses(),
+  };
+}
+
+export function createInitialLedgerEntryFilters(): LedgerEntryFilterState {
+  return {
+    accountId: "",
+    categoryId: "",
+    kind: "",
+    from: "",
+    to: "",
   };
 }
 
@@ -88,6 +114,9 @@ const LedgerFilterContext = createContext<LedgerFilterContextValue | null>(null)
 
 export function useLedgerFilterStateValue(): LedgerFilterContextValue {
   const [filters, setFilters] = useState<LedgerFilterState>(createInitialLedgerFilters);
+  const [ledgerFilters, setLedgerFilters] = useState<LedgerEntryFilterState>(
+    createInitialLedgerEntryFilters,
+  );
   const [stagedPairLines, setStagedPairLines] = useState<LineItem[]>([]);
 
   const setAccountIds = useCallback((accountIds: number[]) => {
@@ -124,6 +153,40 @@ export function useLedgerFilterStateValue(): LedgerFilterContextValue {
 
   const resetSharedFilters = useCallback(() => {
     setFilters(createInitialLedgerFilters());
+  }, []);
+
+  const setLedgerAccountId = useCallback((accountId: number | "") => {
+    setLedgerFilters((prev) => ({ ...prev, accountId }));
+  }, []);
+
+  const setLedgerCategoryId = useCallback((categoryId: number | "") => {
+    setLedgerFilters((prev) => ({ ...prev, categoryId }));
+  }, []);
+
+  const setLedgerKind = useCallback((kind: "" | EntryItem["kind"]) => {
+    setLedgerFilters((prev) => ({ ...prev, kind }));
+  }, []);
+
+  const setLedgerFrom = useCallback((from: string) => {
+    setLedgerFilters((prev) => ({ ...prev, from }));
+  }, []);
+
+  const setLedgerTo = useCallback((to: string) => {
+    setLedgerFilters((prev) => ({ ...prev, to }));
+  }, []);
+
+  const openAccountInLedger = useCallback((accountId: number) => {
+    setLedgerFilters({
+      accountId,
+      categoryId: "",
+      kind: "",
+      from: "",
+      to: "",
+    });
+  }, []);
+
+  const resetLedgerFilters = useCallback(() => {
+    setLedgerFilters(createInitialLedgerEntryFilters());
   }, []);
 
   const toggleStagedPairLine = useCallback((line: LineItem) => {
@@ -175,6 +238,14 @@ export function useLedgerFilterStateValue(): LedgerFilterContextValue {
     setDirection,
     setSearchClauses,
     resetSharedFilters,
+    ledgerFilters,
+    setLedgerAccountId,
+    setLedgerCategoryId,
+    setLedgerKind,
+    setLedgerFrom,
+    setLedgerTo,
+    openAccountInLedger,
+    resetLedgerFilters,
     stagedPairLines,
     toggleStagedPairLine,
     stagePairLines,

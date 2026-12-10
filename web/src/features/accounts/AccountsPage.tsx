@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertCircle, CheckCircle2, Plus } from "lucide-react";
-import { Link } from "react-router";
+import { Link, useNavigate } from "react-router";
 import {
   ApiError,
   createAccount,
@@ -11,6 +11,7 @@ import {
   type AccountInput,
   type AccountPatch,
 } from "@/api/client";
+import { useLedgerFilters } from "@/app/LedgerFilterContext";
 import { formatDateOnly } from "@/lib/dates";
 import { formatMoney, isNegativeMoney, isValidMoneyString } from "@/lib/money";
 import { cn } from "@/lib/utils";
@@ -61,6 +62,8 @@ function normalizeMoneyInput(raw: string): string | null {
 
 export function AccountsPage() {
   const queryClient = useQueryClient();
+  const navigate = useNavigate();
+  const { openAccountInLedger } = useLedgerFilters();
 
   const [showAddForm, setShowAddForm] = useState(false);
   const [newName, setNewName] = useState("");
@@ -528,9 +531,25 @@ export function AccountsPage() {
               </thead>
               <tbody className="divide-y divide-border">
                 {accounts.map((account) => (
-                  <tr key={account.id} className="h-table-row">
+                  <tr
+                    key={account.id}
+                    className="h-table-row cursor-pointer transition-colors hover:bg-muted/50"
+                    onClick={() => {
+                      openAccountInLedger(account.id);
+                      navigate("/ledger");
+                    }}
+                  >
                     <td className="pr-4 font-medium text-foreground">
-                      {account.name}
+                      <Link
+                        to="/ledger"
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          openAccountInLedger(account.id);
+                        }}
+                        className="text-foreground underline-offset-4 hover:text-primary hover:underline"
+                      >
+                        {account.name}
+                      </Link>
                       {account.maskedIdentifier ? (
                         <span className="ml-2 text-xs font-normal text-muted-foreground tabular-nums">
                           ••{account.maskedIdentifier}
@@ -558,7 +577,8 @@ export function AccountsPage() {
                         type="button"
                         variant="ghost"
                         size="sm"
-                        onClick={() => {
+                        onClick={(event) => {
+                          event.stopPropagation();
                           setShowAddForm(false);
                           setEditingAccount(account);
                           setEditName(account.name);

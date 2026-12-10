@@ -848,7 +848,7 @@ public static partial class SbiStatementParser
 
     private static bool IsBannerOrFooterLine(VisualLine line, WordPage page, bool seenHeaderOnPage)
     {
-        if (line.YMid < 65.0)
+        if (line.YMid < 40.0 || (line.YMid < 65.0 && IsTrailingPageOfTotalFooter(line)))
         {
             return true;
         }
@@ -868,6 +868,25 @@ public static partial class SbiStatementParser
         }
 
         return false;
+    }
+
+    private static bool IsTrailingPageOfTotalFooter(VisualLine line)
+    {
+        if (line.Words.Count < 3)
+        {
+            return false;
+        }
+
+        var cur = line.Words[^3];
+        var ofWord = line.Words[^2];
+        var total = line.Words[^1];
+        return cur.Box.X >= 480.0
+            && ofWord.Box.Text.Equals("of", StringComparison.OrdinalIgnoreCase)
+            && int.TryParse(cur.Box.Text, NumberStyles.None, CultureInfo.InvariantCulture, out var pageNum)
+            && int.TryParse(total.Box.Text, NumberStyles.None, CultureInfo.InvariantCulture, out var totalPages)
+            && pageNum >= 1
+            && pageNum <= totalPages
+            && totalPages <= 500;
     }
 
     private static bool IsInsideNarrationBand(WordBox box, ColumnLayout columns) =>

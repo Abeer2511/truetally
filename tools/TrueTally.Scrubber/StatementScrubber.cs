@@ -862,28 +862,36 @@ public static partial class StatementScrubber
         return score;
     }
 
-    private static bool IsSbiTransactionDetailsHeading(IReadOnlyList<WordRef> row)
+    private static bool IsSbiTransactionDetailsHeading(IReadOnlyList<WordRef> row) =>
+        ContainsAdjacentTokens(row, "TRANSACTION", "DETAILS", maxOriginX: 250.0);
+
+    private static bool IsSbiTransactionOverviewHeading(IReadOnlyList<WordRef> row) =>
+        ContainsAdjacentTokens(row, "TRANSACTION", "OVERVIEW", maxOriginX: 250.0);
+
+    private static bool ContainsAdjacentTokens(
+        IReadOnlyList<WordRef> row,
+        string firstToken,
+        string secondToken,
+        double maxOriginX)
     {
-        if (row.Count < 2 || row[0].Box.X >= 250)
+        for (var i = 0; i < row.Count - 1; i++)
         {
-            return false;
+            var first = row[i];
+            var second = row[i + 1];
+            if (first.Box.X >= maxOriginX)
+            {
+                continue;
+            }
+
+            if (TrimEdgePunctuation(first.Box.Text).Equals(firstToken, StringComparison.OrdinalIgnoreCase)
+                && TrimEdgePunctuation(second.Box.Text).Equals(secondToken, StringComparison.OrdinalIgnoreCase)
+                && Math.Abs(second.Box.X - (first.Box.X + first.Box.Width)) <= 25.0)
+            {
+                return true;
+            }
         }
 
-        var hasTransaction = row.Any(static w => TrimEdgePunctuation(w.Box.Text).Equals("TRANSACTION", StringComparison.OrdinalIgnoreCase));
-        var hasDetails = row.Any(static w => TrimEdgePunctuation(w.Box.Text).Equals("DETAILS", StringComparison.OrdinalIgnoreCase));
-        return hasTransaction && hasDetails;
-    }
-
-    private static bool IsSbiTransactionOverviewHeading(IReadOnlyList<WordRef> row)
-    {
-        if (row.Count < 2 || row[0].Box.X >= 250)
-        {
-            return false;
-        }
-
-        var hasTransaction = row.Any(static w => TrimEdgePunctuation(w.Box.Text).Equals("TRANSACTION", StringComparison.OrdinalIgnoreCase));
-        var hasOverview = row.Any(static w => TrimEdgePunctuation(w.Box.Text).Equals("OVERVIEW", StringComparison.OrdinalIgnoreCase));
-        return hasTransaction && hasOverview;
+        return false;
     }
 
     private static bool TryDetectSbiAccountTypeHeading(IReadOnlyList<WordRef> row, out bool isLiability)

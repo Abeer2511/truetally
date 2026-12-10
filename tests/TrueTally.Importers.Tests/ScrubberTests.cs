@@ -543,6 +543,48 @@ public sealed class ScrubberTests
         loanClosing.ShouldNotBe(savClosing);
     }
 
+    [Fact]
+    public void Scrubbing_multi_page_sbi_table_with_banner_transaction_and_details_reconciles_across_pages()
+    {
+        using var builder = new PdfDocumentBuilder();
+        var font = builder.AddStandard14Font(Standard14Font.Helvetica);
+
+        void AddTopBanner(PdfPageBuilder page, int num, int total)
+        {
+            page.AddText("Transaction", 8, new PdfPoint(144, 737), font);
+            page.AddText("Fixed", 8, new PdfPoint(227, 737), font);
+            page.AddText("Deposits", 8, new PdfPoint(246, 737), font);
+            page.AddText("Details", 8, new PdfPoint(503, 737), font);
+            page.AddText($"Visit https://sbi.co.in {num} of {total}", 8, new PdfPoint(20, 28), font);
+        }
+
+        var p1 = builder.AddPage(PageSize.A4);
+        AddTopBanner(p1, 1, 2);
+        p1.AddText("TRANSACTION DETAILS", 11, new PdfPoint(10, 685), font);
+        p1.AddText("SAVING ACCOUNT", 10, new PdfPoint(15, 656), font);
+        p1.AddText("XXXXXXX1111", 10, new PdfPoint(15, 639), font);
+        p1.AddText("TRANSACTION OVERVIEW", 10, new PdfPoint(10, 231), font);
+        AddSbiRow(p1, font, 214, "Date", "Transaction Reference", "Ref.No./Chq.No.", "Credit", "Debit", "Balance");
+        p1.AddText("Your Opening Balance on 01-04-26: 5,882.34 null null null null", 8, new PdfPoint(12, 198), font);
+        AddSbiRow(p1, font, 73, "27-04-26", "ACHDr MANDATE01", "-", "0", "1,000.00", "4,882.34");
+        AddSbiRow(p1, font, 58, "28-04-26", "UPI/CR/885019829646/ALICE/SBIN/alice@oksbi/", "-", "336.34", "0", "5,218.68");
+
+        var p2 = builder.AddPage(PageSize.A4);
+        AddTopBanner(p2, 2, 2);
+        AddSbiRow(p2, font, 685, "Date", "Transaction Reference", "Ref.No./Chq.No.", "Credit", "Debit", "Balance");
+        AddSbiRow(p2, font, 669, "30-04-26", "UPI/CR/110288779621/BOB/SBIN/bob@oksbi/UPI", "-", "365.82", "0", "5,584.50");
+        p2.AddText("Your Closing Balance on 30-04-26: 5,584.50", 8, new PdfPoint(12, 654), font);
+
+        var originalDoc = PdfWordReader.Read(builder.Build());
+        var scrubbed = StatementScrubber.Scrub(originalDoc, ScrubBank.Sbi, seed: 17);
+        scrubbed.TransactionRowsReconciled.ShouldBe(3);
+
+        var parsed = SbiStatementParser.Parse(scrubbed.Document);
+        parsed.Sections.Count.ShouldBe(1);
+        parsed.Sections[0].Lines.Count.ShouldBe(3);
+        parsed.Sections[0].ClosingBalance.ShouldBe(parsed.Sections[0].Lines[^1].RunningBalance);
+    }
+
     private static byte[] BuildSyntheticMultiSectionSbiPdf()
     {
         using var builder = new PdfDocumentBuilder();

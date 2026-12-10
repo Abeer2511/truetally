@@ -14,6 +14,7 @@ import {
   type ManualEntryInput,
 } from "@/api/client";
 import { formatDateOnly } from "@/lib/dates";
+import { useLedgerFilters } from "@/app/LedgerFilterContext";
 import {
   formatInr,
   formatPaise,
@@ -73,12 +74,22 @@ function normalizeSignedMoney(raw: string): string | null {
 
 export function LedgerPage() {
   const queryClient = useQueryClient();
+  const {
+    ledgerFilters,
+    setLedgerAccountId,
+    setLedgerCategoryId,
+    setLedgerKind,
+    setLedgerFrom,
+    setLedgerTo,
+    resetLedgerFilters,
+  } = useLedgerFilters();
 
-  const [accountIdFilter, setAccountIdFilter] = useState<number | "">("");
-  const [categoryIdFilter, setCategoryIdFilter] = useState<number | "">("");
-  const [kindFilter, setKindFilter] = useState<"" | EntryItem["kind"]>("");
-  const [fromFilter, setFromFilter] = useState("");
-  const [toFilter, setToFilter] = useState("");
+  const accountIdFilter = ledgerFilters.accountId;
+  const categoryIdFilter = ledgerFilters.categoryId;
+  const kindFilter = ledgerFilters.kind;
+  const fromFilter = ledgerFilters.from;
+  const toFilter = ledgerFilters.to;
+
   const [cursor, setCursor] = useState<string | undefined>(undefined);
   const [loadedExtraPages, setLoadedExtraPages] = useState<EntryItem[]>([]);
 
@@ -576,108 +587,131 @@ export function LedgerPage() {
       ) : null}
 
       {/* Filters */}
-      <section className="grid gap-3 rounded-xl border border-border bg-card p-4 sm:grid-cols-2 lg:grid-cols-5">
-        <div>
-          <label htmlFor="ledger-acc" className="block text-xs font-medium text-secondary-foreground">
-            Account
-          </label>
-          <select
-            id="ledger-acc"
-            value={accountIdFilter}
-            onChange={(e) => {
-              setAccountIdFilter(e.target.value ? Number(e.target.value) : "");
-              setCursor(undefined);
-              setLoadedExtraPages([]);
-            }}
-            className="mt-1 w-full rounded-md border border-border bg-background px-3 py-1.5 text-sm text-foreground"
-          >
-            <option value="">All accounts</option>
-            {accounts.map((a) => (
-              <option key={a.id} value={a.id}>
-                {a.name}
-              </option>
-            ))}
-          </select>
+      <section className="flex flex-col gap-3 rounded-xl border border-border bg-card p-4">
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+          <div>
+            <label htmlFor="ledger-acc" className="block text-xs font-medium text-secondary-foreground">
+              Account
+            </label>
+            <select
+              id="ledger-acc"
+              value={accountIdFilter}
+              onChange={(e) => {
+                setLedgerAccountId(e.target.value ? Number(e.target.value) : "");
+                setCursor(undefined);
+                setLoadedExtraPages([]);
+              }}
+              className="mt-1 w-full rounded-md border border-border bg-background px-3 py-1.5 text-sm text-foreground"
+            >
+              <option value="">All accounts</option>
+              {accounts.map((a) => (
+                <option key={a.id} value={a.id}>
+                  {a.name}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div>
+            <label htmlFor="ledger-cat" className="block text-xs font-medium text-secondary-foreground">
+              Category
+            </label>
+            <select
+              id="ledger-cat"
+              value={categoryIdFilter}
+              onChange={(e) => {
+                setLedgerCategoryId(e.target.value ? Number(e.target.value) : "");
+                setCursor(undefined);
+                setLoadedExtraPages([]);
+              }}
+              className="mt-1 w-full rounded-md border border-border bg-background px-3 py-1.5 text-sm text-foreground"
+            >
+              <option value="">All categories</option>
+              {categories.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div>
+            <label htmlFor="ledger-kind" className="block text-xs font-medium text-secondary-foreground">
+              Kind
+            </label>
+            <select
+              id="ledger-kind"
+              value={kindFilter}
+              onChange={(e) => {
+                setLedgerKind(e.target.value as "" | EntryItem["kind"]);
+                setCursor(undefined);
+                setLoadedExtraPages([]);
+              }}
+              className="mt-1 w-full rounded-md border border-border bg-background px-3 py-1.5 text-sm text-foreground"
+            >
+              {ENTRY_KIND_FILTERS.map((k) => (
+                <option key={k.value || "all"} value={k.value}>
+                  {k.label}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div>
+            <label htmlFor="ledger-from" className="block text-xs font-medium text-secondary-foreground">
+              From
+            </label>
+            <input
+              id="ledger-from"
+              type="date"
+              value={fromFilter}
+              onChange={(e) => {
+                setLedgerFrom(e.target.value);
+                setCursor(undefined);
+                setLoadedExtraPages([]);
+              }}
+              className="mt-1 w-full rounded-md border border-border bg-background px-3 py-1.5 text-sm text-foreground"
+            />
+          </div>
+
+          <div>
+            <label htmlFor="ledger-to" className="block text-xs font-medium text-secondary-foreground">
+              To
+            </label>
+            <input
+              id="ledger-to"
+              type="date"
+              value={toFilter}
+              onChange={(e) => {
+                setLedgerTo(e.target.value);
+                setCursor(undefined);
+                setLoadedExtraPages([]);
+              }}
+              className="mt-1 w-full rounded-md border border-border bg-background px-3 py-1.5 text-sm text-foreground"
+            />
+          </div>
         </div>
 
-        <div>
-          <label htmlFor="ledger-cat" className="block text-xs font-medium text-secondary-foreground">
-            Category
-          </label>
-          <select
-            id="ledger-cat"
-            value={categoryIdFilter}
-            onChange={(e) => {
-              setCategoryIdFilter(e.target.value ? Number(e.target.value) : "");
-              setCursor(undefined);
-              setLoadedExtraPages([]);
-            }}
-            className="mt-1 w-full rounded-md border border-border bg-background px-3 py-1.5 text-sm text-foreground"
-          >
-            <option value="">All categories</option>
-            {categories.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.name}
-              </option>
-            ))}
-          </select>
-        </div>
-
-        <div>
-          <label htmlFor="ledger-kind" className="block text-xs font-medium text-secondary-foreground">
-            Kind
-          </label>
-          <select
-            id="ledger-kind"
-            value={kindFilter}
-            onChange={(e) => {
-              setKindFilter(e.target.value as "" | EntryItem["kind"]);
-              setCursor(undefined);
-              setLoadedExtraPages([]);
-            }}
-            className="mt-1 w-full rounded-md border border-border bg-background px-3 py-1.5 text-sm text-foreground"
-          >
-            {ENTRY_KIND_FILTERS.map((k) => (
-              <option key={k.value || "all"} value={k.value}>
-                {k.label}
-              </option>
-            ))}
-          </select>
-        </div>
-
-        <div>
-          <label htmlFor="ledger-from" className="block text-xs font-medium text-secondary-foreground">
-            From
-          </label>
-          <input
-            id="ledger-from"
-            type="date"
-            value={fromFilter}
-            onChange={(e) => {
-              setFromFilter(e.target.value);
-              setCursor(undefined);
-              setLoadedExtraPages([]);
-            }}
-            className="mt-1 w-full rounded-md border border-border bg-background px-3 py-1.5 text-sm text-foreground"
-          />
-        </div>
-
-        <div>
-          <label htmlFor="ledger-to" className="block text-xs font-medium text-secondary-foreground">
-            To
-          </label>
-          <input
-            id="ledger-to"
-            type="date"
-            value={toFilter}
-            onChange={(e) => {
-              setToFilter(e.target.value);
-              setCursor(undefined);
-              setLoadedExtraPages([]);
-            }}
-            className="mt-1 w-full rounded-md border border-border bg-background px-3 py-1.5 text-sm text-foreground"
-          />
-        </div>
+        {(accountIdFilter !== "" ||
+          categoryIdFilter !== "" ||
+          kindFilter !== "" ||
+          fromFilter !== "" ||
+          toFilter !== "") ? (
+          <div className="flex justify-end">
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={() => {
+                resetLedgerFilters();
+                setCursor(undefined);
+                setLoadedExtraPages([]);
+              }}
+            >
+              Reset filters
+            </Button>
+          </div>
+        ) : null}
       </section>
 
       {/* Entries list */}
