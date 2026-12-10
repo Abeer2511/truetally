@@ -16,7 +16,8 @@ public sealed record JobDto(
     [property: JsonPropertyName("errorCode")] string? ErrorCode,
     [property: JsonPropertyName("errorDetail")] string? ErrorDetail,
     [property: JsonPropertyName("startedAt")] DateTimeOffset? StartedAt,
-    [property: JsonPropertyName("finishedAt")] DateTimeOffset? FinishedAt);
+    [property: JsonPropertyName("finishedAt")] DateTimeOffset? FinishedAt,
+    [property: JsonPropertyName("updatedAt")] DateTimeOffset UpdatedAt);
 
 public sealed record JobRefDto(
     [property: JsonPropertyName("jobId")] int JobId);
@@ -120,5 +121,6 @@ public static class JobEndpoints
         ErrorCode: job.ErrorCode,
         ErrorDetail: job.ErrorDetail,
         StartedAt: job.StartedAt,
-        FinishedAt: job.FinishedAt);
+        FinishedAt: job.FinishedAt,
+        UpdatedAt: job.UpdatedAt);
 }

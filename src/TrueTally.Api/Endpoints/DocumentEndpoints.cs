@@ -33,6 +33,7 @@ public sealed record PreviewLineDto(
     [property: JsonPropertyName("direction")] string Direction,
     [property: JsonPropertyName("reference")] string? Reference,
     [property: JsonPropertyName("description")] string Description,
+    [property: JsonPropertyName("runningBalance")] string? RunningBalance,
     [property: JsonPropertyName("page")] int Page,
     [property: JsonPropertyName("rowOnPage")] int RowOnPage);
 
@@ -100,6 +101,7 @@ public sealed record ImportPreviewDto(
     [property: JsonPropertyName("newLines")] int NewLines,
     [property: JsonPropertyName("existingLines")] int ExistingLines,
     [property: JsonPropertyName("possibleDuplicates")] IReadOnlyList<PossibleDuplicateDto> PossibleDuplicates,
+    [property: JsonPropertyName("lines")] IReadOnlyList<PreviewLineDto> Lines,
     [property: JsonPropertyName("checks")] IReadOnlyList<ImportCheckDto> Checks,
     [property: JsonPropertyName("overlapsClosedMonth")] string? OverlapsClosedMonth,
     [property: JsonPropertyName("sections")] IReadOnlyList<ImportPreviewSectionDto> Sections);

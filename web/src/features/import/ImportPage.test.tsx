@@ -147,6 +147,7 @@ describe("ImportPage", () => {
                     direction: "D",
                     reference: "689857693999",
                     description: "UPI/DR/689857693999/CAFE",
+                    runningBalance: "15000.00",
                     page: 7,
                     rowOnPage: 4,
                   },
@@ -183,6 +184,31 @@ describe("ImportPage", () => {
             { name: "running_balance", passed: true },
             { name: "opening_closing", passed: true },
           ],
+          lines: isSection2
+            ? [
+                {
+                  postingDate: "2026-10-05",
+                  amount: "5512.90",
+                  direction: "C",
+                  reference: null,
+                  description: "DEPOSIT TRANSFER",
+                  runningBalance: "161031.20",
+                  page: 10,
+                  rowOnPage: 1,
+                },
+              ]
+            : [
+                {
+                  postingDate: "2026-10-01",
+                  amount: "77.02",
+                  direction: "C",
+                  reference: "689857693934",
+                  description: "UPI/CR/689857693934/PAVELHA/HDFC/fki3569@ok",
+                  runningBalance: "22669.53",
+                  page: 7,
+                  rowOnPage: 1,
+                },
+              ],
           overlapsClosedMonth: null,
           sections: [
             {
@@ -286,6 +312,8 @@ describe("ImportPage", () => {
     // Preview parsed multi-section document & keep duplicate decision -> commit -> undo.
     fireEvent.click(screen.getByRole("button", { name: "Preview" }));
     expect(await screen.findByText("Possible duplicate rows (1)")).toBeInTheDocument();
+    expect(screen.getByText("UPI/CR/689857693934/PAVELHA/HDFC/fki3569@ok")).toBeInTheDocument();
+    expect(screen.getByText("₹22,669.53")).toBeInTheDocument();
 
     const decisionSelect = screen.getByLabelText("Decision for row 3");
     fireEvent.change(decisionSelect, { target: { value: "keep" } });
@@ -299,5 +327,191 @@ describe("ImportPage", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Undo import" }));
     expect(await screen.findByText(/15 removed/)).toBeInTheDocument();
+  });
+
+  it("shows extracted lines for every dropped and re-uploaded file in a multi-file drop", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = typeof input === "string" ? input : input instanceof Request ? input.url : String(input);
+        const method = (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase();
+
+        if (url.includes("/api/accounts") && method === "GET") {
+          return jsonResponse([
+            {
+              id: 10,
+              kind: "savings",
+              name: "SBI Savings",
+              institution: "sbi",
+              maskedIdentifier: "5951",
+              currency: "INR",
+              openingDate: "2026-04-01",
+              openingBalance: "1000.00",
+              balance: "1000.00",
+              balanceAsOf: "2026-10-31",
+              coveredTo: "2026-10-31",
+              isSpendingAccount: true,
+              statementDueDay: null,
+              archived: false,
+            },
+          ]);
+        }
+
+        if (url.endsWith("/api/documents") && method === "GET") {
+          return jsonResponse([
+            {
+              id: 1,
+              docType: "sbi_statement",
+              accountId: 10,
+              originalFilename: "sbi-nov.pdf",
+              pageCount: 11,
+              status: "parsed",
+              rejectCode: null,
+              rejectDetail: null,
+              parserName: "sbi_statement",
+              parserVersion: "1.0.0",
+              receivedAt: "2026-12-10T10:00:00Z",
+              committedAt: null,
+              jobId: 11,
+            },
+            {
+              id: 2,
+              docType: "sbi_statement",
+              accountId: 10,
+              originalFilename: "sbi-aug.pdf",
+              pageCount: 11,
+              status: "committed",
+              rejectCode: null,
+              rejectDetail: null,
+              parserName: "sbi_statement",
+              parserVersion: "1.0.0",
+              receivedAt: "2026-12-10T09:00:00Z",
+              committedAt: "2026-12-10T09:05:00Z",
+              jobId: 12,
+            },
+          ]);
+        }
+
+        if (url.endsWith("/api/documents") && method === "POST") {
+          return jsonResponse(
+            [
+              { fileName: "sbi-nov.pdf", outcome: "queued", documentId: 1, jobId: 11 },
+              { fileName: "sbi-aug.pdf", outcome: "duplicate_file", documentId: 2, jobId: 12 },
+            ],
+            202,
+          );
+        }
+
+        if (url.endsWith("/api/jobs/11") && method === "GET") {
+          return jsonResponse({
+            id: 11,
+            kind: "parse_document",
+            subjectId: 1,
+            status: "done",
+            attempts: 1,
+            errorCode: null,
+            errorDetail: null,
+            startedAt: "2026-12-10T10:00:01Z",
+            finishedAt: "2026-12-10T10:00:02Z",
+            updatedAt: "2026-12-10T10:00:02Z",
+          });
+        }
+
+        if (url.includes("/api/documents/1/preview") && method === "GET") {
+          return jsonResponse({
+            documentId: 1,
+            docType: "sbi_statement",
+            accountId: 10,
+            candidateAccountIds: [10],
+            periodStart: "2026-11-01",
+            periodEnd: "2026-11-30",
+            openingBalance: "5000.00",
+            closingBalance: "4800.00",
+            totalLines: 1,
+            newLines: 1,
+            existingLines: 0,
+            possibleDuplicates: [],
+            lines: [
+              {
+                postingDate: "2026-11-05",
+                amount: "200.00",
+                direction: "D",
+                reference: "999888777666",
+                description: "UPI/DR/999888777666/GROCER/HDFC/grocer@ok",
+                runningBalance: "4800.00",
+                page: 8,
+                rowOnPage: 1,
+              },
+            ],
+            checks: [
+              { name: "running_balance", passed: true },
+              { name: "opening_closing", passed: true },
+            ],
+            overlapsClosedMonth: null,
+            sections: [],
+          });
+        }
+
+        if (url.includes("/api/documents/2/preview") && method === "GET") {
+          return jsonResponse({
+            documentId: 2,
+            docType: "sbi_statement",
+            accountId: 10,
+            candidateAccountIds: [10],
+            periodStart: "2026-08-01",
+            periodEnd: "2026-08-31",
+            openingBalance: "3000.00",
+            closingBalance: "3500.00",
+            totalLines: 1,
+            newLines: 0,
+            existingLines: 1,
+            possibleDuplicates: [],
+            lines: [
+              {
+                postingDate: "2026-08-12",
+                amount: "500.00",
+                direction: "C",
+                reference: "111222333444",
+                description: "UPI/CR/111222333444/SALARY/ICIC/pay@ok",
+                runningBalance: "3500.00",
+                page: 8,
+                rowOnPage: 2,
+              },
+            ],
+            checks: [
+              { name: "running_balance", passed: true },
+              { name: "opening_closing", passed: true },
+            ],
+            overlapsClosedMonth: null,
+            sections: [],
+          });
+        }
+
+        throw new Error(`Unexpected request: ${method} ${url}`);
+      }),
+    );
+
+    const { container } = render(
+      <QueryClientProvider client={createAppQueryClient()}>
+        <MemoryRouter>
+          <ImportPage />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    await screen.findByText("sbi-nov.pdf");
+
+    const input = container.querySelector('input[type="file"]') as HTMLInputElement;
+    const files = [
+      new File(["pdf1"], "sbi-nov.pdf", { type: "application/pdf" }),
+      new File(["pdf2"], "sbi-aug.pdf", { type: "application/pdf" }),
+    ];
+    fireEvent.change(input, { target: { files } });
+
+    expect(await screen.findByText("Recent upload results")).toBeInTheDocument();
+    expect(await screen.findByText("UPI/CR/111222333444/SALARY/ICIC/pay@ok")).toBeInTheDocument();
+    expect(screen.getAllByText("UPI/DR/999888777666/GROCER/HDFC/grocer@ok").length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByText("duplicate_file")).toBeInTheDocument();
+    expect(screen.getByText("queued")).toBeInTheDocument();
   });
 });

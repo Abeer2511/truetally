@@ -1330,6 +1330,9 @@ components:
               matches:
                 type: array
                 items: { $ref: '#/components/schemas/Line' }
+        lines:
+          type: array
+          items: { $ref: '#/components/schemas/PreviewLine' }
         checks:
           type: array
           items:
@@ -1365,6 +1368,7 @@ components:
         direction: { type: string, enum: [D, C] }
         reference: { type: [string, 'null'] }
         description: { type: string }
+        runningBalance: { $ref: '#/components/schemas/NullableMoney' }
         page: { type: integer }
         rowOnPage: { type: integer }
     ImportResult:
@@ -1393,6 +1397,7 @@ components:
         errorDetail: { type: [string, 'null'] }
         startedAt: { type: [string, 'null'], format: date-time }
         finishedAt: { type: [string, 'null'], format: date-time }
+        updatedAt: { type: string, format: date-time }
     JobRef:
       type: object
       required: [jobId]

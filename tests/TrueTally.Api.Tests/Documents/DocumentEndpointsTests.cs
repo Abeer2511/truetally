@@ -87,6 +87,10 @@ public sealed class DocumentEndpointsTests
         preview.NewLines.ShouldBe(2);
         preview.ExistingLines.ShouldBe(0);
         preview.PossibleDuplicates.ShouldBeEmpty();
+        preview.Lines.Count.ShouldBe(2);
+        preview.Lines[0].Description.ShouldContain("Lunch");
+        preview.Lines[0].RunningBalance.ShouldBe("850.00");
+        preview.Lines[1].RunningBalance.ShouldBe("1350.00");
         preview.Checks.ShouldAllBe(c => c.Passed);
 
         // Commit -> pre_import backup taken first, 2 lines + 2 derived entries created.
@@ -99,6 +103,14 @@ public sealed class DocumentEndpointsTests
         commitResult.Status.ShouldBe(DocumentStatuses.Committed);
         commitResult.LinesAdded.ShouldBe(2);
         commitResult.LinesAlreadyPresent.ShouldBe(0);
+
+        // Preview remains available after commit so re-uploaded/committed files still show extracted lines.
+        var committedPreview = await harness.Client.GetFromJsonAsync<ImportPreviewDto>($"/api/documents/{upload1[0].DocumentId}/preview");
+        committedPreview.ShouldNotBeNull();
+        committedPreview.TotalLines.ShouldBe(2);
+        committedPreview.NewLines.ShouldBe(0);
+        committedPreview.ExistingLines.ShouldBe(2);
+        committedPreview.Lines.Count.ShouldBe(2);
 
         await using (var db = await dbFactory.CreateDbContextAsync())
         {

@@ -17,6 +17,7 @@ export type Category = components["schemas"]["Category"];
 export type DocumentItem = components["schemas"]["Document"];
 export type UploadResult = components["schemas"]["UploadResult"];
 export type ImportPreview = components["schemas"]["ImportPreview"];
+export type PreviewLine = components["schemas"]["PreviewLine"];
 export type ImportResult = components["schemas"]["ImportResult"];
 export type LineItem = components["schemas"]["Line"];
 export type LineRef = components["schemas"]["LineRef"];

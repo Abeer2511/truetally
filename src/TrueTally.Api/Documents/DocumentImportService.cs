@@ -648,6 +648,7 @@ public sealed partial class DocumentImportService(
             NewLines: newLines,
             ExistingLines: existingLines,
             PossibleDuplicates: possibleDuplicates,
+            Lines: stagedLines.Select(ToPreviewLineDto).ToList(),
             Checks:
             [
                 new ImportCheckDto("running_balance", true),
@@ -1162,12 +1163,7 @@ public sealed partial class DocumentImportService(
             throw CreateRejectedProblem(doc);
         }
 
-        if (doc.Status == DocumentStatuses.Committed)
-        {
-            throw new DocumentImportProblemException(409, "already_committed", "Document is already committed");
-        }
-
-        if (doc.Status != DocumentStatuses.Parsed && doc.Status != DocumentStatuses.Undone)
+        if (doc.Status is not (DocumentStatuses.Parsed or DocumentStatuses.Undone or DocumentStatuses.Committed))
         {
             throw new DocumentImportProblemException(409, "not_parsed", "Document has not been parsed yet");
         }
@@ -1281,6 +1277,7 @@ public sealed partial class DocumentImportService(
             Direction: line.Direction,
             Reference: line.Reference,
             Description: line.Description,
+            RunningBalance: line.RunningBalance is decimal rb ? Money.FromDecimal(rb).ToApiString() : null,
             Page: line.Page,
             RowOnPage: line.RowOnPage);
 

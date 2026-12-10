@@ -1013,6 +1013,7 @@ export interface components {
                 line: components["schemas"]["PreviewLine"];
                 matches: components["schemas"]["Line"][];
             }[];
+            lines?: components["schemas"]["PreviewLine"][];
             checks: {
                 /** @description e.g. running_balance, opening_closing */
                 name: string;
@@ -1042,6 +1043,7 @@ export interface components {
             direction: "D" | "C";
             reference: string | null;
             description: string;
+            runningBalance?: components["schemas"]["NullableMoney"];
             page: number;
             rowOnPage: number;
         };
@@ -1066,6 +1068,8 @@ export interface components {
             startedAt: string | null;
             /** Format: date-time */
             finishedAt: string | null;
+            /** Format: date-time */
+            updatedAt?: string;
         };
         JobRef: {
             jobId: number;

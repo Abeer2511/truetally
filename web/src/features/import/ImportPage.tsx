@@ -1,6 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertCircle, CheckCircle2, FileUp, RotateCcw, Upload } from "lucide-react";
+import { AlertCircle, CheckCircle2, ChevronDown, ChevronRight, FileUp, RotateCcw, Upload } from "lucide-react";
 import { Link } from "react-router";
 import {
   ApiError,
@@ -14,6 +14,7 @@ import {
   uploadDocuments,
   type DocumentItem,
   type ImportResult,
+  type PreviewLine,
   type UploadResult,
 } from "@/api/client";
 import { formatDateOnly, formatTimestamp } from "@/lib/dates";
@@ -69,6 +70,212 @@ function docStatusTone(status: DocumentItem["status"]): "ok" | "warn" | "down" {
   }
 }
 
+function isDocumentPreviewable(status: DocumentItem["status"] | undefined): boolean {
+  return status === "parsed" || status === "committed" || status === "undone";
+}
+
+function ExtractedLinesTable({ lines }: { lines: PreviewLine[] }) {
+  if (lines.length === 0) {
+    return (
+      <p className="text-xs text-muted-foreground">
+        No transaction lines extracted in this section.
+      </p>
+    );
+  }
+
+  return (
+    <div className="max-h-96 overflow-auto rounded-md border border-border">
+      <table className="w-full border-collapse text-left text-xs">
+        <thead className="sticky top-0 bg-muted">
+          <tr className="h-table-row-dense border-b border-border text-muted-foreground">
+            <th className="px-3 font-medium">Date</th>
+            <th className="px-3 font-medium">Description</th>
+            <th className="px-3 font-medium">Ref</th>
+            <th className="px-3 text-right font-medium">Amount</th>
+            <th className="px-3 text-right font-medium">Balance</th>
+            <th className="px-3 text-right font-medium">Page / Row</th>
+          </tr>
+        </thead>
+        <tbody className="divide-y divide-border bg-card">
+          {lines.map((line, idx) => (
+            <tr key={`${line.page}-${line.rowOnPage}-${idx}`} className="h-table-row-dense">
+              <td className="whitespace-nowrap px-3 text-secondary-foreground tabular-nums">
+                {formatDateOnly(line.postingDate)}
+              </td>
+              <td className="px-3 font-medium text-foreground">{line.description}</td>
+              <td className="whitespace-nowrap px-3 text-muted-foreground tabular-nums">
+                {line.reference ?? "—"}
+              </td>
+              <td
+                className={cn(
+                  "whitespace-nowrap px-3 text-right font-medium tabular-nums",
+                  line.direction === "C" ? "text-positive" : "text-foreground",
+                )}
+              >
+                {line.direction === "D" ? "-" : "+"}
+                {formatMoney(line.amount)}
+              </td>
+              <td className="whitespace-nowrap px-3 text-right text-secondary-foreground tabular-nums">
+                {line.runningBalance ? formatMoney(line.runningBalance) : "—"}
+              </td>
+              <td className="whitespace-nowrap px-3 text-right text-muted-foreground tabular-nums">
+                p{line.page} r{line.rowOnPage}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function RecentUploadItemCard({
+  item,
+  linkedDoc,
+  isSelected,
+  isRetrying,
+  onSelectForCommit,
+  onRetry,
+}: {
+  item: UploadResult;
+  linkedDoc: DocumentItem | null;
+  isSelected: boolean;
+  isRetrying: boolean;
+  onSelectForCommit: (documentId: number) => void;
+  onRetry: (jobId: number) => void;
+}) {
+  const [expanded, setExpanded] = useState(true);
+  const [sectionIndex, setSectionIndex] = useState<number | undefined>(undefined);
+  const previewable = item.documentId !== null && isDocumentPreviewable(linkedDoc?.status);
+
+  const previewQuery = useQuery({
+    queryKey: ["import-preview", item.documentId, sectionIndex ?? "default"],
+    queryFn: () => fetchImportPreview(item.documentId!, sectionIndex),
+    enabled: previewable && expanded,
+    retry: false,
+  });
+
+  const preview = previewQuery.data;
+  const extractedLines = preview?.lines ?? [];
+
+  return (
+    <li className="rounded-md border border-border px-3 py-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="font-medium text-foreground">{item.fileName}</span>
+          <StatusBadge
+            tone={
+              item.outcome === "unsupported" || item.outcome === "password_protected"
+                ? "down"
+                : item.outcome === "queued"
+                  ? "ok"
+                  : "warn"
+            }
+            label={item.outcome}
+          />
+          {linkedDoc ? (
+            <StatusBadge tone={docStatusTone(linkedDoc.status)} label={linkedDoc.status} />
+          ) : null}
+          {item.jobId ? (
+            <span className="text-xs text-muted-foreground tabular-nums">Job #{item.jobId}</span>
+          ) : null}
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          {item.jobId && linkedDoc?.status === "rejected" ? (
+            <Button
+              type="button"
+              variant="outline"
+              size="xs"
+              disabled={isRetrying}
+              onClick={() => onRetry(item.jobId!)}
+            >
+              <RotateCcw className="h-icon-sm w-icon-sm" aria-hidden="true" />
+              Retry
+            </Button>
+          ) : null}
+          {previewable && item.documentId !== null ? (
+            <>
+              <Button
+                type="button"
+                variant="ghost"
+                size="xs"
+                onClick={() => setExpanded((prev) => !prev)}
+              >
+                {expanded ? (
+                  <ChevronDown className="h-icon-sm w-icon-sm" aria-hidden="true" />
+                ) : (
+                  <ChevronRight className="h-icon-sm w-icon-sm" aria-hidden="true" />
+                )}
+                {expanded ? "Hide lines" : "Show lines"}
+              </Button>
+              {!isSelected ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="xs"
+                  onClick={() => onSelectForCommit(item.documentId!)}
+                >
+                  Open in commit panel
+                </Button>
+              ) : null}
+            </>
+          ) : null}
+        </div>
+      </div>
+
+      {linkedDoc?.status === "rejected" && linkedDoc.rejectDetail ? (
+        <p className="mt-2 text-xs text-destructive">{linkedDoc.rejectDetail}</p>
+      ) : null}
+
+      {previewable && expanded ? (
+        <div className="mt-3 flex flex-col gap-3 border-t border-border pt-3">
+          {previewQuery.isLoading ? (
+            <p className="text-xs text-muted-foreground">Loading extracted lines...</p>
+          ) : previewQuery.isError ? (
+            <p className="text-xs text-destructive" role="alert">
+              {previewQuery.error instanceof ApiError
+                ? previewQuery.error.message
+                : "Could not load extracted lines."}
+            </p>
+          ) : preview ? (
+            <>
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-secondary-foreground">
+                <div className="flex flex-wrap items-center gap-3 tabular-nums">
+                  <span>
+                    {formatDateOnly(preview.periodStart)} – {formatDateOnly(preview.periodEnd)}
+                  </span>
+                  <span>Opening: {formatMoney(preview.openingBalance)}</span>
+                  <span>Closing: {formatMoney(preview.closingBalance)}</span>
+                  <span>
+                    {preview.newLines} new · {preview.existingLines} existing ({preview.totalLines} total)
+                  </span>
+                </div>
+                {(preview.sections?.length ?? 0) > 1 ? (
+                  <select
+                    aria-label={`Section for ${item.fileName}`}
+                    value={sectionIndex ?? preview.sections?.[0]?.sectionIndex ?? 0}
+                    onChange={(event) => setSectionIndex(Number(event.target.value))}
+                    className="h-7 rounded-md border border-input bg-card px-2 text-xs text-foreground"
+                  >
+                    {(preview.sections ?? []).map((section) => (
+                      <option key={section.sectionIndex} value={section.sectionIndex}>
+                        Section {section.sectionIndex + 1}: {section.accountType}
+                        {section.maskedAccountNumber ? ` (${section.maskedAccountNumber})` : ""} ·{" "}
+                        {section.totalLines} line(s)
+                      </option>
+                    ))}
+                  </select>
+                ) : null}
+              </div>
+              <ExtractedLinesTable lines={extractedLines} />
+            </>
+          ) : null}
+        </div>
+      ) : null}
+    </li>
+  );
+}
+
 export function ImportPage() {
   const queryClient = useQueryClient();
   const fileInputId = useId();
@@ -87,6 +294,12 @@ export function ImportPage() {
   const documentsQuery = useQuery({
     queryKey: ["documents"],
     queryFn: () => fetchDocuments(),
+    refetchInterval: (query) => {
+      const list = query.state.data ?? [];
+      return list.some((doc) => doc.status === "received" || doc.status === "parsing")
+        ? 1500
+        : false;
+    },
     retry: false,
   });
 
@@ -356,48 +569,25 @@ export function ImportPage() {
       {recentUploads.length > 0 ? (
         <section className="rounded-lg border border-border bg-card p-5">
           <h2 className="text-base font-medium text-foreground">Recent upload results</h2>
-          <ul className="mt-3 flex flex-col gap-2 text-sm">
+          <ul className="mt-3 flex flex-col gap-3 text-sm">
             {recentUploads.map((item, idx) => {
               const linkedDoc =
                 item.documentId !== null
                   ? documents.find((d) => d.id === item.documentId) ?? null
                   : null;
               return (
-                <li
-                  key={`${item.fileName}-${idx}`}
-                  className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border px-3 py-2"
-                >
-                  <span className="font-medium text-foreground">{item.fileName}</span>
-                  <div className="flex items-center gap-2">
-                    <StatusBadge
-                      tone={
-                        item.outcome === "unsupported" || item.outcome === "password_protected"
-                          ? "down"
-                          : item.outcome === "queued"
-                            ? "ok"
-                            : "warn"
-                      }
-                      label={item.outcome}
-                    />
-                    {item.jobId ? (
-                      <span className="text-xs text-muted-foreground tabular-nums">
-                        Job #{item.jobId}
-                      </span>
-                    ) : null}
-                    {item.jobId && linkedDoc?.status === "rejected" ? (
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="xs"
-                        disabled={retryMutation.isPending}
-                        onClick={() => retryMutation.mutate(item.jobId!)}
-                      >
-                        <RotateCcw className="h-icon-sm w-icon-sm" aria-hidden="true" />
-                        Retry
-                      </Button>
-                    ) : null}
-                  </div>
-                </li>
+                <RecentUploadItemCard
+                  key={`${item.fileName}-${item.documentId ?? idx}`}
+                  item={item}
+                  linkedDoc={linkedDoc}
+                  isSelected={item.documentId !== null && selectedDocId === item.documentId}
+                  isRetrying={retryMutation.isPending}
+                  onSelectForCommit={(docId) => {
+                    setSelectedDocId(docId);
+                    setSelectedSectionIndex(undefined);
+                  }}
+                  onRetry={(jobId) => retryMutation.mutate(jobId)}
+                />
               );
             })}
           </ul>
@@ -417,13 +607,41 @@ export function ImportPage() {
                     ? "ok"
                     : activeJobQuery.data.status === "failed"
                       ? "down"
-                      : "warn"
+                      : activeJobQuery.data.status === "running"
+                        ? "info"
+                        : "warn"
                 }
                 label={activeJobQuery.data.status}
               />
+              {activeJobQuery.data.attempts > 0 ? (
+                <span className="text-xs text-muted-foreground tabular-nums">
+                  {activeJobQuery.data.status === "pending"
+                    ? `Retrying (prior attempts: ${activeJobQuery.data.attempts})`
+                    : `Attempt ${activeJobQuery.data.attempts}`}
+                </span>
+              ) : null}
+              {activeJobQuery.data.status === "pending" ? (
+                <span className="text-xs text-secondary-foreground">
+                  Waiting for background worker (checks every 2s)...
+                </span>
+              ) : activeJobQuery.data.status === "running" ? (
+                <span className="text-xs text-secondary-foreground">
+                  Parsing statement...
+                </span>
+              ) : null}
               {activeJobQuery.data.errorCode ? (
                 <span className="text-xs text-destructive">
                   {activeJobQuery.data.errorCode}: {activeJobQuery.data.errorDetail}
+                </span>
+              ) : null}
+              {(activeJobQuery.data.finishedAt ?? activeJobQuery.data.updatedAt ?? activeJobQuery.data.startedAt) ? (
+                <span className="text-xs text-muted-foreground tabular-nums">
+                  Updated{" "}
+                  {formatTimestamp(
+                    (activeJobQuery.data.finishedAt ??
+                      activeJobQuery.data.updatedAt ??
+                      activeJobQuery.data.startedAt)!,
+                  )}
                 </span>
               ) : null}
             </div>
@@ -652,60 +870,75 @@ export function ImportPage() {
                 </div>
               ) : null}
 
-              <div className="flex flex-wrap items-end justify-between gap-4 border-t border-border pt-4">
-                <div className="flex flex-col gap-1">
-                  <label htmlFor="commit-account-select" className="text-xs font-medium text-secondary-foreground">
-                    Target account
-                  </label>
-                  <select
-                    id="commit-account-select"
-                    value={selectedAccountId}
-                    onChange={(event) =>
-                      setSelectedAccountId(event.target.value ? Number(event.target.value) : "")
-                    }
-                    className="h-nav-row min-w-sidebar rounded-md border border-input bg-card px-3 text-sm text-foreground"
-                  >
-                    <option value="">Select account...</option>
-                    {importableAccounts.map((account) => (
-                      <option key={account.id} value={account.id}>
-                        {account.name}
-                        {account.maskedIdentifier ? ` (••${account.maskedIdentifier})` : ""}
-                      </option>
-                    ))}
-                  </select>
-                  {importableAccounts.length === 0 ? (
-                    <p className="text-xs text-warning">
-                      No personal accounts found yet.{" "}
-                      <Link to="/accounts" className="text-primary underline">
-                        Add an account on Accounts
-                      </Link>{" "}
-                      first.
-                    </p>
-                  ) : null}
-                </div>
+              <div className="flex flex-col gap-2">
+                <h3 className="text-sm font-medium text-foreground">
+                  Extracted lines ({(preview.lines ?? []).length > 0 ? (preview.lines ?? []).length : preview.totalLines})
+                </h3>
+                <ExtractedLinesTable lines={preview.lines ?? []} />
+              </div>
 
-                <Button
-                  type="button"
-                  disabled={
-                    commitMutation.isPending ||
-                    selectedAccountId === "" ||
-                    preview.totalLines === 0
-                  }
-                  onClick={() => {
-                    const decisions = preview.possibleDuplicates.map((dup) => ({
-                      lineIndex: dup.lineIndex,
-                      decision: duplicateDecisions[dup.lineIndex] ?? ("skip" as const),
-                    }));
-                    commitMutation.mutate({
-                      documentId: preview.documentId,
-                      accountId: typeof selectedAccountId === "number" ? selectedAccountId : undefined,
-                      sectionIndex: selectedSectionIndex,
-                      decisions,
-                    });
-                  }}
-                >
-                  {commitMutation.isPending ? "Committing..." : "Commit import"}
-                </Button>
+              <div className="flex flex-wrap items-end justify-between gap-4 border-t border-border pt-4">
+                {selectedDoc.status === "committed" && (preview.sections?.length ?? 0) <= 1 ? (
+                  <p className="text-xs text-secondary-foreground">
+                    This statement has already been committed to the ledger.
+                  </p>
+                ) : (
+                  <>
+                    <div className="flex flex-col gap-1">
+                      <label htmlFor="commit-account-select" className="text-xs font-medium text-secondary-foreground">
+                        Target account
+                      </label>
+                      <select
+                        id="commit-account-select"
+                        value={selectedAccountId}
+                        onChange={(event) =>
+                          setSelectedAccountId(event.target.value ? Number(event.target.value) : "")
+                        }
+                        className="h-nav-row min-w-sidebar rounded-md border border-input bg-card px-3 text-sm text-foreground"
+                      >
+                        <option value="">Select account...</option>
+                        {importableAccounts.map((account) => (
+                          <option key={account.id} value={account.id}>
+                            {account.name}
+                            {account.maskedIdentifier ? ` (••${account.maskedIdentifier})` : ""}
+                          </option>
+                        ))}
+                      </select>
+                      {importableAccounts.length === 0 ? (
+                        <p className="text-xs text-warning">
+                          No personal accounts found yet.{" "}
+                          <Link to="/accounts" className="text-primary underline">
+                            Add an account on Accounts
+                          </Link>{" "}
+                          first.
+                        </p>
+                      ) : null}
+                    </div>
+
+                    <Button
+                      type="button"
+                      disabled={
+                        commitMutation.isPending ||
+                        selectedAccountId === "" ||
+                        preview.totalLines === 0
+                      }
+                      onClick={() => {
+                        const decisions = preview.possibleDuplicates.map((dup) => ({
+                          lineIndex: dup.lineIndex,
+                          decision: duplicateDecisions[dup.lineIndex] ?? ("skip" as const),
+                        }));
+                        commitMutation.mutate({
+                          documentId: preview.documentId,
+                          accountId: typeof selectedAccountId === "number" ? selectedAccountId : undefined,
+                          sectionIndex: selectedSectionIndex,
+                          decisions,
+                        });
+                      }}
+                    >
+                      {commitMutation.isPending ? "Committing..." : "Commit import"}
+                    </Button>
+                  </>
+                )}
               </div>
             </div>
           ) : null}

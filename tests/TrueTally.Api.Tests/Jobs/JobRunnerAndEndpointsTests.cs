@@ -143,6 +143,10 @@ public sealed class JobRunnerAndEndpointsTests
         var refDto = await retryOk.Content.ReadFromJsonAsync<JobRefDto>();
         refDto!.JobId.ShouldBe(jobId);
 
+        var retriedPending = await harness.Client.GetFromJsonAsync<JobDto>($"/api/jobs/{jobId}");
+        retriedPending!.Status.ShouldBe(JobStatuses.Pending);
+        retriedPending.UpdatedAt.ShouldBe(clock.GetUtcNow());
+
         (await runner.ProcessNextPendingJobAsync()).ShouldBeTrue();
         var completed = await harness.Client.GetFromJsonAsync<JobDto>($"/api/jobs/{jobId}");
         completed!.Status.ShouldBe(JobStatuses.Done);

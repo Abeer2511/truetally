@@ -202,8 +202,9 @@ describe("HealthPage", () => {
     expect(screen.getByText("₹1,41,250.00")).toBeInTheDocument();
   });
 
-  it("shows linked document filename, error detail, and retry action for failed parse jobs", async () => {
+  it("shows linked document filename, error detail, and live retry progress for failed parse jobs", async () => {
     let retriedJobId: number | null = null;
+    let jobStatus: "failed" | "pending" = "failed";
 
     vi.stubGlobal(
       "fetch",
@@ -221,7 +222,7 @@ describe("HealthPage", () => {
             lastBackupAt: null,
             lastExternalCopyAt: null,
             lastRestoreVerifiedAt: null,
-            failedJobs: 1,
+            failedJobs: jobStatus === "failed" ? 1 : 0,
             appVersion: "0.1.0",
           });
         }
@@ -236,12 +237,17 @@ describe("HealthPage", () => {
               id: 20,
               kind: "parse_document",
               subjectId: 12,
-              status: "failed",
+              status: jobStatus,
               attempts: 1,
-              errorCode: "balance_check_failed",
-              errorDetail: "running_balance at page 9, row 1: expected 47678.27, found 42678.27",
-              startedAt: "2026-12-10T13:40:00Z",
-              finishedAt: "2026-12-10T13:40:01Z",
+              errorCode: jobStatus === "failed" ? "balance_check_failed" : null,
+              errorDetail:
+                jobStatus === "failed"
+                  ? "running_balance at page 9, row 1: expected 47678.27, found 42678.27"
+                  : null,
+              startedAt: jobStatus === "failed" ? "2026-12-10T13:40:00Z" : null,
+              finishedAt: jobStatus === "failed" ? "2026-12-10T13:40:01Z" : null,
+              updatedAt:
+                jobStatus === "failed" ? "2026-12-10T13:40:01Z" : "2026-12-10T14:25:00Z",
             },
           ]);
         }
@@ -268,6 +274,7 @@ describe("HealthPage", () => {
 
         if (url.endsWith("/api/jobs/20/retry") && method === "POST") {
           retriedJobId = 20;
+          jobStatus = "pending";
           return jsonResponse({ jobId: 20 }, 202);
         }
 
@@ -294,6 +301,12 @@ describe("HealthPage", () => {
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     await waitFor(() => {
       expect(retriedJobId).toBe(20);
+      expect(screen.getByText("Checking status every 1.5s...")).toBeInTheDocument();
     });
+    expect(screen.getByText("Retrying (prior attempts: 1)")).toBeInTheDocument();
+    expect(
+      screen.getByText("Queued for retry — waiting for background worker (polls every 2s)..."),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/Retry queued:/)).toBeInTheDocument();
   });
 });

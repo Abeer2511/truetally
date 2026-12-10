@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Download, HardDrive, RefreshCw } from "lucide-react";
 import {
@@ -81,6 +81,12 @@ export function HealthPage() {
   const jobsQuery = useQuery({
     queryKey: ["jobs"],
     queryFn: () => fetchJobs(),
+    refetchInterval: (query) => {
+      const list = query.state.data ?? [];
+      return list.some((job) => job.status === "pending" || job.status === "running")
+        ? 1500
+        : false;
+    },
     retry: false,
   });
 
@@ -89,6 +95,19 @@ export function HealthPage() {
     () => jobs.filter((job) => job.status !== "done").slice(0, 10),
     [jobs],
   );
+  const hasActiveJobs = visibleJobs.some(
+    (job) => job.status === "pending" || job.status === "running",
+  );
+  const hadActiveJobsRef = useRef(false);
+
+  useEffect(() => {
+    if (hadActiveJobsRef.current && !hasActiveJobs) {
+      void queryClient.invalidateQueries({ queryKey: ["health"] });
+      void queryClient.invalidateQueries({ queryKey: ["backups"] });
+      void queryClient.invalidateQueries({ queryKey: ["documents"] });
+    }
+    hadActiveJobsRef.current = hasActiveJobs;
+  }, [hasActiveJobs, queryClient]);
   const needsDocumentNames = visibleJobs.some(
     (job) =>
       job.subjectId !== null &&
@@ -379,9 +398,22 @@ export function HealthPage() {
       {/* Failed / active jobs */}
       {visibleJobs.length > 0 ? (
         <section aria-labelledby="jobs-heading" className="rounded-lg border border-border bg-card p-5">
-          <h2 id="jobs-heading" className="text-base font-medium text-foreground">
-            Background jobs needing attention
-          </h2>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 id="jobs-heading" className="text-base font-medium text-foreground">
+              Background jobs needing attention
+            </h2>
+            {hasActiveJobs ? (
+              <div className="flex items-center gap-2 text-xs text-secondary-foreground" role="status">
+                <StatusBadge tone="info" label="Live" />
+                <span>Checking status every 1.5s...</span>
+              </div>
+            ) : null}
+          </div>
+          {retryJobMutation.isError ? (
+            <p className="mt-2 text-xs text-destructive" role="alert">
+              {getErrorText(retryJobMutation.error)}
+            </p>
+          ) : null}
           <div className="mt-4 overflow-x-auto">
             <table className="w-full border-collapse text-left text-sm">
               <thead>
@@ -390,21 +422,25 @@ export function HealthPage() {
                   <th className="pr-4 font-medium">Kind</th>
                   <th className="pr-4 font-medium">Document / Subject</th>
                   <th className="pr-4 font-medium">Status</th>
-                  <th className="pr-4 font-medium">Error & details</th>
+                  <th className="pr-4 font-medium">Details & last update</th>
                   <th className="text-right font-medium">Action</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-border">
                 {visibleJobs.map((job) => {
                   const linkedDoc = job.subjectId !== null ? documentById.get(job.subjectId) : undefined;
-                  const timestamp = job.finishedAt ?? job.startedAt;
+                  const lastUpdate = job.finishedAt ?? job.updatedAt ?? job.startedAt;
+                  const isRetrying =
+                    retryJobMutation.isPending && retryJobMutation.variables === job.id;
                   return (
                     <tr key={job.id} className="align-top">
                       <td className="py-3 pr-4 tabular-nums">
                         <div className="font-medium text-foreground">#{job.id}</div>
                         {job.attempts > 0 ? (
                           <div className="text-xs text-muted-foreground">
-                            Attempt {job.attempts}
+                            {job.status === "pending"
+                              ? `Retrying (prior attempts: ${job.attempts})`
+                              : `Attempt ${job.attempts}`}
                           </div>
                         ) : null}
                       </td>
@@ -438,23 +474,39 @@ export function HealthPage() {
                               ? "down"
                               : job.status === "running"
                                 ? "info"
-                                : "neutral"
+                                : "warn"
                           }
                           label={job.status}
                         />
                       </td>
                       <td className="py-3 pr-4 text-xs text-secondary-foreground">
-                        <div className="font-medium text-foreground">
-                          {job.errorCode ?? "—"}
-                        </div>
+                        {job.status === "pending" ? (
+                          <div className="font-medium text-foreground">
+                            {job.attempts > 0
+                              ? "Queued for retry — waiting for background worker (polls every 2s)..."
+                              : "Queued — waiting for background worker (polls every 2s)..."}
+                          </div>
+                        ) : job.status === "running" ? (
+                          <div className="font-medium text-foreground">
+                            Processing now...
+                          </div>
+                        ) : (
+                          <div className="font-medium text-foreground">
+                            {job.errorCode ?? "—"}
+                          </div>
+                        )}
                         {job.errorDetail ? (
                           <div className="mt-0.5 text-secondary-foreground tabular-nums">
                             {job.errorDetail}
                           </div>
                         ) : null}
-                        {timestamp ? (
+                        {lastUpdate ? (
                           <div className="mt-0.5 text-muted-foreground tabular-nums">
-                            {formatTimestamp(timestamp)}
+                            {job.status === "pending" && job.attempts > 0
+                              ? `Retry queued: ${formatTimestamp(lastUpdate)}`
+                              : job.status === "running"
+                                ? `Started: ${formatTimestamp(job.startedAt ?? lastUpdate)}`
+                                : `Updated: ${formatTimestamp(lastUpdate)}`}
                           </div>
                         ) : null}
                       </td>
@@ -469,10 +521,12 @@ export function HealthPage() {
                               void retryJobMutation.mutateAsync(job.id);
                             }}
                           >
-                            Retry
+                            {isRetrying ? "Retrying..." : "Retry"}
                           </Button>
                         ) : (
-                          <span className="text-xs text-muted-foreground">—</span>
+                          <span className="text-xs text-muted-foreground">
+                            {job.status === "pending" ? "Queued" : "Running"}
+                          </span>
                         )}
                       </td>
                     </tr>
