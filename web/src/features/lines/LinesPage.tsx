@@ -77,12 +77,18 @@ export function LinesPage({
   externalLines,
   emptyMessage,
   onExternalLinesUpdated,
+  defaultBulkEntryKind,
+  defaultBulkCategoryId,
+  defaultBulkBucket,
 }: {
   initialLabelState?: LabelStateFilter;
   embedded?: boolean;
   externalLines?: LineItem[];
   emptyMessage?: string;
   onExternalLinesUpdated?: () => void;
+  defaultBulkEntryKind?: EditorEntryKind;
+  defaultBulkCategoryId?: number | "";
+  defaultBulkBucket?: "" | "need" | "want";
 } = {}) {
   const isExternal = externalLines !== undefined;
   const queryClient = useQueryClient();
@@ -96,9 +102,15 @@ export function LinesPage({
   const [loadedExtraPages, setLoadedExtraPages] = useState<LineItem[]>([]);
 
   const [selectedRefs, setSelectedRefs] = useState<Set<string>>(new Set());
-  const [bulkEntryKind, setBulkEntryKind] = useState<EditorEntryKind>("spend");
-  const [bulkCategoryId, setBulkCategoryId] = useState<number | "">("");
-  const [bulkBucket, setBulkBucket] = useState<"" | "need" | "want">("");
+  const [bulkEntryKind, setBulkEntryKind] = useState<EditorEntryKind>(
+    defaultBulkEntryKind ?? "spend",
+  );
+  const [bulkCategoryId, setBulkCategoryId] = useState<number | "">(
+    defaultBulkCategoryId ?? "",
+  );
+  const [bulkBucket, setBulkBucket] = useState<"" | "need" | "want">(
+    defaultBulkBucket ?? "",
+  );
   const [bulkDecideLater, setBulkDecideLater] = useState(false);
 
   const [editingLine, setEditingLine] = useState<LineItem | null>(null);
@@ -207,12 +219,36 @@ export function LinesPage({
   );
 
   useEffect(() => {
+    if (defaultBulkEntryKind !== undefined) {
+      setBulkEntryKind(defaultBulkEntryKind);
+    }
+  }, [defaultBulkEntryKind]);
+
+  useEffect(() => {
+    if (defaultBulkCategoryId !== undefined) {
+      setBulkCategoryId(defaultBulkCategoryId);
+    }
+  }, [defaultBulkCategoryId]);
+
+  useEffect(() => {
+    if (defaultBulkBucket !== undefined) {
+      setBulkBucket(defaultBulkBucket);
+    }
+  }, [defaultBulkBucket]);
+
+  useEffect(() => {
     if (bulkCategories.length === 0) {
       setBulkCategoryId("");
     } else if (bulkCategoryId === "" || !bulkCategories.some((c) => c.id === bulkCategoryId)) {
-      setBulkCategoryId(bulkCategories[0].id);
+      const preferred =
+        defaultBulkCategoryId !== undefined &&
+        defaultBulkCategoryId !== "" &&
+        bulkCategories.some((c) => c.id === defaultBulkCategoryId)
+          ? defaultBulkCategoryId
+          : bulkCategories[0].id;
+      setBulkCategoryId(preferred);
     }
-  }, [bulkCategories, bulkCategoryId]);
+  }, [bulkCategories, bulkCategoryId, defaultBulkCategoryId]);
 
   const editCategories = useMemo(
     () => compatibleCategories(categories, editEntryKind),
@@ -1006,7 +1042,7 @@ export function LinesPage({
       {selectedRefs.size > 0 ? (
         <section
           aria-label="Bulk label selected lines"
-          className="flex flex-wrap items-end gap-3 rounded-lg border border-primary bg-primary-soft p-4"
+          className="flex flex-wrap items-end gap-3 rounded-lg border border-border bg-surface-raised p-3"
         >
           <span className="text-sm font-medium text-foreground">
             {selectedRefs.size} selected
@@ -1106,7 +1142,7 @@ export function LinesPage({
         </section>
       ) : null}
 
-      <section className="rounded-lg border border-border bg-card p-5">
+      <section className={isExternal ? "flex flex-col gap-3" : "rounded-lg border border-border bg-card p-5"}>
         {!isExternal && linesQuery.isLoading ? (
           <p className="text-sm text-muted-foreground">Loading statement lines...</p>
         ) : !isExternal && linesQuery.isError ? (
@@ -1121,11 +1157,11 @@ export function LinesPage({
           </p>
         ) : (
           <div className="flex flex-col gap-4">
-            <div className="overflow-x-auto">
+            <div className={isExternal ? "overflow-x-auto rounded-lg border border-border bg-card px-4 py-2" : "overflow-x-auto"}>
               <table className="w-full border-collapse text-left text-sm">
                 <thead>
                   <tr className="h-table-row-dense border-b border-border text-xs text-muted-foreground">
-                    <th className="pr-3">
+                    <th className="py-2 pr-3">
                       <input
                         type="checkbox"
                         aria-label="Select all visible lines"
@@ -1139,12 +1175,12 @@ export function LinesPage({
                         }}
                       />
                     </th>
-                    <th className="pr-4 font-medium">Date</th>
-                    <th className="pr-4 font-medium">Account</th>
-                    <th className="pr-4 font-medium">Description</th>
-                    <th className="pr-4 text-right font-medium">Amount</th>
-                    <th className="pr-4 font-medium">Classification</th>
-                    <th className="text-right font-medium">Actions</th>
+                    <th className="py-2 pr-4 font-medium">Date</th>
+                    <th className="py-2 pr-4 font-medium">Account</th>
+                    <th className="py-2 pr-4 font-medium">Description</th>
+                    <th className="py-2 pr-4 text-right font-medium">Amount</th>
+                    <th className="py-2 pr-4 font-medium">Classification</th>
+                    <th className="py-2 text-right font-medium">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-border">
@@ -1155,11 +1191,13 @@ export function LinesPage({
                       line.categoryId !== null ? categoryById.get(line.categoryId) : undefined;
                     const isChecked = selectedRefs.has(key);
                     const isEditing = editingLine !== null && lineRefId(editingLine) === key;
+                    const isLabelled =
+                      line.labelSource !== "none" || line.entryKind !== "unclassified";
 
                     return (
                       <Fragment key={key}>
                         <tr className="h-table-row">
-                          <td className="pr-3">
+                          <td className="py-2.5 pr-3">
                             <input
                               type="checkbox"
                               aria-label={`Select line ${line.description}`}
@@ -1177,13 +1215,13 @@ export function LinesPage({
                               }}
                             />
                           </td>
-                          <td className="pr-4 whitespace-nowrap text-secondary-foreground tabular-nums">
+                          <td className="py-2.5 pr-4 whitespace-nowrap text-secondary-foreground tabular-nums">
                             {formatDateOnly(line.postingDate)}
                           </td>
-                          <td className="pr-4 whitespace-nowrap text-secondary-foreground">
+                          <td className="py-2.5 pr-4 whitespace-nowrap text-secondary-foreground">
                             {account?.name ?? `#${line.accountId}`}
                           </td>
-                          <td className="pr-4">
+                          <td className="py-2.5 pr-4">
                             <div className="font-medium text-foreground">{line.description}</div>
                             <div className="text-xs text-muted-foreground">
                               {line.channel.toUpperCase()}
@@ -1194,20 +1232,20 @@ export function LinesPage({
                           </td>
                           <td
                             className={cn(
-                              "pr-4 text-right font-medium whitespace-nowrap tabular-nums",
+                              "py-2.5 pr-4 text-right font-medium whitespace-nowrap tabular-nums",
                               line.direction === "D" ? "text-foreground" : "text-positive",
                             )}
                           >
                             {line.direction === "D" ? "-" : "+"}
                             {formatInr(line.amount)}
                           </td>
-                          <td className="pr-4">
-                            <div className="flex flex-wrap items-center gap-1">
+                          <td className="py-2.5 pr-4">
+                            <div className="flex flex-wrap items-center gap-1.5">
                               <StatusBadge
                                 tone={
                                   line.entryKind === "unclassified"
                                     ? "warn"
-                                    : line.labelSource === "manual"
+                                    : line.labelSource === "manual" || line.labelSource === "rule"
                                       ? "ok"
                                       : "warn"
                                 }
@@ -1228,7 +1266,7 @@ export function LinesPage({
                               ) : null}
                             </div>
                           </td>
-                          <td className="text-right whitespace-nowrap">
+                          <td className="py-2.5 text-right whitespace-nowrap">
                             <div className="flex justify-end gap-2">
                               <Button
                                 type="button"
@@ -1237,13 +1275,14 @@ export function LinesPage({
                                 aria-expanded={isEditing}
                                 onClick={() => openEditor(line)}
                               >
-                                {isEditing ? "Close" : "Label"}
+                                {isEditing ? "Close" : isLabelled ? "Edit label" : "Label"}
                               </Button>
                               {line.labelSource === "manual" ? (
                                 <Button
                                   type="button"
                                   variant="ghost"
                                   size="sm"
+                                  title="Remove manual label and revert to rule or unclassified"
                                   onClick={() =>
                                     clearLabelMutation.mutate({
                                       accountId: line.accountId,
@@ -1251,7 +1290,7 @@ export function LinesPage({
                                     })
                                   }
                                 >
-                                  Clear
+                                  Unlabel
                                 </Button>
                               ) : null}
                             </div>

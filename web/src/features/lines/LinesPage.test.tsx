@@ -226,9 +226,9 @@ describe("LinesPage", () => {
     });
     expect(await screen.findByText("Updated 1 line(s).")).toBeInTheDocument();
 
-    // Clear manual label on line 1.
-    const clearButtons = screen.getAllByRole("button", { name: "Clear" });
-    fireEvent.click(clearButtons[0]);
+    // Unlabel manual label on line 1.
+    const unlabelButtons = screen.getAllByRole("button", { name: "Unlabel" });
+    fireEvent.click(unlabelButtons[0]);
     expect(await screen.findByText(/Cleared manual label/)).toBeInTheDocument();
   });
 });

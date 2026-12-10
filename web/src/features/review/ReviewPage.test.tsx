@@ -280,6 +280,7 @@ describe("ReviewPage", () => {
 
       if (url.includes("/api/categories") && method === "GET") {
         return jsonResponse([
+          { id: 19, kind: "expense", name: "Income tax", parentId: null, defaultBucket: "none", isSystem: false, archived: false },
           { id: 24, kind: "expense", name: "Rent", parentId: null, defaultBucket: "need", isSystem: false, archived: false },
         ]);
       }
@@ -328,14 +329,17 @@ describe("ReviewPage", () => {
     fireEvent.click(screen.getByRole("button", { name: /Rules & counterparties/ }));
     fireEvent.click(screen.getByRole("button", { name: "Create rule" }));
 
+    // Choose Rent (id 24) as Default category in the rule form.
+    fireEvent.change(screen.getByLabelText("Default category"), { target: { value: "24" } });
     fireEvent.change(screen.getByLabelText("Pattern"), { target: { value: "ACME RENT" } });
     fireEvent.click(screen.getByRole("button", { name: "Preview impact" }));
 
     expect(await screen.findByText("NEFT ACME RENT")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Label" })).toBeInTheDocument();
 
-    // Select matched line and bulk update classification.
+    // Select matched line: bulk bar should inherit Rent (24) from the rule selection.
     fireEvent.click(screen.getByLabelText("Select line NEFT ACME RENT"));
+    expect((screen.getByLabelText("Category") as HTMLSelectElement).value).toBe("24");
     fireEvent.click(screen.getByRole("button", { name: "Apply to selected" }));
 
     await waitFor(() => {
@@ -348,5 +352,157 @@ describe("ReviewPage", () => {
     await waitFor(() => {
       expect(screen.getByText(/1 manual label will still win/)).toBeInTheDocument();
     });
+    expect(screen.getByRole("button", { name: "Edit label" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Unlabel" })).toBeInTheDocument();
+  });
+
+  it("keeps the rule builder open when bulk-applying preview lines clears the unknown payee group", async () => {
+    const key1 = "c".repeat(64);
+    let groupCleared = false;
+    let currentLine: Record<string, unknown> = {
+      accountId: 10,
+      lineKey: key1,
+      postingDate: "2026-11-27",
+      amount: "499.00",
+      direction: "D",
+      reference: "300000000001",
+      description: "UPI/P2M/300000000001/NETFLIX C",
+      runningBalance: "9501.00",
+      channel: "upi",
+      upiKind: "P2M",
+      counterpartyName: "NETFLIX C",
+      counterpartyVpa: null,
+      labelSource: "none",
+      ruleId: null,
+      entryKind: "unclassified",
+      counterpartyId: null,
+      categoryId: null,
+      bucket: null,
+      note: null,
+      decideLater: false,
+      splits: [],
+      entryId: 301,
+      transferState: null,
+    };
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input instanceof Request ? input.url : String(input);
+      const method = (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase();
+
+      if (url.includes("/api/review/unknown-payees") && method === "GET") {
+        return jsonResponse(
+          groupCleared
+            ? []
+            : [
+                {
+                  groupKey: "name:NETFLIX C",
+                  matchField: "name_prefix",
+                  pattern: "NETFLIX C",
+                  displayGuess: "NETFLIX C",
+                  lineCount: 1,
+                  totalOut: "499.00",
+                  totalIn: "0.00",
+                  upiKind: "P2M",
+                  suggestedCounterpartyId: null,
+                  sample: [currentLine],
+                },
+              ],
+        );
+      }
+
+      if (url.endsWith("/api/counterparties") && method === "GET") {
+        return jsonResponse([
+          {
+            id: 1,
+            displayName: "ATM",
+            kind: "other",
+            ownAccountId: null,
+            defaultCategoryId: 30,
+            defaultBucket: null,
+            defaultEntryKind: "spend",
+            archived: false,
+          },
+        ]);
+      }
+
+      if (url.endsWith("/api/counterparty-rules") && method === "GET") {
+        return jsonResponse([]);
+      }
+
+      if (url.includes("/api/counterparty-rules/preview") && method === "POST") {
+        return jsonResponse({
+          matchedLines: 1,
+          matchedAmount: "499.00",
+          overriddenByManual: groupCleared ? 1 : 0,
+          sample: [currentLine],
+        });
+      }
+
+      if (url.endsWith("/api/labels/bulk") && method === "POST") {
+        groupCleared = true;
+        currentLine = {
+          ...currentLine,
+          labelSource: "manual",
+          entryKind: "spend",
+          categoryId: 25,
+        };
+        return jsonResponse({ updated: 1 });
+      }
+
+      if (url.includes("/api/categories") && method === "GET") {
+        return jsonResponse([
+          { id: 25, kind: "expense", name: "Subscriptions", parentId: null, defaultBucket: "want", isSystem: false, archived: false },
+        ]);
+      }
+
+      if (url.includes("/api/accounts") && method === "GET") {
+        return jsonResponse([
+          {
+            id: 10,
+            kind: "savings",
+            name: "AXIS",
+            institution: "axis",
+            maskedIdentifier: "1234",
+            currency: "INR",
+            openingDate: "2026-04-01",
+            openingBalance: "10000.00",
+            balance: "9501.00",
+            balanceAsOf: "2026-11-27",
+            isSpendingAccount: true,
+            statementDueDay: null,
+            coveredTo: "2026-11-30",
+            archived: false,
+          },
+        ]);
+      }
+
+      if (url.includes("/api/lines") && method === "GET") {
+        return jsonResponse({ items: [], nextCursor: null });
+      }
+
+      throw new Error(`Unexpected request: ${method} ${url}`);
+    });
+
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(
+      <QueryClientProvider client={createAppQueryClient()}>
+        <MemoryRouter>
+          <ReviewPage />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByText("NETFLIX C")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Create rule" }));
+    fireEvent.click(screen.getByRole("button", { name: "Preview impact" }));
+    expect(await screen.findByText("UPI/P2M/300000000001/NETFLIX C")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByLabelText("Select line UPI/P2M/300000000001/NETFLIX C"));
+    fireEvent.click(screen.getByRole("button", { name: "Apply to selected" }));
+
+    expect(await screen.findByText("All lines labelled")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Save rule" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Close rule" })).toHaveAttribute("data-variant", "outline");
   });
 });
