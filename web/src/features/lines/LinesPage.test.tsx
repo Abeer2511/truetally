@@ -3,6 +3,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { describe, expect, it, vi } from "vitest";
 import { createAppQueryClient } from "@/app/App";
+import { LedgerFilterProvider } from "@/app/LedgerFilterContext";
 import { LinesPage } from "./LinesPage";
 
 function jsonResponse(body: unknown, status = 200): Response {
@@ -256,6 +257,175 @@ describe("LinesPage", () => {
       expect(lastUrl).toContain("sortDir=desc");
       expect(lastUrl).toContain('"term":"MART"');
       expect(lastUrl).toContain('"term":"CAFE","join":"or"');
+    });
+  });
+
+  it("stages 1 split loan debit and 3 partial repayments across filters and confirms all links", async () => {
+    const tripKey = "a".repeat(64);
+    const repay1Key = "b".repeat(64);
+    const repay2Key = "c".repeat(64);
+    const repay3Key = "d".repeat(64);
+    const createdLinks: Array<Record<string, unknown>> = [];
+
+    const makeLine = (
+      lineKey: string,
+      postingDate: string,
+      amount: string,
+      direction: "D" | "C",
+      description: string,
+      splits: Array<{ categoryId: number | null; accountId: number | null; amount: string; bucket: string | null }> = [],
+    ) => ({
+      accountId: 10,
+      lineKey,
+      postingDate,
+      amount,
+      direction,
+      reference: "TRIP1",
+      description,
+      runningBalance: "10000.00",
+      channel: "upi",
+      upiKind: "P2A",
+      counterpartyName: "Trip",
+      counterpartyVpa: "trip@okaxis",
+      labelSource: splits.length > 0 ? "manual" : "none",
+      ruleId: null,
+      entryKind: splits.length > 0 ? "spend" : "unclassified",
+      counterpartyId: null,
+      categoryId: null,
+      bucket: null,
+      note: null,
+      decideLater: false,
+      splits,
+      entryId: 901,
+      transferState: null,
+    });
+
+    const tripLine = makeLine(tripKey, "2026-10-05", "84000.00", "D", "GROUP TRIP BOOKING", [
+      { categoryId: 22, accountId: null, amount: "21000.00", bucket: "want" },
+      { categoryId: null, accountId: 14, amount: "63000.00", bucket: null },
+    ]);
+    const repay1 = makeLine(repay1Key, "2026-11-02", "21000.00", "C", "FRIEND 1 REPAY");
+    const repay2 = makeLine(repay2Key, "2026-11-05", "21000.00", "C", "FRIEND 2 REPAY");
+    const repay3 = makeLine(repay3Key, "2026-11-12", "21000.00", "C", "FRIEND 3 REPAY");
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input instanceof Request ? input.url : String(input);
+      const method = (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase();
+
+      if (url.includes("/api/accounts") && method === "GET") {
+        return jsonResponse([
+          {
+            id: 10,
+            kind: "savings",
+            name: "SBI Savings",
+            institution: "sbi",
+            maskedIdentifier: "5951",
+            currency: "INR",
+            openingDate: "2026-04-01",
+            openingBalance: "100000.00",
+            balance: "79000.00",
+            balanceAsOf: "2026-11-30",
+            coveredTo: "2026-11-30",
+            isSpendingAccount: true,
+            statementDueDay: null,
+            archived: false,
+          },
+          {
+            id: 14,
+            kind: "money_lent",
+            name: "Trip Loans",
+            institution: "self",
+            maskedIdentifier: null,
+            currency: "INR",
+            openingDate: "2026-04-01",
+            openingBalance: "0.00",
+            balance: "63000.00",
+            balanceAsOf: "2026-10-05",
+            coveredTo: null,
+            isSpendingAccount: false,
+            statementDueDay: null,
+            archived: false,
+          },
+        ]);
+      }
+
+      if (url.endsWith("/api/categories") && method === "GET") {
+        return jsonResponse([
+          { id: 22, kind: "expense", name: "Travel", parentId: null, defaultBucket: "want", isSystem: false, archived: false },
+        ]);
+      }
+
+      if (url.includes("/api/lines?") && method === "GET") {
+        if (url.includes("direction=C")) {
+          return jsonResponse({ items: [repay1, repay2, repay3], nextCursor: null });
+        }
+        return jsonResponse({ items: [tripLine], nextCursor: null });
+      }
+
+      if (url.endsWith("/api/transfers") && method === "POST") {
+        const bodyText = typeof init?.body === "string" ? init.body : await (input as Request).text();
+        createdLinks.push(JSON.parse(bodyText));
+        return jsonResponse(
+          {
+            id: createdLinks.length,
+            kind: "loan_given",
+            state: "confirmed",
+            matchedOn: "manual",
+            matchedAmount: "21000.00",
+            from: tripLine,
+            to: repay1,
+            waitingDays: null,
+          },
+          201,
+        );
+      }
+
+      throw new Error(`Unexpected request: ${method} ${url}`);
+    });
+
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(
+      <QueryClientProvider client={createAppQueryClient()}>
+        <MemoryRouter>
+          <LedgerFilterProvider>
+            <LinesPage />
+          </LedgerFilterProvider>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    // Stage the 84k split debit first.
+    expect(await screen.findByText("GROUP TRIP BOOKING")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Pair" }));
+    expect(await screen.findByText(/Pair \/ settle staged lines \(1\)/)).toBeInTheDocument();
+
+    // Filter to Credits (different month) -> 84k debit remains staged in the Pairing Tray.
+    fireEvent.change(screen.getByLabelText("Polarity"), { target: { value: "C" } });
+    expect(await screen.findByText("FRIEND 1 REPAY")).toBeInTheDocument();
+
+    const pairButtons = screen.getAllByRole("button", { name: "Pair" });
+    for (const btn of pairButtons) {
+      fireEvent.click(btn);
+    }
+
+    expect(screen.getByText(/Total matched: ₹63,000\.00/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Confirm pairing (3)" }));
+
+    await waitFor(() => {
+      expect(createdLinks.length).toBe(3);
+    });
+    expect(createdLinks[0]).toMatchObject({
+      kind: "loan_given",
+      from: { accountId: 10, lineKey: tripKey },
+      to: { accountId: 10, lineKey: repay1Key },
+      matchedAmount: "21000.00",
+    });
+    expect(createdLinks[2]).toMatchObject({
+      kind: "loan_given",
+      from: { accountId: 10, lineKey: tripKey },
+      to: { accountId: 10, lineKey: repay3Key },
+      matchedAmount: "21000.00",
     });
   });
 });

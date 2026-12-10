@@ -1,4 +1,5 @@
 import { createContext, useCallback, useContext, useState, type ReactNode } from "react";
+import type { LineItem } from "@/api/client";
 
 export interface SearchClauseItem {
   id: string;
@@ -28,6 +29,11 @@ export interface LedgerFilterContextValue {
   setDirection: (direction: PolarityFilter) => void;
   setSearchClauses: (clauses: SearchClauseItem[]) => void;
   resetSharedFilters: () => void;
+  stagedPairLines: LineItem[];
+  toggleStagedPairLine: (line: LineItem) => void;
+  stagePairLines: (lines: LineItem[]) => void;
+  unstagePairLine: (accountId: number, lineKey: string) => void;
+  clearStagedPairLines: () => void;
 }
 
 export function createInitialSearchClauses(): SearchClauseItem[] {
@@ -82,6 +88,7 @@ const LedgerFilterContext = createContext<LedgerFilterContextValue | null>(null)
 
 export function useLedgerFilterStateValue(): LedgerFilterContextValue {
   const [filters, setFilters] = useState<LedgerFilterState>(createInitialLedgerFilters);
+  const [stagedPairLines, setStagedPairLines] = useState<LineItem[]>([]);
 
   const setAccountIds = useCallback((accountIds: number[]) => {
     setFilters((prev) => ({ ...prev, accountIds }));
@@ -119,6 +126,45 @@ export function useLedgerFilterStateValue(): LedgerFilterContextValue {
     setFilters(createInitialLedgerFilters());
   }, []);
 
+  const toggleStagedPairLine = useCallback((line: LineItem) => {
+    setStagedPairLines((prev) => {
+      const exists = prev.some(
+        (x) => x.accountId === line.accountId && x.lineKey === line.lineKey,
+      );
+      if (exists) {
+        return prev.filter(
+          (x) => !(x.accountId === line.accountId && x.lineKey === line.lineKey),
+        );
+      }
+      return [...prev, line];
+    });
+  }, []);
+
+  const stagePairLines = useCallback((linesToStage: LineItem[]) => {
+    setStagedPairLines((prev) => {
+      const seen = new Set(prev.map((x) => `${x.accountId}:${x.lineKey}`));
+      const next = [...prev];
+      for (const line of linesToStage) {
+        const key = `${line.accountId}:${line.lineKey}`;
+        if (!seen.has(key)) {
+          seen.add(key);
+          next.push(line);
+        }
+      }
+      return next;
+    });
+  }, []);
+
+  const unstagePairLine = useCallback((accountId: number, lineKey: string) => {
+    setStagedPairLines((prev) =>
+      prev.filter((x) => !(x.accountId === accountId && x.lineKey === lineKey)),
+    );
+  }, []);
+
+  const clearStagedPairLines = useCallback(() => {
+    setStagedPairLines([]);
+  }, []);
+
   return {
     filters,
     setAccountIds,
@@ -129,6 +175,11 @@ export function useLedgerFilterStateValue(): LedgerFilterContextValue {
     setDirection,
     setSearchClauses,
     resetSharedFilters,
+    stagedPairLines,
+    toggleStagedPairLine,
+    stagePairLines,
+    unstagePairLine,
+    clearStagedPairLines,
   };
 }
 

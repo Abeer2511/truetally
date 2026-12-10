@@ -83,6 +83,9 @@ export function TransfersPanel({ embedded = false }: { embedded?: boolean }) {
   const [pairKind, setPairKind] = useState<TransferKind>("own_account");
   const [fromRef, setFromRef] = useState("");
   const [toRef, setToRef] = useState("");
+  const [outflowSearch, setOutflowSearch] = useState("");
+  const [inflowSearch, setInflowSearch] = useState("");
+  const [pinnedFromLine, setPinnedFromLine] = useState<LineItem | null>(null);
   const [matchedAmountInput, setMatchedAmountInput] = useState("");
 
   const [feedback, setFeedback] = useState<string | null>(null);
@@ -112,6 +115,32 @@ export function TransfersPanel({ embedded = false }: { embedded?: boolean }) {
     retry: false,
   });
 
+  const outflowSearchQuery = useQuery({
+    queryKey: ["lines", "pair-outflow-search", outflowSearch.trim()],
+    queryFn: () =>
+      fetchLines({
+        direction: "D",
+        search: outflowSearch.trim() || undefined,
+        limit: 100,
+      }),
+    enabled: showManualPair && outflowSearch.trim().length > 0,
+    placeholderData: (prev) => prev,
+    retry: false,
+  });
+
+  const inflowSearchQuery = useQuery({
+    queryKey: ["lines", "pair-inflow-search", inflowSearch.trim()],
+    queryFn: () =>
+      fetchLines({
+        direction: "C",
+        search: inflowSearch.trim() || undefined,
+        limit: 100,
+      }),
+    enabled: showManualPair && inflowSearch.trim().length > 0,
+    placeholderData: (prev) => prev,
+    retry: false,
+  });
+
   const entriesQuery = useQuery({
     queryKey: ["entries", "for-loans"],
     queryFn: () => fetchEntries({ limit: 200 }),
@@ -138,8 +167,32 @@ export function TransfersPanel({ embedded = false }: { embedded?: boolean }) {
   );
 
   const allLines = linesQuery.data?.items ?? [];
-  const debitLines = useMemo(() => allLines.filter((l) => l.direction === "D"), [allLines]);
-  const creditLines = useMemo(() => allLines.filter((l) => l.direction === "C"), [allLines]);
+  const debitLines = useMemo(() => {
+    const base = (
+      outflowSearch.trim() && outflowSearchQuery.data
+        ? outflowSearchQuery.data.items
+        : allLines
+    ).filter((l) => l.direction === "D");
+
+    if (
+      pinnedFromLine &&
+      !base.some(
+        (l) => l.accountId === pinnedFromLine.accountId && l.lineKey === pinnedFromLine.lineKey,
+      )
+    ) {
+      return [pinnedFromLine, ...base];
+    }
+    return base;
+  }, [allLines, outflowSearch, outflowSearchQuery.data, pinnedFromLine]);
+
+  const creditLines = useMemo(
+    () =>
+      (inflowSearch.trim() && inflowSearchQuery.data
+        ? inflowSearchQuery.data.items
+        : allLines
+      ).filter((l) => l.direction === "C"),
+    [allLines, inflowSearch, inflowSearchQuery.data],
+  );
 
   const allTransfers = allTransfersQuery.data ?? [];
   const loanLinks = useMemo(
@@ -255,6 +308,9 @@ export function TransfersPanel({ embedded = false }: { embedded?: boolean }) {
       setShowManualPair(false);
       setFromRef("");
       setToRef("");
+      setOutflowSearch("");
+      setInflowSearch("");
+      setPinnedFromLine(null);
       setMatchedAmountInput("");
       setFeedback("Transfer link created and confirmed.");
       invalidateAll();
@@ -308,6 +364,7 @@ export function TransfersPanel({ embedded = false }: { embedded?: boolean }) {
 
   function openLoanSettlement(fromLine: LineItem, remaining: string) {
     setPairKind("loan_given");
+    setPinnedFromLine(fromLine);
     setFromRef(lineKeyId(fromLine.accountId, fromLine.lineKey));
     setMatchedAmountInput(remaining);
     setShowManualPair(true);
@@ -502,11 +559,19 @@ export function TransfersPanel({ embedded = false }: { embedded?: boolean }) {
               <label htmlFor="pair-from" className="block text-xs font-medium text-secondary-foreground">
                 Outflow line (Debit)
               </label>
+              <input
+                type="search"
+                aria-label="Search outflow lines"
+                placeholder="Search debit narration or VPA..."
+                value={outflowSearch}
+                onChange={(e) => setOutflowSearch(e.target.value)}
+                className="mt-1 w-full rounded-md border border-border bg-card px-3 py-1.5 text-xs text-foreground"
+              />
               <select
                 id="pair-from"
                 value={fromRef}
                 onChange={(e) => setFromRef(e.target.value)}
-                className="mt-1 w-full rounded-md border border-border bg-card px-3 py-2 text-sm text-foreground"
+                className="mt-1.5 w-full rounded-md border border-border bg-card px-3 py-2 text-sm text-foreground"
               >
                 <option value="">Select outflow...</option>
                 {debitLines.map((line) => {
@@ -525,11 +590,19 @@ export function TransfersPanel({ embedded = false }: { embedded?: boolean }) {
               <label htmlFor="pair-to" className="block text-xs font-medium text-secondary-foreground">
                 Inflow line (Credit)
               </label>
+              <input
+                type="search"
+                aria-label="Search inflow lines"
+                placeholder="Search credit narration or VPA..."
+                value={inflowSearch}
+                onChange={(e) => setInflowSearch(e.target.value)}
+                className="mt-1 w-full rounded-md border border-border bg-card px-3 py-1.5 text-xs text-foreground"
+              />
               <select
                 id="pair-to"
                 value={toRef}
                 onChange={(e) => setToRef(e.target.value)}
-                className="mt-1 w-full rounded-md border border-border bg-card px-3 py-2 text-sm text-foreground"
+                className="mt-1.5 w-full rounded-md border border-border bg-card px-3 py-2 text-sm text-foreground"
               >
                 <option value="">Select inflow...</option>
                 {(pairKind === "loan_given" || pairKind === "loan_repaid"

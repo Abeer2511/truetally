@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertCircle, CheckCircle2, Plus, Scissors, Trash2 } from "lucide-react";
+import { AlertCircle, CheckCircle2, Link2, Plus, Scissors, Trash2 } from "lucide-react";
 import {
   ApiError,
   bulkLabelLines,
@@ -22,6 +22,7 @@ import {
   useLedgerFilters,
 } from "@/app/LedgerFilterContext";
 import { LineFilterBar } from "./LineFilterBar";
+import { TransferPairingTray } from "@/features/transfers/TransferPairingTray";
 import { formatDateOnly } from "@/lib/dates";
 import {
   formatInr,
@@ -110,6 +111,11 @@ export function LinesPage({
     setDirection,
     setSearchClauses,
     resetSharedFilters,
+    stagedPairLines,
+    toggleStagedPairLine,
+    stagePairLines,
+    unstagePairLine,
+    clearStagedPairLines,
   } = useLedgerFilters();
 
   const [labelStateFilter, setLabelStateFilter] = useState<LabelStateFilter>(initialLabelState);
@@ -1086,6 +1092,23 @@ export function LinesPage({
         </div>
       ) : null}
 
+      {!isExternal ? (
+        <TransferPairingTray
+          stagedLines={stagedPairLines}
+          accounts={accounts}
+          onRemoveLine={unstagePairLine}
+          onClear={clearStagedPairLines}
+          onSuccess={(msg) => {
+            setActionError(null);
+            setFeedback(msg);
+          }}
+          onError={(msg) => {
+            setFeedback(null);
+            setActionError(msg);
+          }}
+        />
+      ) : null}
+
       {selectedRefs.size > 0 ? (
         <section
           aria-label="Bulk label selected lines"
@@ -1186,6 +1209,23 @@ export function LinesPage({
           >
             {bulkLabelMutation.isPending ? "Applying..." : "Apply to selected"}
           </Button>
+          {!isExternal ? (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => {
+                const picked = lines.filter((l) => selectedRefs.has(lineRefId(l)));
+                stagePairLines(picked);
+                setSelectedRefs(new Set());
+                setActionError(null);
+                setFeedback(`Staged ${picked.length} line(s) in the pairing tray.`);
+              }}
+            >
+              <Link2 className="size-icon-sm" aria-hidden="true" />
+              Stage to pair
+            </Button>
+          ) : null}
         </section>
       ) : null}
 
@@ -1274,6 +1314,8 @@ export function LinesPage({
                       line.categoryId !== null ? categoryById.get(line.categoryId) : undefined;
                     const isChecked = selectedRefs.has(key);
                     const isEditing = editingLine !== null && lineRefId(editingLine) === key;
+                    const isStagedForPair =
+                      !isExternal && stagedPairLines.some((s) => lineRefId(s) === key);
                     const isLabelled =
                       line.labelSource !== "none" || line.entryKind !== "unclassified";
 
@@ -1351,6 +1393,18 @@ export function LinesPage({
                           </td>
                           <td className="py-2.5 text-right whitespace-nowrap">
                             <div className="flex justify-end gap-2">
+                              {!isExternal ? (
+                                <Button
+                                  type="button"
+                                  variant={isStagedForPair ? "default" : "outline"}
+                                  size="sm"
+                                  aria-pressed={isStagedForPair}
+                                  onClick={() => toggleStagedPairLine(line)}
+                                >
+                                  <Link2 className="size-icon-sm" aria-hidden="true" />
+                                  {isStagedForPair ? "Staged" : "Pair"}
+                                </Button>
+                              ) : null}
                               <Button
                                 type="button"
                                 variant={isEditing ? "default" : "outline"}

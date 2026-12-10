@@ -196,6 +196,16 @@ describe("TransfersPanel", () => {
     expect(await screen.findByText(/Transfer confirmed/)).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Settle" }));
+    fireEvent.change(screen.getByLabelText("Search inflow lines"), {
+      target: { value: "FRIEND" },
+    });
+    await waitFor(() => {
+      const searched = fetchMock.mock.calls.some(([u]) => {
+        const s = typeof u === "string" ? u : u instanceof Request ? u.url : String(u);
+        return s.includes("/api/lines?") && s.includes("direction=C") && s.includes("search=FRIEND");
+      });
+      expect(searched).toBe(true);
+    });
     fireEvent.change(screen.getByLabelText("Inflow line (Credit)"), {
       target: { value: `11:${keyLoanIn}` },
     });
