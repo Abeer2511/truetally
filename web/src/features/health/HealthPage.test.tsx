@@ -201,4 +201,99 @@ describe("HealthPage", () => {
     expect(await screen.findByText("SBI Savings (Dev)")).toBeInTheDocument();
     expect(screen.getByText("₹1,41,250.00")).toBeInTheDocument();
   });
+
+  it("shows linked document filename, error detail, and retry action for failed parse jobs", async () => {
+    let retriedJobId: number | null = null;
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = typeof input === "string" ? input : input instanceof Request ? input.url : String(input);
+        const method = (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase();
+
+        if (url.endsWith("/api/health") && method === "GET") {
+          return jsonResponse({
+            components: [
+              { name: "database", status: "ok", message: "Database connected.", fix: null },
+              { name: "jobs", status: "warn", message: "1 failed job.", fix: "Retry failed jobs." },
+            ],
+            lastImportAt: null,
+            lastBackupAt: null,
+            lastExternalCopyAt: null,
+            lastRestoreVerifiedAt: null,
+            failedJobs: 1,
+            appVersion: "0.1.0",
+          });
+        }
+
+        if (url.endsWith("/api/backups") && method === "GET") {
+          return jsonResponse([]);
+        }
+
+        if (url.endsWith("/api/jobs") && method === "GET") {
+          return jsonResponse([
+            {
+              id: 20,
+              kind: "parse_document",
+              subjectId: 12,
+              status: "failed",
+              attempts: 1,
+              errorCode: "balance_check_failed",
+              errorDetail: "running_balance at page 9, row 1: expected 47678.27, found 42678.27",
+              startedAt: "2026-12-10T13:40:00Z",
+              finishedAt: "2026-12-10T13:40:01Z",
+            },
+          ]);
+        }
+
+        if (url.endsWith("/api/documents") && method === "GET") {
+          return jsonResponse([
+            {
+              id: 12,
+              docType: "sbi_statement",
+              accountId: null,
+              originalFilename: "sbi-0926.pdf",
+              pageCount: 11,
+              status: "rejected",
+              rejectCode: "balance_check_failed",
+              rejectDetail: "running_balance at page 9, row 1: expected 47678.27, found 42678.27",
+              parserName: "sbi_statement",
+              parserVersion: "1.0.0",
+              receivedAt: "2026-12-10T13:40:00Z",
+              committedAt: null,
+              jobId: 20,
+            },
+          ]);
+        }
+
+        if (url.endsWith("/api/jobs/20/retry") && method === "POST") {
+          retriedJobId = 20;
+          return jsonResponse({ jobId: 20 }, 202);
+        }
+
+        throw new Error(`Unexpected request: ${method} ${url}`);
+      }),
+    );
+
+    render(
+      <QueryClientProvider client={createAppQueryClient()}>
+        <MemoryRouter>
+          <HealthPage />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByText("sbi-0926.pdf")).toBeInTheDocument();
+    expect(screen.getByText(/Doc #12 · sbi_statement/)).toBeInTheDocument();
+    expect(screen.getByText("balance_check_failed")).toBeInTheDocument();
+    expect(
+      screen.getByText("running_balance at page 9, row 1: expected 47678.27, found 42678.27"),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Attempt 1")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await waitFor(() => {
+      expect(retriedJobId).toBe(20);
+    });
+  });
 });

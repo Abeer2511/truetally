@@ -15,6 +15,7 @@ function jsonResponse(body: unknown, status = 200): Response {
 describe("ImportPage", () => {
   it("uploads a file, switches preview section, submits duplicate decision, commits, undoes, and shows rejection detail", async () => {
     let docStatus: "received" | "parsed" | "committed" | "undone" = "parsed";
+    let retriedJobId: number | null = null;
     let committedPayload: {
       accountId?: number;
       sectionIndex?: number;
@@ -224,6 +225,25 @@ describe("ImportPage", () => {
         });
       }
 
+      if (url.endsWith("/api/jobs/4/retry") && method === "POST") {
+        retriedJobId = 4;
+        return jsonResponse({ jobId: 4 }, 202);
+      }
+
+      if (url.endsWith("/api/jobs/4") && method === "GET") {
+        return jsonResponse({
+          id: 4,
+          kind: "parse_document",
+          subjectId: 2,
+          status: "done",
+          attempts: 2,
+          errorCode: null,
+          errorDetail: null,
+          startedAt: "2026-12-08T09:05:00Z",
+          finishedAt: "2026-12-08T09:05:01Z",
+        });
+      }
+
       if (url.endsWith("/api/documents/1/undo") && method === "POST") {
         docStatus = "undone";
         return jsonResponse({
@@ -251,11 +271,17 @@ describe("ImportPage", () => {
 
     expect(await screen.findByText("sbi-oct.pdf")).toBeInTheDocument();
 
-    // Check rejection details display (check, location, expected, found).
+    // Check rejection details display (check, location, expected, found) and retry parse action.
     fireEvent.click(screen.getByRole("button", { name: "Details" }));
     expect(await screen.findByText("page 7, row 5")).toBeInTheDocument();
     expect(screen.getByText("26079.93")).toBeInTheDocument();
     expect(screen.getByText("26099.93")).toBeInTheDocument();
+    expect(screen.getByText(/Document #2 \(sbi-broken\.pdf\) rejected/)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Retry parse" }));
+    await waitFor(() => {
+      expect(retriedJobId).toBe(4);
+    });
 
     // Preview parsed multi-section document & keep duplicate decision -> commit -> undo.
     fireEvent.click(screen.getByRole("button", { name: "Preview" }));

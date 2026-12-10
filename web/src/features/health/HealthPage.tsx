@@ -1,16 +1,18 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Download, HardDrive, RefreshCw } from "lucide-react";
 import {
   ApiError,
   fetchBackups,
   fetchDiagnosticBundle,
+  fetchDocuments,
   fetchHealth,
   fetchJob,
   fetchJobs,
   retryJob,
   startBackup,
   updateBackupExternalCopy,
+  type DocumentItem,
   type HealthComponent,
 } from "@/api/client";
 import { formatBytes, formatTimestamp } from "@/lib/dates";
@@ -82,6 +84,32 @@ export function HealthPage() {
     retry: false,
   });
 
+  const jobs = jobsQuery.data ?? [];
+  const visibleJobs = useMemo(
+    () => jobs.filter((job) => job.status !== "done").slice(0, 10),
+    [jobs],
+  );
+  const needsDocumentNames = visibleJobs.some(
+    (job) =>
+      job.subjectId !== null &&
+      (job.kind === "parse_document" || job.kind === "llm_extract" || job.kind === "cas_parse"),
+  );
+
+  const documentsQuery = useQuery({
+    queryKey: ["documents"],
+    queryFn: () => fetchDocuments(),
+    enabled: needsDocumentNames,
+    retry: false,
+  });
+
+  const documentById = useMemo(() => {
+    const map = new Map<number, DocumentItem>();
+    for (const doc of documentsQuery.data ?? []) {
+      map.set(doc.id, doc);
+    }
+    return map;
+  }, [documentsQuery.data]);
+
   const activeJobQuery = useQuery({
     queryKey: ["job", activeBackupJobId],
     queryFn: () => fetchJob(activeBackupJobId!),
@@ -144,6 +172,7 @@ export function HealthPage() {
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ["jobs"] }),
         queryClient.invalidateQueries({ queryKey: ["health"] }),
+        queryClient.invalidateQueries({ queryKey: ["documents"] }),
       ]);
     },
   });
@@ -166,12 +195,13 @@ export function HealthPage() {
     void queryClient.invalidateQueries({ queryKey: ["health"] });
     void queryClient.invalidateQueries({ queryKey: ["backups"] });
     void queryClient.invalidateQueries({ queryKey: ["jobs"] });
+    if (needsDocumentNames) {
+      void queryClient.invalidateQueries({ queryKey: ["documents"] });
+    }
   }
 
   const backups = backupsQuery.data ?? [];
   const latestDoneBackup = backups.find((run) => run.status === "done") ?? null;
-  const jobs = jobsQuery.data ?? [];
-  const visibleJobs = jobs.filter((job) => job.status !== "done").slice(0, 10);
 
   return (
     <div className="tt-reveal flex flex-col gap-6">
@@ -358,50 +388,96 @@ export function HealthPage() {
                 <tr className="h-table-row-dense border-b border-border text-xs text-muted-foreground">
                   <th className="pr-4 font-medium">Job</th>
                   <th className="pr-4 font-medium">Kind</th>
+                  <th className="pr-4 font-medium">Document / Subject</th>
                   <th className="pr-4 font-medium">Status</th>
-                  <th className="pr-4 font-medium">Error</th>
+                  <th className="pr-4 font-medium">Error & details</th>
                   <th className="text-right font-medium">Action</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-border">
-                {visibleJobs.map((job) => (
-                  <tr key={job.id} className="h-table-row">
-                    <td className="pr-4 tabular-nums">#{job.id}</td>
-                    <td className="pr-4">{job.kind}</td>
-                    <td className="pr-4">
-                      <StatusBadge
-                        tone={
-                          job.status === "failed"
-                            ? "down"
-                            : job.status === "running"
-                              ? "info"
-                              : "neutral"
-                        }
-                        label={job.status}
-                      />
-                    </td>
-                    <td className="pr-4 text-xs text-secondary-foreground">
-                      {job.errorCode ?? "—"}
-                    </td>
-                    <td className="text-right">
-                      {job.status === "failed" ? (
-                        <Button
-                          type="button"
-                          size="xs"
-                          variant="outline"
-                          disabled={retryJobMutation.isPending}
-                          onClick={() => {
-                            void retryJobMutation.mutateAsync(job.id);
-                          }}
-                        >
-                          Retry
-                        </Button>
-                      ) : (
-                        <span className="text-xs text-muted-foreground">—</span>
-                      )}
-                    </td>
-                  </tr>
-                ))}
+                {visibleJobs.map((job) => {
+                  const linkedDoc = job.subjectId !== null ? documentById.get(job.subjectId) : undefined;
+                  const timestamp = job.finishedAt ?? job.startedAt;
+                  return (
+                    <tr key={job.id} className="align-top">
+                      <td className="py-3 pr-4 tabular-nums">
+                        <div className="font-medium text-foreground">#{job.id}</div>
+                        {job.attempts > 0 ? (
+                          <div className="text-xs text-muted-foreground">
+                            Attempt {job.attempts}
+                          </div>
+                        ) : null}
+                      </td>
+                      <td className="py-3 pr-4 text-foreground">{job.kind}</td>
+                      <td className="py-3 pr-4">
+                        {linkedDoc ? (
+                          <div>
+                            <div className="font-medium text-foreground">
+                              {linkedDoc.originalFilename}
+                            </div>
+                            <div className="text-xs text-muted-foreground tabular-nums">
+                              Doc #{linkedDoc.id} · {linkedDoc.docType}
+                            </div>
+                          </div>
+                        ) : job.subjectId !== null ? (
+                          <span className="text-secondary-foreground tabular-nums">
+                            {job.kind === "parse_document" ||
+                            job.kind === "llm_extract" ||
+                            job.kind === "cas_parse"
+                              ? `Doc #${job.subjectId}`
+                              : `#${job.subjectId}`}
+                          </span>
+                        ) : (
+                          <span className="text-muted-foreground">—</span>
+                        )}
+                      </td>
+                      <td className="py-3 pr-4">
+                        <StatusBadge
+                          tone={
+                            job.status === "failed"
+                              ? "down"
+                              : job.status === "running"
+                                ? "info"
+                                : "neutral"
+                          }
+                          label={job.status}
+                        />
+                      </td>
+                      <td className="py-3 pr-4 text-xs text-secondary-foreground">
+                        <div className="font-medium text-foreground">
+                          {job.errorCode ?? "—"}
+                        </div>
+                        {job.errorDetail ? (
+                          <div className="mt-0.5 text-secondary-foreground tabular-nums">
+                            {job.errorDetail}
+                          </div>
+                        ) : null}
+                        {timestamp ? (
+                          <div className="mt-0.5 text-muted-foreground tabular-nums">
+                            {formatTimestamp(timestamp)}
+                          </div>
+                        ) : null}
+                      </td>
+                      <td className="py-3 text-right">
+                        {job.status === "failed" ? (
+                          <Button
+                            type="button"
+                            size="xs"
+                            variant="outline"
+                            disabled={retryJobMutation.isPending}
+                            onClick={() => {
+                              void retryJobMutation.mutateAsync(job.id);
+                            }}
+                          >
+                            Retry
+                          </Button>
+                        ) : (
+                          <span className="text-xs text-muted-foreground">—</span>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>

@@ -229,7 +229,10 @@ export function ImportPage() {
   const retryMutation = useMutation({
     mutationFn: retryJob,
     onSuccess: (ref) => {
+      setActionError(null);
       setActiveJobId(ref.jobId);
+      void queryClient.invalidateQueries({ queryKey: ["documents"] });
+      void queryClient.invalidateQueries({ queryKey: ["jobs"] });
     },
     onError: (err) => {
       setActionError(err instanceof ApiError ? err.message : "Could not retry job.");
@@ -354,31 +357,49 @@ export function ImportPage() {
         <section className="rounded-lg border border-border bg-card p-5">
           <h2 className="text-base font-medium text-foreground">Recent upload results</h2>
           <ul className="mt-3 flex flex-col gap-2 text-sm">
-            {recentUploads.map((item, idx) => (
-              <li
-                key={`${item.fileName}-${idx}`}
-                className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border px-3 py-2"
-              >
-                <span className="font-medium text-foreground">{item.fileName}</span>
-                <div className="flex items-center gap-2">
-                  <StatusBadge
-                    tone={
-                      item.outcome === "unsupported" || item.outcome === "password_protected"
-                        ? "down"
-                        : item.outcome === "queued"
-                          ? "ok"
-                          : "warn"
-                    }
-                    label={item.outcome}
-                  />
-                  {item.jobId ? (
-                    <span className="text-xs text-muted-foreground tabular-nums">
-                      Job #{item.jobId}
-                    </span>
-                  ) : null}
-                </div>
-              </li>
-            ))}
+            {recentUploads.map((item, idx) => {
+              const linkedDoc =
+                item.documentId !== null
+                  ? documents.find((d) => d.id === item.documentId) ?? null
+                  : null;
+              return (
+                <li
+                  key={`${item.fileName}-${idx}`}
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border px-3 py-2"
+                >
+                  <span className="font-medium text-foreground">{item.fileName}</span>
+                  <div className="flex items-center gap-2">
+                    <StatusBadge
+                      tone={
+                        item.outcome === "unsupported" || item.outcome === "password_protected"
+                          ? "down"
+                          : item.outcome === "queued"
+                            ? "ok"
+                            : "warn"
+                      }
+                      label={item.outcome}
+                    />
+                    {item.jobId ? (
+                      <span className="text-xs text-muted-foreground tabular-nums">
+                        Job #{item.jobId}
+                      </span>
+                    ) : null}
+                    {item.jobId && linkedDoc?.status === "rejected" ? (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="xs"
+                        disabled={retryMutation.isPending}
+                        onClick={() => retryMutation.mutate(item.jobId!)}
+                      >
+                        <RotateCcw className="h-icon-sm w-icon-sm" aria-hidden="true" />
+                        Retry
+                      </Button>
+                    ) : null}
+                  </div>
+                </li>
+              );
+            })}
           </ul>
         </section>
       ) : null}
@@ -427,9 +448,23 @@ export function ImportPage() {
           role="alert"
           className="rounded-lg border border-destructive bg-destructive-soft p-5 text-sm text-destructive"
         >
-          <h2 className="text-base font-medium">
-            Document #{selectedDoc.id} rejected ({selectedDoc.rejectCode ?? "rejected"})
-          </h2>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <h2 className="text-base font-medium">
+              Document #{selectedDoc.id} ({selectedDoc.originalFilename}) rejected ({selectedDoc.rejectCode ?? "rejected"})
+            </h2>
+            {selectedDoc.jobId ? (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={retryMutation.isPending}
+                onClick={() => retryMutation.mutate(selectedDoc.jobId!)}
+              >
+                <RotateCcw className="h-icon-sm w-icon-sm" aria-hidden="true" />
+                Retry parse
+              </Button>
+            ) : null}
+          </div>
           <dl className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
             <div>
               <dt className="text-xs font-medium uppercase">Check</dt>
@@ -742,6 +777,18 @@ export function ImportPage() {
                             onClick={() => undoMutation.mutate(doc.id)}
                           >
                             Undo
+                          </Button>
+                        ) : null}
+                        {doc.status === "rejected" && doc.jobId ? (
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            disabled={retryMutation.isPending}
+                            onClick={() => retryMutation.mutate(doc.jobId!)}
+                          >
+                            <RotateCcw className="h-icon-sm w-icon-sm" aria-hidden="true" />
+                            Retry
                           </Button>
                         ) : null}
                         {(doc.status === "received" || doc.status === "parsing") && doc.jobId ? (
