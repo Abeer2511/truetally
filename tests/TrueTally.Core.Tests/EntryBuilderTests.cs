@@ -90,6 +90,12 @@ public sealed class EntryBuilderTests
             .AddAccountPosting(1, AccountKinds.CreditCard, Money.Parse("499.00"))
             .AddCategoryPosting(4, CategoryKinds.Income, "Interest", Money.Parse("-499.00"));
         Should.Throw<InvalidOperationException>(() => badRefundWithIncomeCategory.Build());
+
+        var salaryClearing = EntryBuilder.Create(SampleDate, EntryKinds.Income, EntryOrigins.Derived, "Employer payroll")
+            .AddAccountPosting(1, AccountKinds.Savings, Money.Parse("85000.00"))
+            .AddAccountPosting(2, AccountKinds.Clearing, Money.Parse("-85000.00"))
+            .Build();
+        salaryClearing.Kind.ShouldBe(EntryKinds.Income);
     }
 
     [Theory]

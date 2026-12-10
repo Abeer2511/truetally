@@ -49,6 +49,22 @@ public static class LogEvents
     public const string LabelUpdated = "label.updated";
     public const string MonthClosed = "month.closed";
     public const string MonthReopened = "month.reopened";
+    public const string CoverageExempted = "coverage.exempted";
+
+    public const string CounterpartyCreated = "counterparty.created";
+    public const string CounterpartyUpdated = "counterparty.updated";
+    public const string RuleCreated = "rule.created";
+    public const string RuleUpdated = "rule.updated";
+    public const string RuleRetired = "rule.retired";
+
+    public const string TransferMatched = "transfer.matched";
+    public const string TransferCreated = "transfer.created";
+    public const string TransferConfirmed = "transfer.confirmed";
+    public const string TransferRejected = "transfer.rejected";
+
+    public const string ImportSessionStarted = "session.started";
+    public const string ImportSessionEnded = "session.ended";
+    public const string EntryManualCreated = "entry.manual_created";
 
     public static IReadOnlyList<string> All { get; } = typeof(LogEvents)
         .GetFields(BindingFlags.Public | BindingFlags.Static | BindingFlags.FlattenHierarchy)

@@ -1234,6 +1234,7 @@ export interface components {
             state: components["schemas"]["TransferState"];
             /** @enum {string|null} */
             matchedOn: "upi_ref" | "window" | "manual" | null;
+            matchedAmount: components["schemas"]["NullableMoney"];
             from: components["schemas"]["Line"];
             to: components["schemas"]["Line"] | null;
             /** @description Days since the from line while unmatched */
@@ -2451,6 +2452,7 @@ export interface operations {
                     kind: components["schemas"]["TransferKind"];
                     from: components["schemas"]["LineRef"];
                     to: components["schemas"]["LineRef"];
+                    matchedAmount?: components["schemas"]["NullableMoney"];
                 };
             };
         };

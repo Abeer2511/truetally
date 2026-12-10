@@ -835,8 +835,9 @@ namespace TrueTally.Data.Migrations
                             Id = 2,
                             CounterpartyId = 2,
                             CreatedAt = new DateTimeOffset(new DateTime(2026, 1, 1, 0, 0, 0, 0, DateTimeKind.Unspecified), new TimeSpan(0, 0, 0, 0, 0)),
+                            Direction = "D",
                             IsSystem = true,
-                            MatchField = "descriptor_contains",
+                            MatchField = "name_prefix",
                             Pattern = "CRED",
                             Priority = 100,
                             UpdatedAt = new DateTimeOffset(new DateTime(2026, 1, 1, 0, 0, 0, 0, DateTimeKind.Unspecified), new TimeSpan(0, 0, 0, 0, 0))

@@ -282,21 +282,34 @@ public sealed class EntryBuilder
                 break;
 
             case EntryKinds.Income:
-                if (accounts.Count == 0 || categories.Count == 0)
+                if (accounts.Count == 0)
                 {
-                    throw new InvalidOperationException("Income entries require account and category postings.");
+                    throw new InvalidOperationException("Income entries require account postings.");
                 }
 
-                if (accounts.Any(static a => !a.Posting.Amount.IsPositive))
+                if (categories.Count == 0)
                 {
-                    throw new InvalidOperationException("Income account postings must be positive.");
+                    // D-056: Salary credits from an employer counterparty clear through Salary clearing.
+                    if (accounts.Count != 2
+                        || !accounts.Any(static a => a.Posting.Amount.IsPositive && a.Account.AccountKind != AccountKinds.Clearing)
+                        || !accounts.Any(static a => a.Posting.Amount.IsNegative && a.Account.AccountKind == AccountKinds.Clearing))
+                    {
+                        throw new InvalidOperationException("Income entries require income category postings or a Salary clearing counter-posting.");
+                    }
                 }
-
-                if (categories.Any(static c =>
-                    c.Category.CategoryKind != CategoryKinds.Income
-                    || !c.Posting.Amount.IsNegative))
+                else
                 {
-                    throw new InvalidOperationException("Income category postings must be negative income postings.");
+                    if (accounts.Any(static a => !a.Posting.Amount.IsPositive))
+                    {
+                        throw new InvalidOperationException("Income account postings must be positive.");
+                    }
+
+                    if (categories.Any(static c =>
+                        c.Category.CategoryKind != CategoryKinds.Income
+                        || !c.Posting.Amount.IsNegative))
+                    {
+                        throw new InvalidOperationException("Income category postings must be negative income postings.");
+                    }
                 }
 
                 break;

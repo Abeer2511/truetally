@@ -759,6 +759,7 @@ paths:
                 kind: { $ref: '#/components/schemas/TransferKind' }
                 from: { $ref: '#/components/schemas/LineRef' }
                 to: { $ref: '#/components/schemas/LineRef' }
+                matchedAmount: { $ref: '#/components/schemas/NullableMoney' }
       responses:
         '201':
           description: Confirmed link
@@ -1577,12 +1578,13 @@ components:
 
     TransferLink:
       type: object
-      required: [id, kind, state, matchedOn, from, to, waitingDays]
+      required: [id, kind, state, matchedOn, matchedAmount, from, to, waitingDays]
       properties:
         id: { type: integer }
         kind: { $ref: '#/components/schemas/TransferKind' }
         state: { $ref: '#/components/schemas/TransferState' }
         matchedOn: { type: [string, 'null'], enum: [upi_ref, window, manual, null] }
+        matchedAmount: { $ref: '#/components/schemas/NullableMoney' }
         from: { $ref: '#/components/schemas/Line' }
         to:
           oneOf:

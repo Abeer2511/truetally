@@ -127,6 +127,18 @@ public sealed partial class SpendingAnalyticsService(IDbContextFactory<TrueTally
             .ToListAsync(cancellationToken)
             .ConfigureAwait(false);
 
+        var monthClosesByMonth = await db.MonthCloses
+            .AsNoTracking()
+            .ToDictionaryAsync(static m => m.YearMonth, StringComparer.Ordinal, cancellationToken)
+            .ConfigureAwait(false);
+
+        var exemptions = (await db.CoverageExemptions
+                .AsNoTracking()
+                .ToListAsync(cancellationToken)
+                .ConfigureAwait(false))
+            .Select(static e => (e.AccountId, e.YearMonth))
+            .ToHashSet();
+
         var entries = await db.Entries
             .AsNoTracking()
             .Where(e => e.Posted && e.EntryDate >= rangeStart && e.EntryDate <= rangeEnd)
@@ -154,14 +166,20 @@ public sealed partial class SpendingAnalyticsService(IDbContextFactory<TrueTally
         while (currentYear < toYear || (currentYear == toYear && currentMonth <= toMonth))
         {
             var monthEntries = entriesByMonth.GetValueOrDefault((currentYear, currentMonth)) ?? [];
+            var monthKey = $"{currentYear:D4}-{currentMonth:D2}";
+            var monthState = monthClosesByMonth.TryGetValue(monthKey, out var mc)
+                ? mc.State
+                : MonthCloseStates.Open;
             result.Add(BuildMonthlySpending(
                 currentYear,
                 currentMonth,
+                monthState,
                 monthEntries,
                 postingsByEntryId,
                 accountsById,
                 categoriesById,
-                periods));
+                periods,
+                exemptions));
 
             currentMonth++;
             if (currentMonth > 12)
@@ -177,17 +195,19 @@ public sealed partial class SpendingAnalyticsService(IDbContextFactory<TrueTally
     private static MonthlySpendingDto BuildMonthlySpending(
         int year,
         int month,
+        string monthState,
         IReadOnlyList<EntryEntity> entries,
         IReadOnlyDictionary<long, List<PostingEntity>> postingsByEntryId,
         IReadOnlyDictionary<int, AccountEntity> accountsById,
         IReadOnlyDictionary<int, CategoryEntity> categoriesById,
-        IReadOnlyList<StatementPeriodEntity> allPeriods)
+        IReadOnlyList<StatementPeriodEntity> allPeriods,
+        HashSet<(int AccountId, string YearMonth)> exemptions)
     {
         var monthStart = new DateOnly(year, month, 1);
         var monthEnd = new DateOnly(year, month, DateTime.DaysInMonth(year, month));
         var monthLabel = $"{year:D4}-{month:D2}";
 
-        var (isPartial, asOfDate) = ComputeCoverage(monthEnd, accountsById.Values, allPeriods);
+        var (isPartial, asOfDate) = ComputeCoverage(monthLabel, monthEnd, accountsById.Values, allPeriods, exemptions);
 
         var needTotal = 0.00m;
         var wantTotal = 0.00m;
@@ -301,7 +321,7 @@ public sealed partial class SpendingAnalyticsService(IDbContextFactory<TrueTally
 
         return new MonthlySpendingDto(
             Month: monthLabel,
-            MonthState: "open",
+            MonthState: monthState,
             IsPartial: isPartial,
             AsOf: asOfDate?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
             Total: Money.FromDecimal(totalSpend).ToApiString(),
@@ -320,15 +340,18 @@ public sealed partial class SpendingAnalyticsService(IDbContextFactory<TrueTally
     }
 
     private static (bool IsPartial, DateOnly? AsOf) ComputeCoverage(
+        string monthLabel,
         DateOnly monthEnd,
         IEnumerable<AccountEntity> allAccounts,
-        IReadOnlyList<StatementPeriodEntity> periods)
+        IReadOnlyList<StatementPeriodEntity> periods,
+        HashSet<(int AccountId, string YearMonth)> exemptions)
     {
         var spendingAccounts = allAccounts
             .Where(a => a.ArchivedAt is null
                 && a.Kind != AccountKinds.Clearing
                 && a.IsSpendingAccount
-                && a.OpeningDate <= monthEnd)
+                && a.OpeningDate <= monthEnd
+                && !exemptions.Contains((a.Id, monthLabel)))
             .ToList();
 
         if (spendingAccounts.Count == 0)

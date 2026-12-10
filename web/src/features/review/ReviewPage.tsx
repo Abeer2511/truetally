@@ -1,0 +1,895 @@
+import { useMemo, useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { AlertCircle, CheckCircle2, Eye, Plus, Trash2 } from "lucide-react";
+import {
+  ApiError,
+  bulkLabelLines,
+  createCounterparty,
+  createCounterpartyRule,
+  fetchAccounts,
+  fetchCategories,
+  fetchCounterparties,
+  fetchCounterpartyRules,
+  fetchUnknownPayees,
+  previewCounterpartyRule,
+  retireCounterpartyRule,
+  type Category,
+  type Counterparty,
+  type CounterpartyRuleInput,
+  type RulePreview,
+  type UnknownPayeeGroup,
+} from "@/api/client";
+import { LinesPage } from "@/features/lines/LinesPage";
+import { TransfersPanel } from "@/features/transfers/TransfersPanel";
+import { formatDateOnly } from "@/lib/dates";
+import { formatInr, parsePaise } from "@/lib/money";
+import { Button } from "@/ui/button";
+import { StatusBadge } from "@/ui/status-badge";
+
+type ReviewTab = "unknown" | "transfers" | "decide_later" | "rules" | "lines";
+
+type RuleMatchField = CounterpartyRuleInput["matchField"];
+type CounterpartyKind = Counterparty["kind"];
+type DefaultEntryKind = NonNullable<Counterparty["defaultEntryKind"]>;
+
+const MATCH_FIELD_OPTIONS: Array<{ value: RuleMatchField; label: string }> = [
+  { value: "vpa_prefix", label: "VPA prefix" },
+  { value: "vpa_exact", label: "VPA exact" },
+  { value: "name_prefix", label: "Name prefix" },
+  { value: "name_contains", label: "Name contains" },
+  { value: "descriptor_contains", label: "Description contains" },
+  { value: "reference_exact", label: "Reference exact" },
+  { value: "channel", label: "Channel" },
+];
+
+const COUNTERPARTY_KIND_OPTIONS: Array<{ value: CounterpartyKind; label: string }> = [
+  { value: "merchant", label: "Merchant" },
+  { value: "person", label: "Person" },
+  { value: "own_account", label: "Own account" },
+  { value: "employer", label: "Employer" },
+  { value: "government", label: "Government" },
+  { value: "institution", label: "Institution" },
+  { value: "other", label: "Other" },
+];
+
+const ENTRY_KIND_OPTIONS: Array<{ value: DefaultEntryKind; label: string }> = [
+  { value: "spend", label: "Spend" },
+  { value: "income", label: "Income" },
+  { value: "refund", label: "Refund" },
+  { value: "transfer", label: "Transfer" },
+  { value: "card_payment", label: "Card payment" },
+  { value: "investment", label: "Investment" },
+];
+
+function categoriesForKind(categories: Category[], kind: DefaultEntryKind): Category[] {
+  const active = categories.filter((c) => !c.archived);
+  switch (kind) {
+    case "spend":
+      return active.filter((c) => c.kind === "expense" || c.kind === "tax");
+    case "income":
+      return active.filter((c) => c.kind === "income");
+    case "refund":
+      return active.filter((c) => c.kind === "expense");
+    default:
+      return [];
+  }
+}
+
+export function ReviewPage({ initialTab = "unknown" }: { initialTab?: ReviewTab }) {
+  const queryClient = useQueryClient();
+
+  const [activeTab, setActiveTab] = useState<ReviewTab>(initialTab);
+  const [fromFilter, setFromFilter] = useState("");
+  const [toFilter, setToFilter] = useState("");
+
+  // Rule creator state (inline on an UnknownPayeeGroup or standalone in Rules tab)
+  const [editingGroupKey, setEditingGroupKey] = useState<string | null>(null);
+  const [cpMode, setCpMode] = useState<"new" | "existing">("new");
+  const [existingCpId, setExistingCpId] = useState<number | "">("");
+  const [newCpName, setNewCpName] = useState("");
+  const [newCpKind, setNewCpKind] = useState<CounterpartyKind>("merchant");
+  const [newCpEntryKind, setNewCpEntryKind] = useState<DefaultEntryKind>("spend");
+  const [newCpCategoryId, setNewCpCategoryId] = useState<number | "">("");
+  const [newCpBucket, setNewCpBucket] = useState<"" | "need" | "want">("");
+  const [newCpOwnAccountId, setNewCpOwnAccountId] = useState<number | "">("");
+
+  const [ruleMatchField, setRuleMatchField] = useState<RuleMatchField>("vpa_prefix");
+  const [rulePattern, setRulePattern] = useState("");
+  const [ruleAccountId, setRuleAccountId] = useState<number | "">("");
+  const [ruleDirection, setRuleDirection] = useState<"" | "D" | "C">("");
+  const [rulePriority, setRulePriority] = useState("100");
+  const [ruleAppliesAll, setRuleAppliesAll] = useState(true);
+  const [ruleAppliesDate, setRuleAppliesDate] = useState("");
+  const [previewResult, setPreviewResult] = useState<RulePreview | null>(null);
+
+  const [feedback, setFeedback] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+
+  const unknownQuery = useQuery({
+    queryKey: ["unknown-payees", fromFilter, toFilter],
+    queryFn: () =>
+      fetchUnknownPayees({
+        from: fromFilter || undefined,
+        to: toFilter || undefined,
+      }),
+    retry: false,
+  });
+
+  const counterpartiesQuery = useQuery({
+    queryKey: ["counterparties"],
+    queryFn: fetchCounterparties,
+    retry: false,
+  });
+
+  const rulesQuery = useQuery({
+    queryKey: ["counterparty-rules"],
+    queryFn: () => fetchCounterpartyRules(),
+    retry: false,
+  });
+
+  const categoriesQuery = useQuery({
+    queryKey: ["categories"],
+    queryFn: fetchCategories,
+    retry: false,
+  });
+
+  const accountsQuery = useQuery({
+    queryKey: ["accounts"],
+    queryFn: () => fetchAccounts(false),
+    retry: false,
+  });
+
+  const counterparties = counterpartiesQuery.data ?? [];
+  const rules = rulesQuery.data ?? [];
+  const categories = categoriesQuery.data ?? [];
+  const accounts = accountsQuery.data ?? [];
+
+  const cpMap = useMemo(() => {
+    const map = new Map<number, Counterparty>();
+    for (const cp of counterparties) {
+      map.set(cp.id, cp);
+    }
+    return map;
+  }, [counterparties]);
+
+  const visibleAccounts = useMemo(
+    () => accounts.filter((a) => a.kind !== "clearing" && !a.archived),
+    [accounts],
+  );
+
+  const compatibleCats = useMemo(
+    () => categoriesForKind(categories, newCpEntryKind),
+    [categories, newCpEntryKind],
+  );
+
+  function invalidateReviewQueries() {
+    void queryClient.invalidateQueries({ queryKey: ["unknown-payees"] });
+    void queryClient.invalidateQueries({ queryKey: ["counterparties"] });
+    void queryClient.invalidateQueries({ queryKey: ["counterparty-rules"] });
+    void queryClient.invalidateQueries({ queryKey: ["lines"] });
+    void queryClient.invalidateQueries({ queryKey: ["entries"] });
+    void queryClient.invalidateQueries({ queryKey: ["transfers"] });
+    void queryClient.invalidateQueries({ queryKey: ["spending"] });
+  }
+
+  function openRuleBuilderForGroup(group: UnknownPayeeGroup) {
+    setEditingGroupKey(group.groupKey);
+    setActionError(null);
+    setPreviewResult(null);
+
+    if (group.suggestedCounterpartyId) {
+      setCpMode("existing");
+      setExistingCpId(group.suggestedCounterpartyId);
+    } else {
+      setCpMode("new");
+      setExistingCpId("");
+    }
+
+    const defaultDir = parsePaise(group.totalOut) >= parsePaise(group.totalIn) ? "D" : "C";
+    const defaultKind: DefaultEntryKind = defaultDir === "D" ? "spend" : "income";
+    const cats = categoriesForKind(categories, defaultKind);
+
+    setNewCpName(group.displayGuess);
+    setNewCpKind("merchant");
+    setNewCpEntryKind(defaultKind);
+    setNewCpCategoryId(cats[0]?.id ?? "");
+    setNewCpBucket("");
+    setNewCpOwnAccountId("");
+
+    setRuleMatchField(group.matchField);
+    setRulePattern(group.pattern);
+    setRuleAccountId("");
+    setRuleDirection("");
+    setRulePriority("100");
+    setRuleAppliesAll(true);
+    setRuleAppliesDate(group.sample[0]?.postingDate ?? "");
+  }
+
+  const previewMutation = useMutation({
+    mutationFn: previewCounterpartyRule,
+    onMutate: () => {
+      setActionError(null);
+    },
+    onSuccess: (data) => {
+      setPreviewResult(data);
+    },
+    onError: (err) => {
+      setActionError(err instanceof ApiError ? err.message : "Could not preview rule.");
+    },
+  });
+
+  const decideLaterMutation = useMutation({
+    mutationFn: (group: UnknownPayeeGroup) =>
+      bulkLabelLines(
+        group.sample.map((s) => ({ accountId: s.accountId, lineKey: s.lineKey })),
+        { decideLater: true },
+      ),
+    onMutate: () => {
+      setActionError(null);
+      setFeedback(null);
+    },
+    onSuccess: (res) => {
+      setFeedback(`Moved ${res.updated} sample line(s) to Decide later.`);
+      invalidateReviewQueries();
+    },
+    onError: (err) => {
+      setActionError(err instanceof ApiError ? err.message : "Could not mark decide later.");
+    },
+  });
+
+  const retireRuleMutation = useMutation({
+    mutationFn: retireCounterpartyRule,
+    onMutate: () => {
+      setActionError(null);
+      setFeedback(null);
+    },
+    onSuccess: () => {
+      setFeedback("Rule retired and affected lines re-derived.");
+      invalidateReviewQueries();
+    },
+    onError: (err) => {
+      setActionError(err instanceof ApiError ? err.message : "Could not retire rule.");
+    },
+  });
+
+  const saveRuleMutation = useMutation({
+    mutationFn: async () => {
+      let targetCpId: number;
+      if (cpMode === "existing") {
+        if (existingCpId === "") {
+          throw new Error("Select an existing counterparty.");
+        }
+        targetCpId = existingCpId;
+      } else {
+        const trimmedName = newCpName.trim();
+        if (!trimmedName) {
+          throw new Error("Counterparty name is required.");
+        }
+        const createdCp = await createCounterparty({
+          displayName: trimmedName,
+          kind: newCpKind,
+          ownAccountId: newCpOwnAccountId === "" ? null : newCpOwnAccountId,
+          defaultCategoryId: newCpCategoryId === "" ? null : newCpCategoryId,
+          defaultBucket: newCpBucket || null,
+          defaultEntryKind: newCpEntryKind,
+        });
+        targetCpId = createdCp.id;
+      }
+
+      const priority = Number(rulePriority.trim() || "100");
+      if (!Number.isInteger(priority)) {
+        throw new Error("Priority must be an integer.");
+      }
+
+      if (!ruleAppliesAll && !ruleAppliesDate) {
+        throw new Error("Select an effective start date or choose All past data.");
+      }
+
+      return createCounterpartyRule({
+        counterpartyId: targetCpId,
+        matchField: ruleMatchField,
+        pattern: rulePattern.trim(),
+        accountId: ruleAccountId === "" ? null : ruleAccountId,
+        direction: ruleDirection || null,
+        priority,
+        appliesFrom: ruleAppliesAll ? null : ruleAppliesDate,
+      });
+    },
+    onMutate: () => {
+      setActionError(null);
+      setFeedback(null);
+    },
+    onSuccess: () => {
+      setEditingGroupKey(null);
+      setPreviewResult(null);
+      setFeedback("Rule saved and matching lines re-derived.");
+      invalidateReviewQueries();
+    },
+    onError: (err) => {
+      setActionError(err instanceof Error ? err.message : "Could not save rule.");
+    },
+  });
+
+  function handlePreviewClick() {
+    setActionError(null);
+    const cpIdForPreview: number | undefined =
+      cpMode === "existing" && typeof existingCpId === "number"
+        ? existingCpId
+        : counterparties[0]?.id;
+
+    if (cpIdForPreview === undefined) {
+      setActionError("Create or select a counterparty first to preview.");
+      return;
+    }
+
+    if (!rulePattern.trim()) {
+      setActionError("Pattern is required.");
+      return;
+    }
+
+    const priority = Number(rulePriority.trim() || "100");
+    previewMutation.mutate({
+      counterpartyId: cpIdForPreview,
+      matchField: ruleMatchField,
+      pattern: rulePattern.trim(),
+      accountId: ruleAccountId === "" ? null : ruleAccountId,
+      direction: ruleDirection || null,
+      priority: Number.isInteger(priority) ? priority : 100,
+      appliesFrom: ruleAppliesAll ? null : (ruleAppliesDate || null),
+    });
+  }
+
+  const unknownGroups = unknownQuery.data ?? [];
+
+  return (
+    <div className="tt-reveal flex flex-col gap-6">
+      <header className="flex flex-wrap items-start justify-between gap-4">
+        <div>
+          <h1 className="text-title font-medium text-foreground">Review</h1>
+          <p className="mt-1 text-sm text-secondary-foreground">
+            Group unknown payees into reusable rules, confirm transfers and loans, and clear items marked for later.
+          </p>
+        </div>
+      </header>
+
+      <nav aria-label="Review sections" className="flex flex-wrap gap-2 border-b border-border pb-3">
+        {(
+          [
+            { id: "unknown", label: `Unknown payees (${unknownGroups.length})` },
+            { id: "transfers", label: "Transfers & loans" },
+            { id: "decide_later", label: "Decide later" },
+            { id: "rules", label: `Rules & counterparties (${rules.filter((r) => !r.retired).length})` },
+            { id: "lines", label: "All lines" },
+          ] as const
+        ).map((tab) => (
+          <Button
+            key={tab.id}
+            type="button"
+            size="sm"
+            variant={activeTab === tab.id ? "default" : "outline"}
+            onClick={() => setActiveTab(tab.id)}
+          >
+            {tab.label}
+          </Button>
+        ))}
+      </nav>
+
+      {actionError ? (
+        <div
+          role="alert"
+          className="flex items-start gap-2 rounded-lg border border-destructive/30 bg-destructive-soft px-4 py-3 text-sm text-destructive"
+        >
+          <AlertCircle className="mt-0.5 size-icon-sm shrink-0" aria-hidden="true" />
+          <span>{actionError}</span>
+        </div>
+      ) : null}
+
+      {feedback ? (
+        <div
+          role="status"
+          className="flex items-start gap-2 rounded-lg border border-positive/30 bg-positive-soft px-4 py-3 text-sm text-positive"
+        >
+          <CheckCircle2 className="mt-0.5 size-icon-sm shrink-0" aria-hidden="true" />
+          <span>{feedback}</span>
+        </div>
+      ) : null}
+
+      {activeTab === "unknown" ? (
+        <div className="flex flex-col gap-4">
+          <div className="flex flex-wrap items-end gap-3 rounded-xl border border-border bg-card p-4">
+            <div>
+              <label htmlFor="unknown-from" className="block text-xs font-medium text-secondary-foreground">
+                From
+              </label>
+              <input
+                id="unknown-from"
+                type="date"
+                value={fromFilter}
+                onChange={(e) => setFromFilter(e.target.value)}
+                className="mt-1 rounded-md border border-border bg-background px-3 py-1.5 text-sm text-foreground"
+              />
+            </div>
+            <div>
+              <label htmlFor="unknown-to" className="block text-xs font-medium text-secondary-foreground">
+                To
+              </label>
+              <input
+                id="unknown-to"
+                type="date"
+                value={toFilter}
+                onChange={(e) => setToFilter(e.target.value)}
+                className="mt-1 rounded-md border border-border bg-background px-3 py-1.5 text-sm text-foreground"
+              />
+            </div>
+          </div>
+
+          {unknownQuery.isLoading ? (
+            <p className="text-sm text-muted-foreground">Grouping unlabelled payees...</p>
+          ) : unknownGroups.length === 0 ? (
+            <div className="rounded-xl border border-border bg-card p-6 text-sm text-secondary-foreground">
+              No unknown payee groups right now. Everything imported is either labelled, matched by a rule, or marked Decide later.
+            </div>
+          ) : (
+            <div className="flex flex-col gap-3">
+              {unknownGroups.map((group) => {
+                const isEditing = editingGroupKey === group.groupKey;
+                return (
+                  <article
+                    key={group.groupKey}
+                    className="rounded-xl border border-border bg-card p-5"
+                  >
+                    <div className="flex flex-wrap items-start justify-between gap-4">
+                      <div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <h2 className="text-base font-medium text-foreground">
+                            {group.displayGuess}
+                          </h2>
+                          <StatusBadge
+                            tone="neutral"
+                            label={`${group.matchField}: ${group.pattern}`}
+                          />
+                        </div>
+                        <p className="mt-1 text-xs text-muted-foreground tabular-nums">
+                          {group.lineCount} line{group.lineCount === 1 ? "" : "s"} · Out{" "}
+                          {formatInr(group.totalOut)} · In {formatInr(group.totalIn)}
+                        </p>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Button
+                          type="button"
+                          size="sm"
+                          onClick={() =>
+                            isEditing ? setEditingGroupKey(null) : openRuleBuilderForGroup(group)
+                          }
+                        >
+                          <Plus className="size-icon-sm" aria-hidden="true" />
+                          {isEditing ? "Close rule" : "Create rule"}
+                        </Button>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          disabled={decideLaterMutation.isPending}
+                          onClick={() => decideLaterMutation.mutate(group)}
+                        >
+                          Decide later
+                        </Button>
+                      </div>
+                    </div>
+
+                    <ul className="mt-3 flex flex-col gap-1 border-t border-border pt-3 text-xs text-secondary-foreground">
+                      {group.sample.map((sample) => (
+                        <li
+                          key={`${sample.accountId}:${sample.lineKey}`}
+                          className="flex flex-wrap items-center justify-between gap-2"
+                        >
+                          <span className="truncate">
+                            {formatDateOnly(sample.postingDate)} · {sample.description}
+                          </span>
+                          <span className="font-medium text-foreground tabular-nums">
+                            {sample.direction === "D" ? "-" : "+"}
+                            {formatInr(sample.amount)}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+
+                    {isEditing ? (
+                      <div className="mt-4 flex flex-col gap-4 rounded-lg border border-border bg-surface-raised p-4">
+                        <div className="flex flex-wrap items-center gap-3">
+                          <span className="text-xs font-medium text-secondary-foreground">
+                            Counterparty:
+                          </span>
+                          <label className="flex items-center gap-1.5 text-sm text-foreground">
+                            <input
+                              type="radio"
+                              checked={cpMode === "new"}
+                              onChange={() => setCpMode("new")}
+                            />
+                            New counterparty
+                          </label>
+                          <label className="flex items-center gap-1.5 text-sm text-foreground">
+                            <input
+                              type="radio"
+                              checked={cpMode === "existing"}
+                              onChange={() => setCpMode("existing")}
+                            />
+                            Existing counterparty
+                          </label>
+                        </div>
+
+                        {cpMode === "existing" ? (
+                          <div>
+                            <label htmlFor="existing-cp" className="block text-xs font-medium text-secondary-foreground">
+                              Select counterparty
+                            </label>
+                            <select
+                              id="existing-cp"
+                              value={existingCpId}
+                              onChange={(e) => setExistingCpId(e.target.value ? Number(e.target.value) : "")}
+                              className="mt-1 w-full rounded-md border border-border bg-card px-3 py-2 text-sm text-foreground"
+                            >
+                              <option value="">Choose counterparty...</option>
+                              {counterparties
+                                .filter((c) => !c.archived)
+                                .map((c) => (
+                                  <option key={c.id} value={c.id}>
+                                    {c.displayName} ({c.kind})
+                                  </option>
+                                ))}
+                            </select>
+                          </div>
+                        ) : (
+                          <div className="grid gap-3 md:grid-cols-3">
+                            <div>
+                              <label htmlFor="new-cp-name" className="block text-xs font-medium text-secondary-foreground">
+                                Display name
+                              </label>
+                              <input
+                                id="new-cp-name"
+                                type="text"
+                                value={newCpName}
+                                onChange={(e) => setNewCpName(e.target.value)}
+                                className="mt-1 w-full rounded-md border border-border bg-card px-3 py-2 text-sm text-foreground"
+                              />
+                            </div>
+                            <div>
+                              <label htmlFor="new-cp-kind" className="block text-xs font-medium text-secondary-foreground">
+                                Counterparty kind
+                              </label>
+                              <select
+                                id="new-cp-kind"
+                                value={newCpKind}
+                                onChange={(e) => setNewCpKind(e.target.value as CounterpartyKind)}
+                                className="mt-1 w-full rounded-md border border-border bg-card px-3 py-2 text-sm text-foreground"
+                              >
+                                {COUNTERPARTY_KIND_OPTIONS.map((opt) => (
+                                  <option key={opt.value} value={opt.value}>
+                                    {opt.label}
+                                  </option>
+                                ))}
+                              </select>
+                            </div>
+                            <div>
+                              <label htmlFor="new-cp-entry-kind" className="block text-xs font-medium text-secondary-foreground">
+                                Default entry kind
+                              </label>
+                              <select
+                                id="new-cp-entry-kind"
+                                value={newCpEntryKind}
+                                onChange={(e) => {
+                                  const next = e.target.value as DefaultEntryKind;
+                                  setNewCpEntryKind(next);
+                                  const cats = categoriesForKind(categories, next);
+                                  setNewCpCategoryId(cats[0]?.id ?? "");
+                                }}
+                                className="mt-1 w-full rounded-md border border-border bg-card px-3 py-2 text-sm text-foreground"
+                              >
+                                {ENTRY_KIND_OPTIONS.map((opt) => (
+                                  <option key={opt.value} value={opt.value}>
+                                    {opt.label}
+                                  </option>
+                                ))}
+                              </select>
+                            </div>
+
+                            {compatibleCats.length > 0 ? (
+                              <div>
+                                <label htmlFor="new-cp-cat" className="block text-xs font-medium text-secondary-foreground">
+                                  Default category
+                                </label>
+                                <select
+                                  id="new-cp-cat"
+                                  value={newCpCategoryId}
+                                  onChange={(e) => setNewCpCategoryId(e.target.value ? Number(e.target.value) : "")}
+                                  className="mt-1 w-full rounded-md border border-border bg-card px-3 py-2 text-sm text-foreground"
+                                >
+                                  {compatibleCats.map((c) => (
+                                    <option key={c.id} value={c.id}>
+                                      {c.name} ({c.defaultBucket})
+                                    </option>
+                                  ))}
+                                </select>
+                              </div>
+                            ) : null}
+
+                            {newCpEntryKind === "spend" || newCpEntryKind === "refund" ? (
+                              <div>
+                                <label htmlFor="new-cp-bucket" className="block text-xs font-medium text-secondary-foreground">
+                                  Bucket override
+                                </label>
+                                <select
+                                  id="new-cp-bucket"
+                                  value={newCpBucket}
+                                  onChange={(e) => setNewCpBucket(e.target.value as "" | "need" | "want")}
+                                  className="mt-1 w-full rounded-md border border-border bg-card px-3 py-2 text-sm text-foreground"
+                                >
+                                  <option value="">Category default</option>
+                                  <option value="need">Need</option>
+                                  <option value="want">Want</option>
+                                </select>
+                              </div>
+                            ) : null}
+
+                            {newCpKind === "own_account" ? (
+                              <div>
+                                <label htmlFor="new-cp-own-acc" className="block text-xs font-medium text-secondary-foreground">
+                                  Own account
+                                </label>
+                                <select
+                                  id="new-cp-own-acc"
+                                  value={newCpOwnAccountId}
+                                  onChange={(e) => setNewCpOwnAccountId(e.target.value ? Number(e.target.value) : "")}
+                                  className="mt-1 w-full rounded-md border border-border bg-card px-3 py-2 text-sm text-foreground"
+                                >
+                                  <option value="">Select account...</option>
+                                  {visibleAccounts.map((a) => (
+                                    <option key={a.id} value={a.id}>
+                                      {a.name}
+                                    </option>
+                                  ))}
+                                </select>
+                              </div>
+                            ) : null}
+                          </div>
+                        )}
+
+                        <div className="grid gap-3 border-t border-border pt-3 md:grid-cols-4">
+                          <div>
+                            <label htmlFor="rule-field" className="block text-xs font-medium text-secondary-foreground">
+                              Match field
+                            </label>
+                            <select
+                              id="rule-field"
+                              value={ruleMatchField}
+                              onChange={(e) => setRuleMatchField(e.target.value as RuleMatchField)}
+                              className="mt-1 w-full rounded-md border border-border bg-card px-3 py-2 text-sm text-foreground"
+                            >
+                              {MATCH_FIELD_OPTIONS.map((m) => (
+                                <option key={m.value} value={m.value}>
+                                  {m.label}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                          <div>
+                            <label htmlFor="rule-pattern" className="block text-xs font-medium text-secondary-foreground">
+                              Pattern
+                            </label>
+                            <input
+                              id="rule-pattern"
+                              type="text"
+                              value={rulePattern}
+                              onChange={(e) => setRulePattern(e.target.value)}
+                              className="mt-1 w-full rounded-md border border-border bg-card px-3 py-2 text-sm text-foreground"
+                            />
+                          </div>
+                          <div>
+                            <label htmlFor="rule-account" className="block text-xs font-medium text-secondary-foreground">
+                              Account scope
+                            </label>
+                            <select
+                              id="rule-account"
+                              value={ruleAccountId}
+                              onChange={(e) => setRuleAccountId(e.target.value ? Number(e.target.value) : "")}
+                              className="mt-1 w-full rounded-md border border-border bg-card px-3 py-2 text-sm text-foreground"
+                            >
+                              <option value="">Any account</option>
+                              {visibleAccounts.map((a) => (
+                                <option key={a.id} value={a.id}>
+                                  {a.name}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                          <div>
+                            <label htmlFor="rule-direction" className="block text-xs font-medium text-secondary-foreground">
+                              Direction
+                            </label>
+                            <select
+                              id="rule-direction"
+                              value={ruleDirection}
+                              onChange={(e) => setRuleDirection(e.target.value as "" | "D" | "C")}
+                              className="mt-1 w-full rounded-md border border-border bg-card px-3 py-2 text-sm text-foreground"
+                            >
+                              <option value="">Any</option>
+                              <option value="D">Debit (out)</option>
+                              <option value="C">Credit (in)</option>
+                            </select>
+                          </div>
+                          <div>
+                            <label htmlFor="rule-priority" className="block text-xs font-medium text-secondary-foreground">
+                              Priority (lower wins)
+                            </label>
+                            <input
+                              id="rule-priority"
+                              type="number"
+                              value={rulePriority}
+                              onChange={(e) => setRulePriority(e.target.value)}
+                              className="mt-1 w-full rounded-md border border-border bg-card px-3 py-2 text-sm text-foreground tabular-nums"
+                            />
+                          </div>
+                          <div className="md:col-span-2">
+                            <span className="block text-xs font-medium text-secondary-foreground">
+                              Applies from (D-060)
+                            </span>
+                            <div className="mt-1 flex flex-wrap items-center gap-3">
+                              <label className="flex items-center gap-1.5 text-sm text-foreground">
+                                <input
+                                  type="checkbox"
+                                  checked={ruleAppliesAll}
+                                  onChange={(e) => setRuleAppliesAll(e.target.checked)}
+                                />
+                                All past data
+                              </label>
+                              {!ruleAppliesAll ? (
+                                <input
+                                  type="date"
+                                  aria-label="Effective from date"
+                                  value={ruleAppliesDate}
+                                  onChange={(e) => setRuleAppliesDate(e.target.value)}
+                                  className="rounded-md border border-border bg-card px-2 py-1 text-sm text-foreground"
+                                />
+                              ) : null}
+                            </div>
+                          </div>
+                        </div>
+
+                        {previewResult ? (
+                          <div className="rounded-md border border-border bg-card p-3 text-xs">
+                            <p className="font-medium text-foreground">
+                              Preview: matches {previewResult.matchedLines} line
+                              {previewResult.matchedLines === 1 ? "" : "s"} (
+                              {formatInr(previewResult.matchedAmount)});{" "}
+                              {previewResult.overriddenByManual} manual label
+                              {previewResult.overriddenByManual === 1 ? "" : "s"} will still win.
+                            </p>
+                          </div>
+                        ) : null}
+
+                        <div className="flex flex-wrap items-center justify-end gap-2">
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            disabled={previewMutation.isPending}
+                            onClick={handlePreviewClick}
+                          >
+                            <Eye className="size-icon-sm" aria-hidden="true" />
+                            {previewMutation.isPending ? "Previewing..." : "Preview impact"}
+                          </Button>
+                          <Button
+                            type="button"
+                            size="sm"
+                            disabled={saveRuleMutation.isPending}
+                            onClick={() => saveRuleMutation.mutate()}
+                          >
+                            {saveRuleMutation.isPending ? "Saving..." : "Save rule"}
+                          </Button>
+                        </div>
+                      </div>
+                    ) : null}
+                  </article>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      ) : null}
+
+      {activeTab === "transfers" ? <TransfersPanel embedded /> : null}
+
+      {activeTab === "decide_later" ? <LinesPage initialLabelState="decide_later" embedded /> : null}
+
+      {activeTab === "rules" ? (
+        <section className="flex flex-col gap-6">
+          <div className="rounded-xl border border-border bg-card p-5">
+            <h2 className="text-base font-medium text-foreground">Counterparty rules</h2>
+            <p className="mt-1 text-xs text-muted-foreground">
+              Sorted by priority (lowest wins, newest breaks ties). Manual labels always override rules.
+            </p>
+            <div className="mt-4 overflow-x-auto">
+              <table className="w-full border-collapse text-left text-sm">
+                <thead>
+                  <tr className="border-b border-border text-xs text-muted-foreground">
+                    <th className="py-2 pr-3 font-medium">Priority</th>
+                    <th className="py-2 pr-3 font-medium">Counterparty</th>
+                    <th className="py-2 pr-3 font-medium">Match</th>
+                    <th className="py-2 pr-3 font-medium">Effective</th>
+                    <th className="py-2 pr-3 font-medium">Status</th>
+                    <th className="py-2 text-right font-medium">Action</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {rules.map((rule) => {
+                    const cp = cpMap.get(rule.counterpartyId);
+                    return (
+                      <tr key={rule.id} className="border-b border-border last:border-b-0">
+                        <td className="py-2.5 pr-3 tabular-nums">{rule.priority}</td>
+                        <td className="py-2.5 pr-3 font-medium text-foreground">
+                          {cp?.displayName ?? `#${rule.counterpartyId}`}
+                        </td>
+                        <td className="py-2.5 pr-3 text-xs text-secondary-foreground">
+                          {rule.matchField}: <code>{rule.pattern}</code>
+                        </td>
+                        <td className="py-2.5 pr-3 text-xs text-muted-foreground">
+                          {rule.effectiveFrom ? formatDateOnly(rule.effectiveFrom) : "All past"}
+                        </td>
+                        <td className="py-2.5 pr-3">
+                          <StatusBadge
+                            tone={rule.retired ? "neutral" : "ok"}
+                            label={rule.retired ? "Retired" : rule.isSystem ? "System" : "Active"}
+                          />
+                        </td>
+                        <td className="py-2.5 text-right">
+                          {!rule.retired ? (
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              disabled={retireRuleMutation.isPending}
+                              onClick={() => retireRuleMutation.mutate(rule.id)}
+                            >
+                              <Trash2 className="size-icon-sm" aria-hidden="true" />
+                              Retire
+                            </Button>
+                          ) : null}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div className="rounded-xl border border-border bg-card p-5">
+            <h2 className="text-base font-medium text-foreground">Counterparties ({counterparties.length})</h2>
+            <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+              {counterparties.map((cp) => (
+                <div
+                  key={cp.id}
+                  className="flex items-center justify-between rounded-lg border border-border bg-background px-4 py-3 text-sm"
+                >
+                  <div>
+                    <div className="font-medium text-foreground">{cp.displayName}</div>
+                    <div className="text-xs text-muted-foreground">
+                      {cp.kind} · {cp.defaultEntryKind ?? "auto"}
+                    </div>
+                  </div>
+                  <StatusBadge
+                    tone={cp.archived ? "neutral" : "ok"}
+                    label={cp.archived ? "Archived" : "Active"}
+                  />
+                </div>
+              ))}
+            </div>
+          </div>
+        </section>
+      ) : null}
+
+      {activeTab === "lines" ? <LinesPage embedded /> : null}
+    </div>
+  );
+}

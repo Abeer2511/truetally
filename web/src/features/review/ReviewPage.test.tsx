@@ -1,0 +1,201 @@
+import { QueryClientProvider } from "@tanstack/react-query";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { MemoryRouter } from "react-router";
+import { describe, expect, it, vi } from "vitest";
+import { createAppQueryClient } from "@/app/App";
+import { ReviewPage } from "./ReviewPage";
+
+function jsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "Content-Type": "application/json" },
+  });
+}
+
+describe("ReviewPage", () => {
+  it("lists unknown payees, previews impact, creates counterparty and rule, and switches tabs", async () => {
+    const key1 = "a".repeat(64);
+    let ruleSaved = false;
+    let previewPayload: Record<string, unknown> | null = null;
+    let createRulePayload: Record<string, unknown> | null = null;
+
+    const sampleLine = {
+      accountId: 10,
+      lineKey: key1,
+      postingDate: "2026-11-05",
+      amount: "550.00",
+      direction: "D",
+      reference: "100000000001",
+      description: "UPI/DR/100000000001/SWIGGY/ICIC/swiggy@icici/Lunch",
+      runningBalance: "9450.00",
+      channel: "upi",
+      upiKind: "DR",
+      counterpartyName: "SWIGGY",
+      counterpartyVpa: "swiggy@icici",
+      labelSource: "none",
+      ruleId: null,
+      entryKind: "unclassified",
+      counterpartyId: null,
+      categoryId: null,
+      bucket: null,
+      note: null,
+      decideLater: false,
+      splits: [],
+      entryId: 101,
+      transferState: null,
+    };
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input instanceof Request ? input.url : String(input);
+      const method = (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase();
+
+      if (url.includes("/api/review/unknown-payees") && method === "GET") {
+        return jsonResponse(
+          ruleSaved
+            ? []
+            : [
+                {
+                  groupKey: "vpa:swiggy@",
+                  matchField: "vpa_prefix",
+                  pattern: "swiggy@",
+                  displayGuess: "SWIGGY",
+                  lineCount: 2,
+                  totalOut: "1100.00",
+                  totalIn: "0.00",
+                  upiKind: "DR",
+                  suggestedCounterpartyId: null,
+                  sample: [sampleLine],
+                },
+              ],
+        );
+      }
+
+      if (url.endsWith("/api/counterparties") && method === "GET") {
+        return jsonResponse([
+          {
+            id: 1,
+            displayName: "ATM",
+            kind: "other",
+            ownAccountId: null,
+            defaultCategoryId: 30,
+            defaultBucket: null,
+            defaultEntryKind: "spend",
+            archived: false,
+          },
+        ]);
+      }
+
+      if (url.endsWith("/api/counterparties") && method === "POST") {
+        return jsonResponse(
+          {
+            id: 10,
+            displayName: "Swiggy",
+            kind: "merchant",
+            ownAccountId: null,
+            defaultCategoryId: 23,
+            defaultBucket: "want",
+            defaultEntryKind: "spend",
+            archived: false,
+          },
+          201,
+        );
+      }
+
+      if (url.includes("/api/counterparty-rules/preview") && method === "POST") {
+        const rawBody = input instanceof Request ? await input.clone().text() : String(init?.body ?? "{}");
+        previewPayload = JSON.parse(rawBody);
+        return jsonResponse({
+          matchedLines: 2,
+          matchedAmount: "1100.00",
+          overriddenByManual: 0,
+          sample: [sampleLine],
+        });
+      }
+
+      if (url.endsWith("/api/counterparty-rules") && method === "GET") {
+        return jsonResponse([]);
+      }
+
+      if (url.endsWith("/api/counterparty-rules") && method === "POST") {
+        const rawBody = input instanceof Request ? await input.clone().text() : String(init?.body ?? "{}");
+        createRulePayload = JSON.parse(rawBody);
+        ruleSaved = true;
+        return jsonResponse(
+          {
+            id: 50,
+            counterpartyId: 10,
+            matchField: "vpa_prefix",
+            pattern: "swiggy@",
+            accountId: null,
+            direction: null,
+            priority: 100,
+            effectiveFrom: null,
+            retired: false,
+            isSystem: false,
+          },
+          201,
+        );
+      }
+
+      if (url.includes("/api/categories") && method === "GET") {
+        return jsonResponse([
+          { id: 23, kind: "expense", name: "Food delivery", parentId: null, defaultBucket: "want", isSystem: false, archived: false },
+        ]);
+      }
+
+      if (url.includes("/api/accounts") && method === "GET") {
+        return jsonResponse([
+          {
+            id: 10,
+            kind: "savings",
+            name: "SBI Main",
+            institution: "sbi",
+            maskedIdentifier: "5951",
+            currency: "INR",
+            openingDate: "2026-04-01",
+            openingBalance: "10000.00",
+            balance: "9450.00",
+            balanceAsOf: "2026-11-05",
+            isSpendingAccount: true,
+            statementDueDay: null,
+            coveredTo: "2026-11-30",
+            archived: false,
+          },
+        ]);
+      }
+
+      if (url.includes("/api/lines") && method === "GET") {
+        return jsonResponse({ items: [], nextCursor: null });
+      }
+
+      throw new Error(`Unexpected request: ${method} ${url}`);
+    });
+
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(
+      <QueryClientProvider client={createAppQueryClient()}>
+        <MemoryRouter>
+          <ReviewPage />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByText("SWIGGY")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Create rule" }));
+
+    fireEvent.click(screen.getByRole("button", { name: "Preview impact" }));
+    expect(await screen.findByText(/Preview: matches 2 lines/)).toBeInTheDocument();
+    expect(previewPayload).toMatchObject({ matchField: "vpa_prefix", pattern: "swiggy@" });
+
+    fireEvent.click(screen.getByRole("button", { name: "Save rule" }));
+
+    await waitFor(() => {
+      expect(screen.getByText(/Rule saved and matching lines re-derived/)).toBeInTheDocument();
+    });
+    expect(createRulePayload).toMatchObject({ counterpartyId: 10, matchField: "vpa_prefix", pattern: "swiggy@", appliesFrom: null });
+
+    fireEvent.click(screen.getByRole("button", { name: "Decide later" }));
+    expect(await screen.findByLabelText("Filter statement lines")).toBeInTheDocument();
+  });
+});

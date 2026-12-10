@@ -176,12 +176,18 @@ public static class TrueTallyApiHost
             services.TryAddSingleton<BackupService>();
             services.TryAddSingleton<DocumentImportService>();
             services.TryAddSingleton<LineLabelService>();
+            services.TryAddSingleton<CounterpartyService>();
+            services.TryAddSingleton<UnknownPayeesService>();
+            services.TryAddSingleton<TransferMatchingService>();
+            services.TryAddSingleton<ImportSessionService>();
+            services.TryAddSingleton<MonthCoverageService>();
             services.TryAddSingleton<SpendingAnalyticsService>();
             services.TryAddSingleton<SchemaGuardService>();
             services.TryAddSingleton<ISchemaReadiness>(static sp => sp.GetRequiredService<SchemaGuardService>());
             services.AddHostedService<SchemaGuardStartupHostedService>();
             services.TryAddEnumerable(ServiceDescriptor.Singleton<IJobHandler, BackupJobHandler>());
             services.TryAddEnumerable(ServiceDescriptor.Singleton<IJobHandler, ParseDocumentJobHandler>());
+            services.TryAddEnumerable(ServiceDescriptor.Singleton<IJobHandler, RederiveJobHandler>());
             services.TryAddSingleton<JobRunner>();
             services.TryAddSingleton<BackupScheduler>();
             if (hostOptions?.RunBackgroundWorkers ?? true)
@@ -458,6 +464,9 @@ public static class TrueTallyApiHost
             app.MapCategoryEndpoints();
             app.MapDocumentEndpoints();
             app.MapLineEndpoints();
+            app.MapCounterpartyEndpoints();
+            app.MapTransferEndpoints();
+            app.MapMonthEndpoints();
             app.MapEntryEndpoints();
             app.MapAnalyticsEndpoints();
             app.MapJobEndpoints();

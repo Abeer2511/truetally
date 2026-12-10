@@ -1,0 +1,229 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Text.Json;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Shouldly;
+using TrueTally.Api.Documents;
+using TrueTally.Api.Endpoints;
+using TrueTally.Api.Ledger;
+using TrueTally.Api.Tests.Documents;
+using TrueTally.Api.Tests.Logging;
+using TrueTally.Api.Tests.TestSupport;
+using TrueTally.Core;
+using TrueTally.Jobs;
+
+namespace TrueTally.Api.Tests.Ledger;
+
+public sealed class MonthsSessionsAndManualEntriesTests
+{
+    [Fact]
+    public async Task Month_close_requires_coverage_or_exemption_ends_session_and_late_import_reopens_month()
+    {
+        await using var dbOwner = new TemporaryLocalDbDatabase();
+        await dbOwner.InitializeAsync();
+
+        var clock = new FakeTimeProvider(new DateTimeOffset(2026, 12, 1, 10, 0, 0, TimeSpan.Zero));
+        await using var harness = await ApiTestHostHarness.StartAsync(
+            connectionString: dbOwner.ConnectionString,
+            timeProvider: clock);
+        await harness.UnlockAsync();
+
+        var sbiId = await CreateAccountAsync(harness.Client, "SBI Close", AccountKinds.Savings, Institutions.Sbi, "7750");
+        var cardId = await CreateAccountAsync(harness.Client, "Dormant Card", AccountKinds.CreditCard, Institutions.Axis, "8850");
+
+        // Uploading first file auto-starts an import session!
+        var novSbiPdf = DocumentEndpointsTests.BuildSyntheticSbiPdf(
+            maskedAccount: "XXXXXXX7750",
+            opening: 10000.00m,
+            rows:
+            [
+                ("10-11-26", "UPI/DR/700000000001/MART/SBIN/mart@oksbi/Food", "-", 0m, 500.00m, 9500.00m),
+            ],
+            closingDate: "30-11-26",
+            closing: 9500.00m);
+
+        var doc1Id = await UploadParseAndCommitAsync(harness, novSbiPdf, "sbi-nov.pdf", sbiId);
+        doc1Id.ShouldBeGreaterThan(0);
+
+        var sessions = await harness.Client.GetFromJsonAsync<List<ImportSessionDto>>("/api/import-sessions");
+        sessions.ShouldNotBeNull();
+        sessions.Count.ShouldBe(1);
+        sessions[0].EndedAt.ShouldBeNull();
+        sessions[0].DocumentsCount.ShouldBe(1);
+
+        // Starting another session while one is open returns 409 conflict.
+        (await harness.Client.PostAsJsonAsync("/api/import-sessions", new { targetMonth = "2026-11" }))
+            .StatusCode.ShouldBe(HttpStatusCode.Conflict);
+
+        // Closing 2026-11 fails with 409 month_not_covered because Dormant Card has no statement yet.
+        var failClose = await harness.Client.PostAsync("/api/months/2026-11/close", content: null);
+        failClose.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+        using (var errDoc = JsonDocument.Parse(await failClose.Content.ReadAsStringAsync()))
+        {
+            errDoc.RootElement.GetProperty("code").GetString().ShouldBe("month_not_covered");
+        }
+
+        // Exempt Dormant Card for 2026-11 -> checklist canClose becomes true, balancesMatch=true on SBI.
+        var exemptResp = await harness.Client.PostAsJsonAsync(
+            "/api/months/2026-11/exemptions",
+            new { accountId = cardId, reason = "No statement this cycle" });
+        exemptResp.StatusCode.ShouldBe(HttpStatusCode.NoContent);
+
+        var checklist = await harness.Client.GetFromJsonAsync<CloseChecklistDto>("/api/months/2026-11/checklist");
+        checklist.ShouldNotBeNull();
+        checklist.CanClose.ShouldBeTrue();
+        var sbiCheck = checklist.Accounts.Single(a => a.AccountId == sbiId);
+        sbiCheck.Status.ShouldBe("covered");
+        sbiCheck.BalancesMatch.ShouldBe(true);
+        checklist.Accounts.Single(a => a.AccountId == cardId).Status.ShouldBe("exempt");
+
+        // Advance clock by 12 minutes, close month -> closes month & ends open import session!
+        clock.Advance(TimeSpan.FromMinutes(12));
+        var closeResp = await harness.Client.PostAsync("/api/months/2026-11/close", content: null);
+        closeResp.StatusCode.ShouldBe(HttpStatusCode.OK);
+        var closedState = await closeResp.Content.ReadFromJsonAsync<MonthStateDto>();
+        closedState!.State.ShouldBe(MonthCloseStates.Closed);
+
+        var sessionsAfterClose = await harness.Client.GetFromJsonAsync<List<ImportSessionDto>>("/api/import-sessions");
+        sessionsAfterClose![0].EndedAt.ShouldNotBeNull();
+        sessionsAfterClose[0].DurationMinutes.ShouldBe(12d);
+
+        // Late import into 2026-11: preview shows overlapsClosedMonth="2026-11", commit marks changed_after_close!
+        var lateCardPdf = DocumentEndpointsTests.BuildSyntheticSbiPdf(
+            maskedAccount: "XXXXXXX8850",
+            opening: 0.00m,
+            rows:
+            [
+                ("28-11-26", "UPI/DR/700000000002/BOOK/SBIN/book@oksbi/Book", "-", 0m, 300.00m, -300.00m),
+            ],
+            closingDate: "30-11-26",
+            closing: -300.00m);
+
+        var lateDocId = await UploadAndParseAsync(harness, lateCardPdf, "late-card.pdf");
+        var preview = await harness.Client.GetFromJsonAsync<ImportPreviewDto>($"/api/documents/{lateDocId}/preview");
+        preview!.OverlapsClosedMonth.ShouldBe("2026-11");
+
+        var commitLate = await harness.Client.PostAsJsonAsync($"/api/documents/{lateDocId}/commit", new { accountId = cardId });
+        commitLate.StatusCode.ShouldBe(HttpStatusCode.OK);
+        var commitResult = await commitLate.Content.ReadFromJsonAsync<ImportResultDto>();
+        commitResult!.ReopenedMonths.ShouldBe(["2026-11"]);
+
+        var months = await harness.Client.GetFromJsonAsync<List<MonthStateDto>>("/api/months");
+        months!.Single(m => m.YearMonth == "2026-11").State.ShouldBe(MonthCloseStates.ChangedAfterClose);
+
+        // Manual entry (S3-09): unbalanced fails with unbalanced_entry, balanced adjustment + reversal succeed!
+        var badManual = await harness.Client.PostAsJsonAsync("/api/entries", new
+        {
+            entryDate = "2026-12-05",
+            kind = "adjustment",
+            description = "Unbalanced test",
+            postings = new object[]
+            {
+                new { accountId = sbiId, amount = "-100.00" },
+                new { categoryId = 11, amount = "90.00" },
+            },
+        });
+        badManual.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+        using (var badManualDoc = JsonDocument.Parse(await badManual.Content.ReadAsStringAsync()))
+        {
+            badManualDoc.RootElement.GetProperty("code").GetString().ShouldBe("unbalanced_entry");
+        }
+
+        var goodManual = await harness.Client.PostAsJsonAsync("/api/entries", new
+        {
+            entryDate = "2026-12-05",
+            kind = "adjustment",
+            description = "Cash adjustment",
+            postings = new object[]
+            {
+                new { accountId = sbiId, amount = "-100.00" },
+                new { categoryId = 11, amount = "100.00", bucket = "need" },
+            },
+        });
+        goodManual.StatusCode.ShouldBe(HttpStatusCode.Created);
+        var manualEntry = await goodManual.Content.ReadFromJsonAsync<EntryDto>();
+        manualEntry!.Origin.ShouldBe(EntryOrigins.Manual);
+
+        var reversalResp = await harness.Client.PostAsJsonAsync("/api/entries", new
+        {
+            entryDate = "2026-12-06",
+            kind = "adjustment",
+            description = "Reverse adjustment",
+            reversesEntryId = manualEntry.Id,
+            postings = new object[]
+            {
+                new { accountId = sbiId, amount = "100.00" },
+                new { categoryId = 11, amount = "-100.00", bucket = "need" },
+            },
+        });
+        reversalResp.StatusCode.ShouldBe(HttpStatusCode.Created);
+        var reversal = await reversalResp.Content.ReadFromJsonAsync<EntryDto>();
+        reversal!.ReversesEntryId.ShouldBe(manualEntry.Id);
+
+        await using (var db = dbOwner.CreateContext())
+        {
+            var actions = await db.AuditLog.AsNoTracking().Select(static a => a.Action).ToListAsync();
+            actions.ShouldContain("month.close");
+            actions.ShouldContain("month.reopen");
+            actions.ShouldContain("coverage.exempt");
+            actions.ShouldContain("entry.manual_created");
+        }
+
+        LogScan.AssertClean(harness.LogSink, ["MART", "BOOK", "Cash adjustment"]);
+    }
+
+    private static async Task<int> CreateAccountAsync(
+        HttpClient client,
+        string name,
+        string kind,
+        string institution,
+        string maskedIdentifier)
+    {
+        var response = await client.PostAsJsonAsync("/api/accounts", new
+        {
+            kind,
+            name,
+            institution,
+            maskedIdentifier,
+            currency = "INR",
+            openingDate = "2026-10-01",
+            openingBalance = kind == AccountKinds.CreditCard ? "0.00" : "10000.00",
+        });
+        response.StatusCode.ShouldBe(HttpStatusCode.Created);
+        using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        return doc.RootElement.GetProperty("id").GetInt32();
+    }
+
+    private static async Task<int> UploadAndParseAsync(
+        ApiTestHostHarness harness,
+        byte[] pdfBytes,
+        string fileName)
+    {
+        using var form = new MultipartFormDataContent();
+        form.Add(new ByteArrayContent(pdfBytes), "files", fileName);
+        var upload = await harness.Client.PostAsync("/api/documents", form);
+        upload.StatusCode.ShouldBe(HttpStatusCode.Accepted);
+        using var uploadDoc = JsonDocument.Parse(await upload.Content.ReadAsStringAsync());
+        var documentId = uploadDoc.RootElement[0].GetProperty("documentId").GetInt32();
+
+        var runner = harness.Services.GetRequiredService<JobRunner>();
+        while (await runner.ProcessNextPendingJobAsync())
+        {
+        }
+
+        return documentId;
+    }
+
+    private static async Task<int> UploadParseAndCommitAsync(
+        ApiTestHostHarness harness,
+        byte[] pdfBytes,
+        string fileName,
+        int accountId)
+    {
+        var documentId = await UploadAndParseAsync(harness, pdfBytes, fileName);
+        var commit = await harness.Client.PostAsJsonAsync($"/api/documents/{documentId}/commit", new { accountId });
+        commit.StatusCode.ShouldBe(HttpStatusCode.OK);
+        return documentId;
+    }
+}

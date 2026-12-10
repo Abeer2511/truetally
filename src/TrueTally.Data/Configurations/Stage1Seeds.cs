@@ -100,8 +100,9 @@ internal static class Stage1Seeds
         {
             Id = 2,
             CounterpartyId = 2,
-            MatchField = RuleMatchFields.DescriptorContains,
+            MatchField = RuleMatchFields.NamePrefix,
             Pattern = "CRED",
+            Direction = LineDirections.Debit,
             Priority = 100,
             IsSystem = true,
             CreatedAt = SeedTimestamp,

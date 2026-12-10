@@ -42,6 +42,7 @@ public sealed record ListEntriesQuery(
 
 public sealed partial class LineLabelService(
     IDbContextFactory<TrueTallyDbContext> dbFactory,
+    TransferMatchingService transferMatchingService,
     TimeProvider timeProvider,
     Serilog.ILogger logger)
 {
@@ -123,7 +124,8 @@ public sealed partial class LineLabelService(
                     && lb.Source == LabelSources.Manual
                     && (lb.EntryKind == EntryKinds.Unclassified || (lb.EntryKind == null && lb.CategoryId == null))
                     && !db.LabelSplits.Any(sp => sp.LabelId == lb.Id))),
-            "ruled" => linesQuery.Where(static _ => false),
+            "ruled" => linesQuery.Where(l =>
+                !db.Labels.Any(lb => lb.AccountId == l.AccountId && lb.LineKey == l.LineKey && lb.Source == LabelSources.Manual)),
             _ => throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Invalid labelState filter."),
         };
 
@@ -133,12 +135,44 @@ public sealed partial class LineLabelService(
                 l.PostingDate < cDate || (l.PostingDate == cDate && l.Id < cursorId));
         }
 
-        var rows = await linesQuery
-            .OrderByDescending(static l => l.PostingDate)
-            .ThenByDescending(static l => l.Id)
-            .Take(query.Limit + 1)
-            .ToListAsync(cancellationToken)
-            .ConfigureAwait(false);
+        List<StatementLineEntity> rows;
+        if (query.LabelState is "ruled" or "unlabelled")
+        {
+            var ctx = await EffectiveClassificationResolver.LoadContextAsync(db, cancellationToken).ConfigureAwait(false);
+            var candidateRows = await linesQuery
+                .OrderByDescending(static l => l.PostingDate)
+                .ThenByDescending(static l => l.Id)
+                .ToListAsync(cancellationToken)
+                .ConfigureAwait(false);
+
+            var filtered = new List<StatementLineEntity>(Math.Min(candidateRows.Count, query.Limit + 1));
+            foreach (var row in candidateRows)
+            {
+                var matchesRule = CounterpartyRuleMatcher.FindWinningRule(
+                    EffectiveClassificationResolver.ToMatchableLine(row),
+                    ctx.MatchableRules) is not null;
+
+                if (query.LabelState == "ruled" ? matchesRule : !matchesRule)
+                {
+                    filtered.Add(row);
+                    if (filtered.Count > query.Limit)
+                    {
+                        break;
+                    }
+                }
+            }
+
+            rows = filtered;
+        }
+        else
+        {
+            rows = await linesQuery
+                .OrderByDescending(static l => l.PostingDate)
+                .ThenByDescending(static l => l.Id)
+                .Take(query.Limit + 1)
+                .ToListAsync(cancellationToken)
+                .ConfigureAwait(false);
+        }
 
         string? nextCursor = null;
         if (rows.Count > query.Limit)
@@ -206,6 +240,8 @@ public sealed partial class LineLabelService(
 
         await tx.CommitAsync(cancellationToken).ConfigureAwait(false);
 
+        await transferMatchingService.ReconcileAsync(cancellationToken).ConfigureAwait(false);
+
         LogLabelAndDerivation(line, oldEntryId, newEntryId, derivedKind);
 
         var mapped = await MapLineDtosAsync(db, [line], cancellationToken).ConfigureAwait(false);
@@ -227,13 +263,8 @@ public sealed partial class LineLabelService(
             .ConfigureAwait(false)
             ?? throw new LineLabelProblemException(404, "not_found", "Statement line not found");
 
-        var account = await db.Accounts
-            .AsNoTracking()
-            .FirstAsync(a => a.Id == accountId, cancellationToken)
-            .ConfigureAwait(false);
-
-        var systemContext = await StatementImportDataOperations
-            .LoadDerivedSystemContextAsync(db, cancellationToken)
+        var classificationContext = await EffectiveClassificationResolver
+            .LoadContextAsync(db, cancellationToken)
             .ConfigureAwait(false);
 
         var now = timeProvider.GetUtcNow();
@@ -283,27 +314,29 @@ public sealed partial class LineLabelService(
             await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
         }
 
-        var built = StatementLineDeriver.Derive(new StatementLineDeriveInput(
-            StatementLineId: line.Id,
-            AccountId: line.AccountId,
-            AccountKind: account.Kind,
-            PostingDate: line.PostingDate,
-            LineAmount: Money.FromDecimal(line.Amount),
-            Direction: line.Direction,
-            LineDescription: line.Description,
-            EffectiveEntryKind: EntryKinds.Unclassified,
-            Category: null,
-            BucketOverride: null,
-            Splits: [],
-            System: systemContext));
+        var resolved = EffectiveClassificationResolver.Resolve(
+            line,
+            manualLabel: null,
+            manualSplits: [],
+            classificationContext);
+
+        var built = StatementLineDeriver.Derive(resolved.DeriveInput);
 
         derivedKind = built.Kind;
         var currentEntry = await db.Entries
             .AsNoTracking()
             .FirstOrDefaultAsync(e => e.StatementLineId == line.Id, cancellationToken)
             .ConfigureAwait(false);
+        var currentPostings = currentEntry is null
+            ? []
+            : await db.Postings
+                .AsNoTracking()
+                .Where(p => p.EntryId == currentEntry.Id)
+                .ToListAsync(cancellationToken)
+                .ConfigureAwait(false);
 
-        if (existingLabel is not null || currentEntry is null || currentEntry.Kind != EntryKinds.Unclassified)
+        if (existingLabel is not null
+            || !EffectiveClassificationResolver.DerivedEntriesMatch(currentEntry, currentPostings, built))
         {
             (oldEntryId, newEntryId) = await StatementImportDataOperations
                 .ReplaceDerivedEntryAsync(db, built, now, cancellationToken)
@@ -311,6 +344,8 @@ public sealed partial class LineLabelService(
         }
 
         await tx.CommitAsync(cancellationToken).ConfigureAwait(false);
+
+        await transferMatchingService.ReconcileAsync(cancellationToken).ConfigureAwait(false);
 
         if (existingLabel is not null || newEntryId is not null)
         {
@@ -443,6 +478,8 @@ public sealed partial class LineLabelService(
 
         await tx.CommitAsync(cancellationToken).ConfigureAwait(false);
 
+        await transferMatchingService.ReconcileAsync(cancellationToken).ConfigureAwait(false);
+
         foreach (var record in logRecords)
         {
             LogLabelAndDerivation(record.Line, record.OldEntryId, record.NewEntryId, record.Kind);
@@ -544,6 +581,247 @@ public sealed partial class LineLabelService(
         return dtos[0];
     }
 
+    public async Task<EntryDto> CreateManualEntryAsync(
+        JsonElement body,
+        CancellationToken cancellationToken)
+    {
+        if (body.ValueKind != JsonValueKind.Object)
+        {
+            throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Manual entry input must be a JSON object.");
+        }
+
+        if (!body.TryGetProperty("entryDate", out var dateEl)
+            || dateEl.ValueKind != JsonValueKind.String
+            || !DateOnly.TryParseExact(dateEl.GetString(), "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var entryDate))
+        {
+            throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "entryDate must use YYYY-MM-DD format.");
+        }
+
+        if (!body.TryGetProperty("kind", out var kindEl)
+            || kindEl.ValueKind != JsonValueKind.String
+            || kindEl.GetString() is not { } kind
+            || kind is not (EntryKinds.Adjustment or EntryKinds.OpeningBalance or EntryKinds.Transfer or EntryKinds.Spend or EntryKinds.Income))
+        {
+            throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "kind must be adjustment, opening_balance, transfer, spend, or income.");
+        }
+
+        if (!body.TryGetProperty("description", out var descEl)
+            || descEl.ValueKind != JsonValueKind.String
+            || descEl.GetString()?.Trim() is not { } description
+            || description.Length is < 1 or > 200)
+        {
+            throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "description must be 1 to 200 characters.");
+        }
+
+        long? reversesEntryId = null;
+        if (body.TryGetProperty("reversesEntryId", out var revEl) && revEl.ValueKind != JsonValueKind.Null)
+        {
+            if (revEl.ValueKind != JsonValueKind.Number || !revEl.TryGetInt64(out var revId) || revId <= 0)
+            {
+                throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "reversesEntryId must be a positive integer.");
+            }
+
+            reversesEntryId = revId;
+        }
+
+        if (!body.TryGetProperty("postings", out var postingsEl)
+            || postingsEl.ValueKind != JsonValueKind.Array
+            || postingsEl.GetArrayLength() < 2)
+        {
+            throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "postings must contain at least 2 items.");
+        }
+
+        var parsedPostings = new List<(int? AccountId, int? CategoryId, Money Amount, string? Bucket, string? Memo)>();
+        foreach (var pEl in postingsEl.EnumerateArray())
+        {
+            if (pEl.ValueKind != JsonValueKind.Object)
+            {
+                throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Each posting must be a JSON object.");
+            }
+
+            var accId = ParseNullableInt(pEl, "accountId");
+            var catId = ParseNullableInt(pEl, "categoryId");
+            if ((accId is null) == (catId is null))
+            {
+                throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Each posting must specify exactly one of accountId or categoryId.");
+            }
+
+            if (!pEl.TryGetProperty("amount", out var amtEl)
+                || amtEl.ValueKind != JsonValueKind.String
+                || !Money.TryParse(amtEl.GetString(), out var amount)
+                || amount.IsZero)
+            {
+                throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Each posting requires a non-zero decimal string amount.");
+            }
+
+            string? bucket = null;
+            if (pEl.TryGetProperty("bucket", out var bEl) && bEl.ValueKind != JsonValueKind.Null)
+            {
+                if (bEl.ValueKind != JsonValueKind.String
+                    || bEl.GetString() is not { } b
+                    || !Buckets.All.Contains(b))
+                {
+                    throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Posting bucket must be need, want, or none.");
+                }
+
+                bucket = b;
+            }
+
+            string? memo = null;
+            if (pEl.TryGetProperty("memo", out var mEl) && mEl.ValueKind != JsonValueKind.Null)
+            {
+                if (mEl.ValueKind != JsonValueKind.String)
+                {
+                    throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "memo must be a string.");
+                }
+
+                memo = mEl.GetString();
+                if (memo is { Length: > 200 })
+                {
+                    throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "memo cannot exceed 200 characters.");
+                }
+            }
+
+            parsedPostings.Add((accId, catId, amount, bucket, memo));
+        }
+
+        var sum = Money.Sum(parsedPostings.Select(static p => p.Amount));
+        if (!sum.IsZero)
+        {
+            throw new LineLabelProblemException(
+                400,
+                "unbalanced_entry",
+                "Entry postings must sum to zero",
+                "The sum of all posting amounts must equal 0.00.");
+        }
+
+        await using var db = await dbFactory.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
+
+        if (reversesEntryId is long revTargetId)
+        {
+            var targetExists = await db.Entries
+                .AsNoTracking()
+                .AnyAsync(e => e.Id == revTargetId && e.Posted, cancellationToken)
+                .ConfigureAwait(false);
+
+            if (!targetExists)
+            {
+                throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Referenced reversesEntryId does not exist.");
+            }
+        }
+
+        var accountsById = await db.Accounts
+            .AsNoTracking()
+            .ToDictionaryAsync(static a => a.Id, cancellationToken)
+            .ConfigureAwait(false);
+
+        var categoriesById = await db.Categories
+            .AsNoTracking()
+            .ToDictionaryAsync(static c => c.Id, cancellationToken)
+            .ConfigureAwait(false);
+
+        var builder = EntryBuilder.Create(entryDate, kind, EntryOrigins.Manual, description);
+        if (reversesEntryId is long revIdVal)
+        {
+            builder.Reverses(revIdVal);
+        }
+
+        foreach (var p in parsedPostings)
+        {
+            if (p.AccountId is int aid)
+            {
+                if (!accountsById.TryGetValue(aid, out var acc) || acc.ArchivedAt is not null)
+                {
+                    throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Referenced account does not exist or is archived.");
+                }
+
+                builder.AddAccountPosting(acc.Id, acc.Kind, p.Amount, p.Bucket, memo: p.Memo);
+            }
+            else if (p.CategoryId is int cid)
+            {
+                if (!categoriesById.TryGetValue(cid, out var cat) || cat.ArchivedAt is not null)
+                {
+                    throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Referenced category does not exist or is archived.");
+                }
+
+                builder.AddCategoryPosting(cat.Id, cat.Kind, cat.Name, p.Amount, p.Bucket, p.Memo);
+            }
+        }
+
+        BuiltEntry built;
+        try
+        {
+            built = builder.Build();
+        }
+        catch (InvalidOperationException ex)
+        {
+            throw new LineLabelProblemException(400, "validation_failed", "Validation failed", ex.Message);
+        }
+
+        var now = timeProvider.GetUtcNow();
+        await using var tx = await db.Database.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
+
+        var entryId = await StatementImportDataOperations
+            .InsertPostedDerivedEntryAsync(db, built, now, cancellationToken)
+            .ConfigureAwait(false);
+
+        db.AuditLog.Add(new AuditLogEntity
+        {
+            At = now,
+            Actor = AuditActors.Owner,
+            Action = "entry.manual_created",
+            SubjectTable = "entries",
+            SubjectId = entryId.ToString(CultureInfo.InvariantCulture),
+            BeforeJson = null,
+            AfterJson = JsonSerializer.Serialize(new
+            {
+                Id = entryId,
+                built.Kind,
+                EntryDate = built.EntryDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+                built.ReversesEntryId,
+                PostingCount = built.Postings.Count,
+            }),
+            CreatedAt = now,
+        });
+
+        var yearMonth = MonthCoverageService.FormatYearMonth(entryDate);
+        var closedMonth = await db.MonthCloses
+            .FirstOrDefaultAsync(m => m.YearMonth == yearMonth && m.State == MonthCloseStates.Closed, cancellationToken)
+            .ConfigureAwait(false);
+
+        var reopened = false;
+        if (closedMonth is not null)
+        {
+            closedMonth.State = MonthCloseStates.ChangedAfterClose;
+            closedMonth.ReopenedAt = now;
+            reopened = true;
+
+            db.AuditLog.Add(new AuditLogEntity
+            {
+                At = now,
+                Actor = AuditActors.System,
+                Action = "month.reopen",
+                SubjectTable = "month_closes",
+                SubjectId = yearMonth,
+                BeforeJson = JsonSerializer.Serialize(new { State = MonthCloseStates.Closed }),
+                AfterJson = JsonSerializer.Serialize(new { State = MonthCloseStates.ChangedAfterClose, EntryId = entryId }),
+                CreatedAt = now,
+            });
+        }
+
+        await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+        await tx.CommitAsync(cancellationToken).ConfigureAwait(false);
+
+        if (reopened)
+        {
+            logger.Warning("Event {EventCode} month {YearMonth} entry {EntryId}", LogEvents.MonthReopened, yearMonth, entryId);
+        }
+
+        logger.Information("Event {EventCode} entry {EntryId} kind {Kind}", LogEvents.EntryManualCreated, entryId, built.Kind);
+
+        return (await GetEntryAsync(entryId, cancellationToken).ConfigureAwait(false))!;
+    }
+
     public static StatementLineDeriveInput BuildDeriveInputFromLabel(
         StatementLineEntity line,
         string accountKind,
@@ -611,6 +889,12 @@ public sealed partial class LineLabelService(
             })
             .ToList();
 
+        var useSalaryClearing = counterparty?.Kind == CounterpartyKinds.Employer
+            && effectiveEntryKind == EntryKinds.Income
+            && line.Direction == LineDirections.Credit
+            && label.CategoryId is null
+            && splits.Count == 0;
+
         return new StatementLineDeriveInput(
             StatementLineId: line.Id,
             AccountId: line.AccountId,
@@ -623,10 +907,11 @@ public sealed partial class LineLabelService(
             Category: categoryRef,
             BucketOverride: effectiveBucket,
             Splits: splitInputs,
-            System: systemContext);
+            System: systemContext,
+            UseSalaryClearing: useSalaryClearing);
     }
 
-    private async Task<List<LineDto>> MapLineDtosAsync(
+    internal static async Task<List<LineDto>> MapLineDtosAsync(
         TrueTallyDbContext db,
         IReadOnlyList<StatementLineEntity> lines,
         CancellationToken cancellationToken)
@@ -667,9 +952,8 @@ public sealed partial class LineLabelService(
             .ToDictionaryAsync(static e => e.StatementLineId!.Value, cancellationToken)
             .ConfigureAwait(false);
 
-        var categoriesById = await db.Categories
-            .AsNoTracking()
-            .ToDictionaryAsync(static c => c.Id, cancellationToken)
+        var classificationContext = await EffectiveClassificationResolver
+            .LoadContextAsync(db, cancellationToken)
             .ConfigureAwait(false);
 
         var transferLinks = await db.TransferLinks
@@ -681,7 +965,7 @@ public sealed partial class LineLabelService(
             .ConfigureAwait(false);
 
         var transferStateMap = new Dictionary<(int AccountId, string LineKey), string>();
-        foreach (var link in transferLinks)
+        foreach (var link in transferLinks.OrderBy(static l => LinkStateRank(l.State)))
         {
             transferStateMap[(link.FromAccountId, link.FromLineKey)] = link.State;
             if (link.ToAccountId is int toAcc && link.ToLineKey is { } toKey)
@@ -699,11 +983,30 @@ public sealed partial class LineLabelService(
                 : [];
             var entry = entryMap.GetValueOrDefault(line.Id);
             var transferState = transferStateMap.GetValueOrDefault((line.AccountId, line.LineKey));
-            result.Add(LineDtoMapper.ToLineDto(line, label, splits, entry, categoriesById, transferState));
+            var ruleClassification = label is null
+                ? EffectiveClassificationResolver.Resolve(line, null, [], classificationContext)
+                : null;
+            result.Add(LineDtoMapper.ToLineDto(
+                line,
+                label,
+                splits,
+                entry,
+                classificationContext.CategoriesById,
+                transferState,
+                ruleClassification));
         }
 
         return result;
     }
+
+    private static int LinkStateRank(string state) => state switch
+    {
+        TransferStates.Rejected => 0,
+        TransferStates.Unmatched => 1,
+        TransferStates.Suggested => 2,
+        TransferStates.Confirmed => 3,
+        _ => 0,
+    };
 
     private static async Task<List<EntryDto>> MapEntryDtosAsync(
         TrueTallyDbContext db,

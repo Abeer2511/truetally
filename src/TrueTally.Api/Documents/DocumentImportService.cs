@@ -54,6 +54,8 @@ public sealed partial class DocumentImportService(
     IDbContextFactory<TrueTallyDbContext> dbFactory,
     IJobStore jobStore,
     BackupService backupService,
+    TransferMatchingService transferMatchingService,
+    ImportSessionService importSessionService,
     TimeProvider timeProvider,
     Serilog.ILogger logger)
 {
@@ -183,6 +185,13 @@ public sealed partial class DocumentImportService(
                 doc.SizeBytes);
 
             results.Add(new UploadResultDto(safeFileName, "queued", doc.Id, jobId));
+        }
+
+        var queuedCount = results.Count(static r => r.Outcome == "queued");
+        if (queuedCount > 0)
+        {
+            await importSessionService.RecordUploadInActiveSessionAsync(queuedCount, cancellationToken)
+                .ConfigureAwait(false);
         }
 
         return results;
@@ -617,6 +626,15 @@ public sealed partial class DocumentImportService(
             TotalLines: lineCountsBySection.GetValueOrDefault(s.Id)))
             .ToList();
 
+        var spannedMonths = MonthCoverageService.EnumerateMonths(section.PeriodStart, section.PeriodEnd).ToList();
+        var overlapsClosedMonth = await db.MonthCloses
+            .AsNoTracking()
+            .Where(m => spannedMonths.Contains(m.YearMonth) && m.State == MonthCloseStates.Closed)
+            .OrderBy(static m => m.YearMonth)
+            .Select(static m => m.YearMonth)
+            .FirstOrDefaultAsync(cancellationToken)
+            .ConfigureAwait(false);
+
         return new ImportPreviewDto(
             DocumentId: doc.Id,
             DocType: doc.DocType,
@@ -635,7 +653,7 @@ public sealed partial class DocumentImportService(
                 new ImportCheckDto("running_balance", true),
                 new ImportCheckDto("opening_closing", true),
             ],
-            OverlapsClosedMonth: null,
+            OverlapsClosedMonth: overlapsClosedMonth,
             Sections: sectionDtos);
     }
 
@@ -795,20 +813,8 @@ public sealed partial class DocumentImportService(
                     .ConfigureAwait(false))
                 .GroupBy(static s => s.LabelId)
                 .ToDictionary(static g => g.Key, static g => g.ToList());
-        var categoriesById = await writeDb.Categories
-            .AsNoTracking()
-            .ToDictionaryAsync(static c => c.Id, cancellationToken)
-            .ConfigureAwait(false);
-        var accountsById = await writeDb.Accounts
-            .AsNoTracking()
-            .ToDictionaryAsync(static a => a.Id, cancellationToken)
-            .ConfigureAwait(false);
-        var counterpartiesById = await writeDb.Counterparties
-            .AsNoTracking()
-            .ToDictionaryAsync(static cp => cp.Id, cancellationToken)
-            .ConfigureAwait(false);
-        var systemContext = await StatementImportDataOperations
-            .LoadDerivedSystemContextAsync(writeDb, cancellationToken)
+        var classificationContext = await EffectiveClassificationResolver
+            .LoadContextAsync(writeDb, cancellationToken)
             .ConfigureAwait(false);
 
         var now = timeProvider.GetUtcNow();
@@ -817,6 +823,7 @@ public sealed partial class DocumentImportService(
 
         var linesAdded = 0;
         var linesAlreadyPresent = 0;
+        var addedLineMonths = new HashSet<string>(StringComparer.Ordinal);
 
         foreach (var line in stagedLines)
         {
@@ -906,20 +913,16 @@ public sealed partial class DocumentImportService(
                     ? splitList
                     : [];
 
-            var deriveInput = LineLabelService.BuildDeriveInputFromLabel(
+            var resolved = EffectiveClassificationResolver.Resolve(
                 newLine,
-                targetAccount.Kind,
                 savedLabel,
                 savedSplits,
-                categoriesById,
-                accountsById,
-                counterpartiesById,
-                systemContext);
+                classificationContext);
 
             BuiltEntry builtEntry;
             try
             {
-                builtEntry = StatementLineDeriver.Derive(deriveInput);
+                builtEntry = StatementLineDeriver.Derive(resolved.DeriveInput);
             }
             catch (InvalidOperationException)
             {
@@ -939,6 +942,7 @@ public sealed partial class DocumentImportService(
                 .InsertPostedDerivedEntryAsync(writeDb, builtEntry, now, cancellationToken)
                 .ConfigureAwait(false);
 
+            addedLineMonths.Add(MonthCoverageService.FormatYearMonth(line.PostingDate));
             linesAdded++;
         }
 
@@ -957,9 +961,46 @@ public sealed partial class DocumentImportService(
         docToCommit.Status = DocumentStatuses.Committed;
         docToCommit.CommittedAt = now;
         docToCommit.UpdatedAt = now;
+
+        var reopenedMonths = new List<string>();
+        if (addedLineMonths.Count > 0)
+        {
+            var closedRows = await writeDb.MonthCloses
+                .Where(m => addedLineMonths.Contains(m.YearMonth) && m.State == MonthCloseStates.Closed)
+                .OrderBy(static m => m.YearMonth)
+                .ToListAsync(cancellationToken)
+                .ConfigureAwait(false);
+
+            foreach (var closed in closedRows)
+            {
+                closed.State = MonthCloseStates.ChangedAfterClose;
+                closed.ReopenedAt = now;
+                reopenedMonths.Add(closed.YearMonth);
+
+                writeDb.AuditLog.Add(new AuditLogEntity
+                {
+                    At = now,
+                    Actor = AuditActors.System,
+                    Action = "month.reopen",
+                    SubjectTable = "month_closes",
+                    SubjectId = closed.YearMonth,
+                    BeforeJson = System.Text.Json.JsonSerializer.Serialize(new { State = MonthCloseStates.Closed }),
+                    AfterJson = System.Text.Json.JsonSerializer.Serialize(new { State = MonthCloseStates.ChangedAfterClose, DocumentId = documentId }),
+                    CreatedAt = now,
+                });
+            }
+        }
+
         await writeDb.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
 
         await tx.CommitAsync(cancellationToken).ConfigureAwait(false);
+
+        foreach (var reopenedMonth in reopenedMonths)
+        {
+            logger.Warning("Event {EventCode} month {YearMonth} document {DocumentId}", LogEvents.MonthReopened, reopenedMonth, documentId);
+        }
+
+        await transferMatchingService.ReconcileAsync(cancellationToken).ConfigureAwait(false);
 
         logger.Information(
             "Event {EventCode} document {DocumentId} account {AccountId} added {LinesAdded} existing {LinesAlreadyPresent}",
@@ -975,7 +1016,7 @@ public sealed partial class DocumentImportService(
             LinesAdded: linesAdded,
             LinesAlreadyPresent: linesAlreadyPresent,
             LinesRemoved: 0,
-            ReopenedMonths: []);
+            ReopenedMonths: reopenedMonths);
     }
 
     public async Task<ImportResultDto> UndoImportAsync(int documentId, CancellationToken cancellationToken)
@@ -1065,6 +1106,8 @@ public sealed partial class DocumentImportService(
         await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
 
         await tx.CommitAsync(cancellationToken).ConfigureAwait(false);
+
+        await transferMatchingService.ReconcileAsync(cancellationToken).ConfigureAwait(false);
 
         logger.Information(
             "Event {EventCode} document {DocumentId} removed {LinesRemoved}",

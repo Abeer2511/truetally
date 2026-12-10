@@ -71,13 +71,19 @@ function defaultCategoryIdForKind(categories: Category[], kind: EditorEntryKind)
   return options[0]?.id ?? "";
 }
 
-export function LinesPage() {
+export function LinesPage({
+  initialLabelState = "any",
+  embedded = false,
+}: {
+  initialLabelState?: LabelStateFilter;
+  embedded?: boolean;
+} = {}) {
   const queryClient = useQueryClient();
 
   const [accountIdFilter, setAccountIdFilter] = useState<number | "">("");
   const [fromFilter, setFromFilter] = useState("");
   const [toFilter, setToFilter] = useState("");
-  const [labelStateFilter, setLabelStateFilter] = useState<LabelStateFilter>("any");
+  const [labelStateFilter, setLabelStateFilter] = useState<LabelStateFilter>(initialLabelState);
   const [searchFilter, setSearchFilter] = useState("");
   const [cursor, setCursor] = useState<string | undefined>(undefined);
   const [loadedExtraPages, setLoadedExtraPages] = useState<LineItem[]>([]);
@@ -846,12 +852,14 @@ export function LinesPage() {
 
   return (
     <div className="tt-reveal flex flex-col gap-6">
-      <header>
-        <h1 className="text-title font-medium text-foreground">Lines &amp; labelling</h1>
-        <p className="mt-1 text-sm text-secondary-foreground">
-          Filter statement rows, assign categories or splits, and batch-label matching transactions.
-        </p>
-      </header>
+      {!embedded ? (
+        <header>
+          <h1 className="text-title font-medium text-foreground">Lines &amp; labelling</h1>
+          <p className="mt-1 text-sm text-secondary-foreground">
+            Filter statement rows, assign categories or splits, and batch-label matching transactions.
+          </p>
+        </header>
+      ) : null}
 
       <section aria-label="Filter statement lines" className="rounded-lg border border-border bg-card p-5">
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">

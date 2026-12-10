@@ -23,6 +23,21 @@ export type LineRef = components["schemas"]["LineRef"];
 export type LabelInput = components["schemas"]["LabelInput"];
 export type SplitItem = components["schemas"]["Split"];
 export type EntryItem = components["schemas"]["Entry"];
+export type ManualEntryInput = components["schemas"]["ManualEntryInput"];
+export type UnknownPayeeGroup = components["schemas"]["UnknownPayeeGroup"];
+export type Counterparty = components["schemas"]["Counterparty"];
+export type CounterpartyInput = components["schemas"]["CounterpartyInput"];
+export type CounterpartyPatch = components["schemas"]["CounterpartyPatch"];
+export type CounterpartyRule = components["schemas"]["CounterpartyRule"];
+export type CounterpartyRuleInput = components["schemas"]["CounterpartyRuleInput"];
+export type RulePreview = components["schemas"]["RulePreview"];
+export type TransferLink = components["schemas"]["TransferLink"];
+export type TransferState = components["schemas"]["TransferState"];
+export type TransferKind = components["schemas"]["TransferKind"];
+export type CoverageItem = components["schemas"]["Coverage"];
+export type MonthState = components["schemas"]["MonthState"];
+export type CloseChecklist = components["schemas"]["CloseChecklist"];
+export type ImportSession = components["schemas"]["ImportSession"];
 export type MonthlySpending = components["schemas"]["MonthlySpending"];
 export type SpendingTrendPoint = components["schemas"]["SpendingTrendPoint"];
 
@@ -33,6 +48,18 @@ export type LinesPage = NonNullable<
 export type LinesQuery = NonNullable<
   paths["/api/lines"]["get"]["parameters"]["query"]
 >;
+
+export type EntriesPage = NonNullable<
+  paths["/api/entries"]["get"]["responses"]["200"]["content"]["application/json"]
+>;
+
+export type EntriesQuery = NonNullable<
+  paths["/api/entries"]["get"]["parameters"]["query"]
+>;
+
+export type CreateTransferLinkInput = NonNullable<
+  paths["/api/transfers"]["post"]["requestBody"]
+>["content"]["application/json"];
 
 export type CommitImportInput = NonNullable<
   paths["/api/documents/{documentId}/commit"]["post"]["requestBody"]
@@ -333,5 +360,168 @@ export async function fetchSpendingTrend(
   const result = await api.GET("/api/analytics/spending/trend", {
     params: { query: { from, to } },
   });
+  return unwrap(result);
+}
+
+export async function fetchUnknownPayees(query?: {
+  from?: string;
+  to?: string;
+}): Promise<UnknownPayeeGroup[]> {
+  const result = await api.GET("/api/review/unknown-payees", query ? { params: { query } } : undefined);
+  return unwrap(result);
+}
+
+export async function fetchCounterparties(): Promise<Counterparty[]> {
+  const result = await api.GET("/api/counterparties");
+  return unwrap(result);
+}
+
+export async function createCounterparty(body: CounterpartyInput): Promise<Counterparty> {
+  const result = await api.POST("/api/counterparties", { body });
+  return unwrap(result);
+}
+
+export async function updateCounterparty(
+  counterpartyId: number,
+  body: CounterpartyPatch,
+): Promise<Counterparty> {
+  const result = await api.PATCH("/api/counterparties/{counterpartyId}", {
+    params: { path: { counterpartyId } },
+    body,
+  });
+  return unwrap(result);
+}
+
+export async function fetchCounterpartyRules(counterpartyId?: number): Promise<CounterpartyRule[]> {
+  const result = await api.GET(
+    "/api/counterparty-rules",
+    counterpartyId === undefined ? undefined : { params: { query: { counterpartyId } } },
+  );
+  return unwrap(result);
+}
+
+export async function previewCounterpartyRule(body: CounterpartyRuleInput): Promise<RulePreview> {
+  const result = await api.POST("/api/counterparty-rules/preview", { body });
+  return unwrap(result);
+}
+
+export async function createCounterpartyRule(body: CounterpartyRuleInput): Promise<CounterpartyRule> {
+  const result = await api.POST("/api/counterparty-rules", { body });
+  return unwrap(result);
+}
+
+export async function updateCounterpartyRule(
+  ruleId: number,
+  body: CounterpartyRuleInput,
+): Promise<CounterpartyRule> {
+  const result = await api.PATCH("/api/counterparty-rules/{ruleId}", {
+    params: { path: { ruleId } },
+    body,
+  });
+  return unwrap(result);
+}
+
+export async function retireCounterpartyRule(ruleId: number): Promise<void> {
+  const result = await api.DELETE("/api/counterparty-rules/{ruleId}", {
+    params: { path: { ruleId } },
+  });
+  unwrapEmpty(result);
+}
+
+export async function fetchTransfers(state?: TransferState): Promise<TransferLink[]> {
+  const result = await api.GET(
+    "/api/transfers",
+    state === undefined ? undefined : { params: { query: { state } } },
+  );
+  return unwrap(result);
+}
+
+export async function createTransferLink(body: CreateTransferLinkInput): Promise<TransferLink> {
+  const result = await api.POST("/api/transfers", { body });
+  return unwrap(result);
+}
+
+export async function confirmTransfer(transferId: number): Promise<TransferLink> {
+  const result = await api.POST("/api/transfers/{transferId}/confirm", {
+    params: { path: { transferId } },
+  });
+  return unwrap(result);
+}
+
+export async function rejectTransfer(transferId: number): Promise<TransferLink> {
+  const result = await api.POST("/api/transfers/{transferId}/reject", {
+    params: { path: { transferId } },
+  });
+  return unwrap(result);
+}
+
+export async function fetchCoverage(): Promise<CoverageItem[]> {
+  const result = await api.GET("/api/coverage");
+  return unwrap(result);
+}
+
+export async function fetchMonths(): Promise<MonthState[]> {
+  const result = await api.GET("/api/months");
+  return unwrap(result);
+}
+
+export async function fetchCloseChecklist(yearMonth: string): Promise<CloseChecklist> {
+  const result = await api.GET("/api/months/{yearMonth}/checklist", {
+    params: { path: { yearMonth } },
+  });
+  return unwrap(result);
+}
+
+export async function closeMonth(yearMonth: string): Promise<MonthState> {
+  const result = await api.POST("/api/months/{yearMonth}/close", {
+    params: { path: { yearMonth } },
+  });
+  return unwrap(result);
+}
+
+export async function addCoverageExemption(
+  yearMonth: string,
+  body: { accountId: number; reason?: string },
+): Promise<void> {
+  const result = await api.POST("/api/months/{yearMonth}/exemptions", {
+    params: { path: { yearMonth } },
+    body,
+  });
+  unwrapEmpty(result);
+}
+
+export async function fetchImportSessions(): Promise<ImportSession[]> {
+  const result = await api.GET("/api/import-sessions");
+  return unwrap(result);
+}
+
+export async function startImportSession(targetMonth?: string): Promise<ImportSession> {
+  const result = await api.POST("/api/import-sessions", {
+    body: targetMonth ? { targetMonth } : {},
+  });
+  return unwrap(result);
+}
+
+export async function endImportSession(sessionId: number): Promise<ImportSession> {
+  const result = await api.POST("/api/import-sessions/{sessionId}/end", {
+    params: { path: { sessionId } },
+  });
+  return unwrap(result);
+}
+
+export async function fetchEntries(query?: EntriesQuery): Promise<EntriesPage> {
+  const result = await api.GET("/api/entries", query ? { params: { query } } : undefined);
+  return unwrap(result);
+}
+
+export async function fetchEntry(entryId: number): Promise<EntryItem> {
+  const result = await api.GET("/api/entries/{entryId}", {
+    params: { path: { entryId } },
+  });
+  return unwrap(result);
+}
+
+export async function createManualEntry(body: ManualEntryInput): Promise<EntryItem> {
+  const result = await api.POST("/api/entries", { body });
   return unwrap(result);
 }

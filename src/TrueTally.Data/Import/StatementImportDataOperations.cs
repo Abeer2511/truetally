@@ -120,6 +120,7 @@ public static class StatementImportDataOperations
             Description = built.Description,
             StatementLineId = built.StatementLineId,
             DocumentId = built.DocumentId,
+            ReversesEntryId = built.ReversesEntryId,
             Posted = false,
             CreatedAt = now,
             UpdatedAt = now,

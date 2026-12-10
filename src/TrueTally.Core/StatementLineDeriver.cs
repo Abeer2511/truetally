@@ -32,7 +32,8 @@ public sealed record StatementLineDeriveInput(
     DerivedCategoryRef? Category,
     string? BucketOverride,
     IReadOnlyList<DerivedSplitInput> Splits,
-    DerivedSystemContext System);
+    DerivedSystemContext System,
+    bool UseSalaryClearing = false);
 
 /// <summary>
 /// Builds the balanced derived ledger entry for a statement line from its effective classification (architecture §4.4, D-055).
@@ -134,6 +135,13 @@ public static class StatementLineDeriver
                             category.Name,
                             -split.Amount);
                     }
+                }
+                else if (input.UseSalaryClearing && input.Direction == LineDirections.Credit)
+                {
+                    builder.AddAccountPosting(
+                        input.System.SalaryClearingAccountId,
+                        AccountKinds.Clearing,
+                        -input.LineAmount);
                 }
                 else if (input.Category is { } category)
                 {

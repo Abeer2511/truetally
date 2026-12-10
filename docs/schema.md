@@ -276,7 +276,7 @@ Patterns that map lines to counterparties (RFC Major B, D-060).
 | retired_at | datetimeoffset(3) null | |
 | is_system | bit not null default 0 | seed rules |
 
-Seed rules (migration): `channel = atm` → counterparty "ATM" with default category "Cash, not itemised" and kind `spend` (D-058); `descriptor_contains 'CRED'` with `vpa_prefix 'cred.'` → counterparty "CRED" with kind `card_payment`. The stage 3 tasks add more after his first real imports.
+Seed rules (migration): `channel = atm` → counterparty "ATM" with default category "Cash, not itemised" and kind `spend` (D-058); `name_prefix 'CRED'` (direction `D`) with `vpa_prefix 'cred.'` → counterparty "CRED" with kind `card_payment`. The stage 3 tasks add more after his first real imports.
 
 ### `labels`
 Layer 3 (D-053): his own decisions about a line, keyed by line key so they survive re-import. Manual labels beat rules.

@@ -300,39 +300,39 @@ Goal: everything the monthly session needs, so stage 5's checkpoint can start on
 
   Done when the S2-05 criteria hold on the Axis fixtures.
 
-- [ ] **S3-04 Counterparties and rules.** Owner: agent. Depends: S2-08.
+- [x] **S3-04 Counterparties and rules.** Owner: agent. Depends: S2-08.
   - All counterparty and counterparty-rule operations, including `previewCounterpartyRule`.
   - Rule priority and matching as in architecture §4.4. Manual labels always win.
   - `appliesFrom` re-derives only lines from that date (D-060).
 
   Done when tests cover precedence (manual > rule > none), preview counts, and re-derivation scope.
 
-- [ ] **S3-05 Unknown payees review.** Owner: agent. Depends: S3-04.
+- [x] **S3-05 Unknown payees review.** Owner: agent. Depends: S3-04.
   - `listUnknownPayees`: group by VPA prefix, then name prefix, then mandate reference; largest total first.
   - Groups handle SBI's truncated names and the same mandate printed with different name lengths.
 
   Done when a fixture-based test shows the expected groups.
 
-- [ ] **S3-06 Transfer matcher.** Owner: agent. Depends: S3-03.
+- [x] **S3-06 Transfer matcher.** Owner: agent. Depends: S3-03.
   - Architecture §4.5: UPI ref match first, then the amount and date window. Suggestions stay pending until confirmed.
   - Clearing accounts carry the unmatched side (D-056).
   - Endpoints: `listTransfers`, `createTransferLink`, `confirmTransfer`, `rejectTransfer`. A rejected pair is never suggested again.
 
   Done when tests cover the SBI→Axis transfer on the same UPI ref, a window match, reject-then-reimport, and a card payment in transit.
 
-- [ ] **S3-07 Coverage and closing months.** Owner: agent. Depends: S3-01, S3-06.
+- [x] **S3-07 Coverage and closing months.** Owner: agent. Depends: S3-01, S3-06.
   - `getCoverage`, `listMonths`, `getCloseChecklist`, `closeMonth` and `addCoverageExemption` (D-081).
   - Importing into a closed month marks it `changed_after_close` and lists it in `ImportResult.reopenedMonths`.
 
   Done when tests show closing is refused with `month_not_covered` until every spending account is covered or exempt.
 
-- [ ] **S3-08 Import session timer.** Owner: agent. Depends: S3-01.
+- [x] **S3-08 Import session timer.** Owner: agent. Depends: S3-01.
   - Import session operations. The first upload starts a session if none is open; closing a month ends it.
 
-- [ ] **S3-09 Manual entries.** Owner: agent. Depends: S2-08.
+- [x] **S3-09 Manual entries.** Owner: agent. Depends: S2-08.
   - `createManualEntry`, audited, with `reversesEntryId` for corrections.
 
-- [ ] **S3-10 Review, transfers, months and ledger screens.** Owner: agent. Depends: S2-11, S3-05, S3-06, S3-07, S3-08, S3-09.
+- [x] **S3-10 Review, transfers, months and ledger screens.** Owner: agent. Depends: S2-11, S3-05, S3-06, S3-07, S3-08, S3-09.
   - Review page (unknown payees with "create rule" and preview, decide-later list), Transfers page (pending, confirm, reject, pair by hand), Months page (checklist, close, exempt, session time trend), and Ledger page (entries, manual entry).
   - After this task, `ContractPending.cs` must be empty.
 

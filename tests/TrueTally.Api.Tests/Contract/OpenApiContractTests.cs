@@ -120,6 +120,13 @@ public sealed class OpenApiContractTests
         int? uploadedDocumentId = null;
         string? committedLineKey = null;
         long? derivedEntryId = null;
+        int? createdCounterpartyId = null;
+        int? createdRuleId = null;
+        int? secondAccountId = null;
+        string? secondLineKey = null;
+        int? createdTransferId = null;
+        int? suggestedTransferId = null;
+        int? startedSessionId = null;
 
         return new(StringComparer.Ordinal)
         {
@@ -560,6 +567,14 @@ public sealed class OpenApiContractTests
                         });
                 },
             ],
+            ["listUnknownPayees"] =
+            [
+                async () =>
+                {
+                    await harness.UnlockAsync();
+                    return await harness.Client.GetAsync("/api/review/unknown-payees");
+                },
+            ],
             ["listEntries"] =
             [
                 async () =>
@@ -575,6 +590,43 @@ public sealed class OpenApiContractTests
                     return response;
                 },
             ],
+            ["createManualEntry"] =
+            [
+                async () =>
+                {
+                    await harness.UnlockAsync();
+                    return await harness.Client.PostAsJsonAsync(
+                        "/api/entries",
+                        new
+                        {
+                            entryDate = "2026-11-20",
+                            kind = "adjustment",
+                            description = "Contract manual adjustment",
+                            postings = new object[]
+                            {
+                                new { accountId = createdAccountId!.Value, amount = "-25.00" },
+                                new { categoryId = 11, amount = "25.00", bucket = "need" },
+                            },
+                        });
+                },
+                async () =>
+                {
+                    await harness.UnlockAsync();
+                    return await harness.Client.PostAsJsonAsync(
+                        "/api/entries",
+                        new
+                        {
+                            entryDate = "2026-11-20",
+                            kind = "adjustment",
+                            description = "Contract unbalanced",
+                            postings = new object[]
+                            {
+                                new { accountId = createdAccountId!.Value, amount = "-25.00" },
+                                new { categoryId = 11, amount = "20.00" },
+                            },
+                        });
+                },
+            ],
             ["getEntry"] =
             [
                 async () =>
@@ -586,6 +638,323 @@ public sealed class OpenApiContractTests
                 {
                     await harness.UnlockAsync();
                     return await harness.Client.GetAsync("/api/entries/999999");
+                },
+            ],
+            ["listCounterparties"] =
+            [
+                async () =>
+                {
+                    await harness.UnlockAsync();
+                    return await harness.Client.GetAsync("/api/counterparties");
+                },
+            ],
+            ["createCounterparty"] =
+            [
+                async () =>
+                {
+                    await harness.UnlockAsync();
+                    var response = await harness.Client.PostAsJsonAsync("/api/counterparties", new
+                    {
+                        displayName = "Contract Vendor",
+                        kind = "merchant",
+                        defaultCategoryId = 11,
+                        defaultBucket = "need",
+                        defaultEntryKind = "spend",
+                    });
+                    if (response.StatusCode == HttpStatusCode.Created)
+                    {
+                        using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+                        createdCounterpartyId = doc.RootElement.GetProperty("id").GetInt32();
+                    }
+
+                    return response;
+                },
+            ],
+            ["updateCounterparty"] =
+            [
+                async () =>
+                {
+                    await harness.UnlockAsync();
+                    return await harness.Client.PatchAsJsonAsync($"/api/counterparties/{createdCounterpartyId!.Value}", new
+                    {
+                        displayName = "Contract Vendor Updated",
+                        appliesFrom = (string?)null,
+                    });
+                },
+                async () =>
+                {
+                    await harness.UnlockAsync();
+                    return await harness.Client.PatchAsJsonAsync("/api/counterparties/999999", new
+                    {
+                        displayName = "Missing",
+                    });
+                },
+            ],
+            ["listCounterpartyRules"] =
+            [
+                async () =>
+                {
+                    await harness.UnlockAsync();
+                    return await harness.Client.GetAsync($"/api/counterparty-rules?counterpartyId={createdCounterpartyId!.Value}");
+                },
+            ],
+            ["createCounterpartyRule"] =
+            [
+                async () =>
+                {
+                    await harness.UnlockAsync();
+                    var response = await harness.Client.PostAsJsonAsync("/api/counterparty-rules", new
+                    {
+                        counterpartyId = createdCounterpartyId!.Value,
+                        matchField = "vpa_prefix",
+                        pattern = "vendor@",
+                        appliesFrom = (string?)null,
+                        priority = 100,
+                    });
+                    if (response.StatusCode == HttpStatusCode.Created)
+                    {
+                        using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+                        createdRuleId = doc.RootElement.GetProperty("id").GetInt32();
+                    }
+
+                    return response;
+                },
+            ],
+            ["previewCounterpartyRule"] =
+            [
+                async () =>
+                {
+                    await harness.UnlockAsync();
+                    return await harness.Client.PostAsJsonAsync("/api/counterparty-rules/preview", new
+                    {
+                        counterpartyId = createdCounterpartyId!.Value,
+                        matchField = "vpa_prefix",
+                        pattern = "vendor@",
+                        appliesFrom = (string?)null,
+                        priority = 100,
+                    });
+                },
+            ],
+            ["updateCounterpartyRule"] =
+            [
+                async () =>
+                {
+                    await harness.UnlockAsync();
+                    return await harness.Client.PatchAsJsonAsync($"/api/counterparty-rules/{createdRuleId!.Value}", new
+                    {
+                        counterpartyId = createdCounterpartyId!.Value,
+                        matchField = "vpa_prefix",
+                        pattern = "vendor@",
+                        appliesFrom = "2026-11-01",
+                        priority = 90,
+                    });
+                },
+            ],
+            ["retireCounterpartyRule"] =
+            [
+                async () =>
+                {
+                    await harness.UnlockAsync();
+                    return await harness.Client.DeleteAsync($"/api/counterparty-rules/{createdRuleId!.Value}");
+                },
+                async () =>
+                {
+                    await harness.UnlockAsync();
+                    return await harness.Client.DeleteAsync("/api/counterparty-rules/999999");
+                },
+            ],
+            ["listTransfers"] =
+            [
+                async () =>
+                {
+                    await harness.UnlockAsync();
+                    return await harness.Client.GetAsync("/api/transfers");
+                },
+            ],
+            ["createTransferLink"] =
+            [
+                async () =>
+                {
+                    await harness.UnlockAsync();
+                    using var secondAccResp = await harness.Client.PostAsJsonAsync("/api/accounts", new
+                    {
+                        kind = "savings",
+                        name = "Contract Axis Transfer",
+                        institution = "sbi",
+                        maskedIdentifier = "7799",
+                        openingDate = "2026-12-01",
+                        openingBalance = "500.00",
+                    });
+                    secondAccResp.EnsureSuccessStatusCode();
+                    using (var accDoc = JsonDocument.Parse(await secondAccResp.Content.ReadAsStringAsync()))
+                    {
+                        secondAccountId = accDoc.RootElement.GetProperty("id").GetInt32();
+                    }
+
+                    var secondPdf = DocumentEndpointsTests.BuildSyntheticSbiPdf(
+                        maskedAccount: "XXXXXXX7799",
+                        opening: 500.00m,
+                        rows:
+                        [
+                            ("02-12-26", "NEFT TRANSFER IN", "-", 100.00m, 0m, 600.00m),
+                        ],
+                        closingDate: "10-12-26",
+                        closing: 600.00m);
+                    using var form = new MultipartFormDataContent();
+                    form.Add(new ByteArrayContent(secondPdf), "files", "contract-second.pdf");
+                    using var uploadResp = await harness.Client.PostAsync("/api/documents", form);
+                    uploadResp.EnsureSuccessStatusCode();
+                    int secondDocId;
+                    using (var upDoc = JsonDocument.Parse(await uploadResp.Content.ReadAsStringAsync()))
+                    {
+                        secondDocId = upDoc.RootElement[0].GetProperty("documentId").GetInt32();
+                    }
+
+                    var runner = harness.Services.GetRequiredService<JobRunner>();
+                    while (await runner.ProcessNextPendingJobAsync())
+                    {
+                    }
+
+                    using var commitResp = await harness.Client.PostAsJsonAsync(
+                        $"/api/documents/{secondDocId}/commit",
+                        new { accountId = secondAccountId.Value });
+                    commitResp.EnsureSuccessStatusCode();
+
+                    using var secondLinesResp = await harness.Client.GetAsync($"/api/lines?accountId={secondAccountId.Value}");
+                    secondLinesResp.EnsureSuccessStatusCode();
+                    using (var linesDoc = JsonDocument.Parse(await secondLinesResp.Content.ReadAsStringAsync()))
+                    {
+                        secondLineKey = linesDoc.RootElement.GetProperty("items")[0].GetProperty("lineKey").GetString();
+                    }
+
+                    var createResp = await harness.Client.PostAsJsonAsync("/api/transfers", new
+                    {
+                        kind = "own_account",
+                        from = new { accountId = createdAccountId!.Value, lineKey = committedLineKey! },
+                        to = new { accountId = secondAccountId.Value, lineKey = secondLineKey! },
+                    });
+                    if (createResp.StatusCode == HttpStatusCode.Created)
+                    {
+                        using var trDoc = JsonDocument.Parse(await createResp.Content.ReadAsStringAsync());
+                        createdTransferId = trDoc.RootElement.GetProperty("id").GetInt32();
+                    }
+
+                    return createResp;
+                },
+            ],
+            ["confirmTransfer"] =
+            [
+                async () =>
+                {
+                    await harness.UnlockAsync();
+                    return await harness.Client.PostAsync($"/api/transfers/{createdTransferId!.Value}/confirm", content: null);
+                },
+                async () =>
+                {
+                    await harness.UnlockAsync();
+                    return await harness.Client.PostAsync("/api/transfers/999999/confirm", content: null);
+                },
+            ],
+            ["rejectTransfer"] =
+            [
+                async () =>
+                {
+                    await harness.UnlockAsync();
+                    suggestedTransferId = createdTransferId;
+                    return await harness.Client.PostAsync($"/api/transfers/{suggestedTransferId!.Value}/reject", content: null);
+                },
+                async () =>
+                {
+                    await harness.UnlockAsync();
+                    return await harness.Client.PostAsync("/api/transfers/999999/reject", content: null);
+                },
+            ],
+            ["getCoverage"] =
+            [
+                async () =>
+                {
+                    await harness.UnlockAsync();
+                    return await harness.Client.GetAsync("/api/coverage");
+                },
+            ],
+            ["listMonths"] =
+            [
+                async () =>
+                {
+                    await harness.UnlockAsync();
+                    return await harness.Client.GetAsync("/api/months");
+                },
+            ],
+            ["getCloseChecklist"] =
+            [
+                async () =>
+                {
+                    await harness.UnlockAsync();
+                    return await harness.Client.GetAsync("/api/months/2026-11/checklist");
+                },
+            ],
+            ["closeMonth"] =
+            [
+                async () =>
+                {
+                    await harness.UnlockAsync();
+                    return await harness.Client.PostAsync("/api/months/2026-11/close", content: null);
+                },
+                async () =>
+                {
+                    await harness.UnlockAsync();
+                    return await harness.Client.PostAsync("/api/months/2026-12/close", content: null);
+                },
+            ],
+            ["addCoverageExemption"] =
+            [
+                async () =>
+                {
+                    await harness.UnlockAsync();
+                    return await harness.Client.PostAsJsonAsync(
+                        "/api/months/2026-12/exemptions",
+                        new { accountId = secondAccountId!.Value, reason = "No statement yet" });
+                },
+            ],
+            ["listImportSessions"] =
+            [
+                async () =>
+                {
+                    await harness.UnlockAsync();
+                    return await harness.Client.GetAsync("/api/import-sessions");
+                },
+            ],
+            ["startImportSession"] =
+            [
+                async () =>
+                {
+                    await harness.UnlockAsync();
+                    var response = await harness.Client.PostAsJsonAsync("/api/import-sessions", new { targetMonth = "2026-12" });
+                    if (response.StatusCode == HttpStatusCode.Created)
+                    {
+                        using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+                        startedSessionId = doc.RootElement.GetProperty("id").GetInt32();
+                    }
+
+                    return response;
+                },
+                async () =>
+                {
+                    await harness.UnlockAsync();
+                    return await harness.Client.PostAsJsonAsync("/api/import-sessions", new { targetMonth = "2026-12" });
+                },
+            ],
+            ["endImportSession"] =
+            [
+                async () =>
+                {
+                    await harness.UnlockAsync();
+                    return await harness.Client.PostAsync($"/api/import-sessions/{startedSessionId!.Value}/end", content: null);
+                },
+                async () =>
+                {
+                    await harness.UnlockAsync();
+                    return await harness.Client.PostAsync("/api/import-sessions/999999/end", content: null);
                 },
             ],
             ["getMonthlySpending"] =

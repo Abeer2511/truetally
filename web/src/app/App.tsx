@@ -5,9 +5,12 @@ import { UnlockScreen } from "@/features/auth/UnlockScreen";
 import { useSessionQuery } from "@/features/auth/useSession";
 import { HealthPage } from "@/features/health/HealthPage";
 import { ImportPage } from "@/features/import/ImportPage";
+import { LedgerPage } from "@/features/ledger/LedgerPage";
 import { LinesPage } from "@/features/lines/LinesPage";
-import { StagePlaceholderPage } from "@/features/placeholders/StagePlaceholderPage";
+import { MonthsPage } from "@/features/months/MonthsPage";
+import { ReviewPage } from "@/features/review/ReviewPage";
 import { SpendingPage } from "@/features/spending/SpendingPage";
+import { TransfersPanel } from "@/features/transfers/TransfersPanel";
 import { Button } from "@/ui/button";
 import { AppShell } from "./AppShell";
 import { MonthProvider } from "./MonthContext";
@@ -67,29 +70,12 @@ function SessionGate() {
           <Route path="/" element={<SpendingPage />} />
           <Route path="/spending" element={<SpendingPage />} />
           <Route path="/import" element={<ImportPage />} />
-          <Route path="/review" element={<LinesPage />} />
+          <Route path="/review" element={<ReviewPage />} />
+          <Route path="/transfers" element={<TransfersPanel />} />
           <Route path="/lines" element={<LinesPage />} />
-          <Route
-            path="/ledger"
-            element={
-              <StagePlaceholderPage
-                title="Ledger"
-                stage="Stage 2–3"
-                summary="Balanced entries and manual adjustment postings are added in Stages 2 and 3."
-              />
-            }
-          />
+          <Route path="/ledger" element={<LedgerPage />} />
           <Route path="/accounts" element={<AccountsPage />} />
-          <Route
-            path="/months"
-            element={
-              <StagePlaceholderPage
-                title="Months"
-                stage="Stage 3"
-                summary="Coverage checklists, month closing, and import session timings are added in Stage 3."
-              />
-            }
-          />
+          <Route path="/months" element={<MonthsPage />} />
           <Route path="/health" element={<HealthPage />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Route>

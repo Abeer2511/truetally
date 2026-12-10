@@ -48,14 +48,20 @@ public static class LineDtoMapper
         IReadOnlyList<LabelSplitEntity> splits,
         EntryEntity? entry,
         IReadOnlyDictionary<int, CategoryEntity> categoriesById,
-        string? transferState = null)
+        string? transferState = null,
+        ResolvedClassification? ruleClassification = null)
     {
-        var labelSource = label is null ? "none" : label.Source == LabelSources.Manual ? "manual" : "none";
+        var hasManualLabel = label is not null && label.Source == LabelSources.Manual;
+        var labelSource = hasManualLabel
+            ? "manual"
+            : ruleClassification?.LabelSource == "rule"
+                ? "rule"
+                : "none";
 
         string? effectiveBucket = null;
-        if (label is not null)
+        if (hasManualLabel)
         {
-            if (!string.IsNullOrWhiteSpace(label.Bucket))
+            if (!string.IsNullOrWhiteSpace(label!.Bucket))
             {
                 effectiveBucket = label.Bucket;
             }
@@ -63,6 +69,10 @@ public static class LineDtoMapper
             {
                 effectiveBucket = category.DefaultBucket;
             }
+        }
+        else if (ruleClassification?.LabelSource == "rule")
+        {
+            effectiveBucket = ruleClassification.Bucket;
         }
 
         var splitDtos = splits
@@ -97,10 +107,10 @@ public static class LineDtoMapper
             CounterpartyName: line.CounterpartyName,
             CounterpartyVpa: line.CounterpartyVpa,
             LabelSource: labelSource,
-            RuleId: null,
-            EntryKind: entry?.Kind ?? label?.EntryKind ?? EntryKinds.Unclassified,
-            CounterpartyId: label?.CounterpartyId,
-            CategoryId: label?.CategoryId,
+            RuleId: hasManualLabel ? null : ruleClassification?.RuleId,
+            EntryKind: entry?.Kind ?? label?.EntryKind ?? ruleClassification?.EffectiveEntryKind ?? EntryKinds.Unclassified,
+            CounterpartyId: hasManualLabel ? label?.CounterpartyId : ruleClassification?.CounterpartyId,
+            CategoryId: hasManualLabel ? label?.CategoryId : ruleClassification?.CategoryId,
             Bucket: effectiveBucket,
             Note: label?.Note,
             DecideLater: label?.DecideLater ?? false,

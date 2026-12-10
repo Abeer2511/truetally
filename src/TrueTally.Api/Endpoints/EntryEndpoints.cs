@@ -1,3 +1,4 @@
+using System.Text.Json;
 using TrueTally.Api.Http;
 using TrueTally.Api.Ledger;
 using TrueTally.Core;
@@ -51,6 +52,37 @@ public static class EntryEndpoints
             catch (LineLabelProblemException ex)
             {
                 return LineEndpoints.ToProblemResult(ex);
+            }
+        });
+
+        endpoints.MapPost("/api/entries", async (
+            HttpContext context,
+            LineLabelService service,
+            CancellationToken cancellationToken) =>
+        {
+            JsonDocument json;
+            try
+            {
+                json = await JsonDocument.ParseAsync(context.Request.Body, cancellationToken: cancellationToken)
+                    .ConfigureAwait(false);
+            }
+            catch (JsonException)
+            {
+                return TrueTallyProblem.Result(StatusCodes.Status400BadRequest, "validation_failed", "Validation failed", "Request body must be valid JSON.");
+            }
+
+            using (json)
+            {
+                try
+                {
+                    var created = await service.CreateManualEntryAsync(json.RootElement, cancellationToken)
+                        .ConfigureAwait(false);
+                    return Results.Created($"/api/entries/{created.Id}", created);
+                }
+                catch (LineLabelProblemException ex)
+                {
+                    return LineEndpoints.ToProblemResult(ex);
+                }
             }
         });
 

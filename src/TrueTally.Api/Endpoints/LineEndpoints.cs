@@ -162,6 +162,22 @@ public static class LineEndpoints
             }
         });
 
+        endpoints.MapGet("/api/review/unknown-payees", async (
+            string? from,
+            string? to,
+            UnknownPayeesService service,
+            CancellationToken cancellationToken) =>
+        {
+            if (!TryParseOptionalDate(from, out var fromDate) || !TryParseOptionalDate(to, out var toDate))
+            {
+                return TrueTallyProblem.Result(StatusCodes.Status400BadRequest, "validation_failed", "Validation failed", "from and to must be yyyy-MM-dd.");
+            }
+
+            var groups = await service.ListUnknownPayeesAsync(fromDate, toDate, cancellationToken)
+                .ConfigureAwait(false);
+            return Results.Ok(groups);
+        });
+
         return endpoints;
     }
 

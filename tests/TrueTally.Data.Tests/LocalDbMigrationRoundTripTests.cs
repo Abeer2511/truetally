@@ -51,6 +51,7 @@ public sealed class LocalDbMigrationRoundTripTests(LocalDbDatabaseFixture fixtur
             var backupMirror = allMigrations.Single(m => m.EndsWith("_AddBackupMirrorAndExternalConfirmation", StringComparison.Ordinal));
             var staging = allMigrations.Single(m => m.EndsWith("_AddDocumentStagingAndRejectDetail", StringComparison.Ordinal));
             var stage3 = allMigrations.Single(m => m.EndsWith("_Stage3Schema", StringComparison.Ordinal));
+            var refineCred = allMigrations.Single(m => m.EndsWith("_RefineCredSeedRule", StringComparison.Ordinal));
 
             await migrator.MigrateAsync(initialEmpty);
             (await db.Database.GetAppliedMigrationsAsync()).ShouldBe([initialEmpty]);
@@ -75,11 +76,14 @@ public sealed class LocalDbMigrationRoundTripTests(LocalDbDatabaseFixture fixtur
             await migrator.MigrateAsync(stage3);
             (await db.Database.GetAppliedMigrationsAsync()).ShouldBe([initialEmpty, stage1, triggers, simplify, backupMirror, staging, stage3]);
 
+            await migrator.MigrateAsync(refineCred);
+            (await db.Database.GetAppliedMigrationsAsync()).ShouldBe([initialEmpty, stage1, triggers, simplify, backupMirror, staging, stage3, refineCred]);
+
             await migrator.MigrateAsync("0");
             (await db.Database.GetAppliedMigrationsAsync()).ShouldBeEmpty();
 
             await migrator.MigrateAsync();
-            (await db.Database.GetAppliedMigrationsAsync()).ShouldBe([initialEmpty, stage1, triggers, simplify, backupMirror, staging, stage3]);
+            (await db.Database.GetAppliedMigrationsAsync()).ShouldBe([initialEmpty, stage1, triggers, simplify, backupMirror, staging, stage3, refineCred]);
         }
         finally
         {
@@ -263,6 +267,7 @@ public sealed class LocalDbMigrationRoundTripTests(LocalDbDatabaseFixture fixtur
             var backupMirror = allMigrations.Single(m => m.EndsWith("_AddBackupMirrorAndExternalConfirmation", StringComparison.Ordinal));
             var staging = allMigrations.Single(m => m.EndsWith("_AddDocumentStagingAndRejectDetail", StringComparison.Ordinal));
             var stage3 = allMigrations.Single(m => m.EndsWith("_Stage3Schema", StringComparison.Ordinal));
+            var refineCred = allMigrations.Single(m => m.EndsWith("_RefineCredSeedRule", StringComparison.Ordinal));
 
             await migrator.MigrateAsync(backupMirror);
             await db.Database.ExecuteSqlRawAsync("""
