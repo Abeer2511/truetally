@@ -245,6 +245,64 @@ public sealed class CounterpartyRulesAndUnknownPayeesTests
         LogScan.AssertClean(harness.LogSink, ["ALPHA STORE", "MANDATE777", "BETA PHARMACY"]);
     }
 
+    [Fact]
+    public async Task Preview_rule_returns_all_matching_lines_beyond_twenty()
+    {
+        await using var dbOwner = new TemporaryLocalDbDatabase();
+        await dbOwner.InitializeAsync();
+
+        await using var harness = await ApiTestHostHarness.StartAsync(connectionString: dbOwner.ConnectionString);
+        await harness.UnlockAsync();
+
+        var sbiId = await CreateAccountAsync(harness.Client, "SBI Main", AccountKinds.Savings, Institutions.Sbi, "7732");
+
+        var rows = new List<(string Date, string Desc, string Ref, decimal Credit, decimal Debit, decimal Balance)>();
+        var balance = 50000.00m;
+        for (var i = 1; i <= 25; i++)
+        {
+            balance -= 100.00m;
+            rows.Add((
+                $"{i:00}-11-26",
+                $"UPI/DR/{100000000100L + i}/SWIGGY/ICIC/swiggy@icici/Order{i}",
+                "-",
+                0m,
+                100.00m,
+                balance));
+        }
+
+        var pdfBytes = DocumentEndpointsTests.BuildSyntheticSbiPdf(
+            maskedAccount: "XXXXXXX7732",
+            opening: 50000.00m,
+            rows: rows,
+            closingDate: "30-11-26",
+            closing: balance);
+
+        await UploadParseAndCommitAsync(harness, pdfBytes, "sbi-preview-all.pdf", sbiId);
+
+        var cp = await CreateCounterpartyAsync(harness.Client, new
+        {
+            displayName = "Swiggy",
+            kind = "merchant",
+            defaultCategoryId = 23,
+            defaultBucket = "want",
+            defaultEntryKind = "spend",
+        });
+
+        var previewResp = await harness.Client.PostAsJsonAsync("/api/counterparty-rules/preview", new
+        {
+            counterpartyId = cp.Id,
+            matchField = "vpa_prefix",
+            pattern = "swiggy@",
+            appliesFrom = (string?)null,
+            priority = 100,
+        });
+        previewResp.StatusCode.ShouldBe(HttpStatusCode.OK);
+        var preview = await previewResp.Content.ReadFromJsonAsync<RulePreviewDto>();
+        preview.ShouldNotBeNull();
+        preview.MatchedLines.ShouldBe(25);
+        preview.Sample.Count.ShouldBe(25);
+    }
+
     private static async Task<int> CreateAccountAsync(
         HttpClient client,
         string name,

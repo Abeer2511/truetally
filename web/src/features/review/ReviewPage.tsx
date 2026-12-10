@@ -28,6 +28,8 @@ import { StatusBadge } from "@/ui/status-badge";
 
 type ReviewTab = "unknown" | "transfers" | "decide_later" | "rules" | "lines";
 
+const STANDALONE_RULE_KEY = "__standalone__";
+
 type RuleMatchField = CounterpartyRuleInput["matchField"];
 type CounterpartyKind = Counterparty["kind"];
 type DefaultEntryKind = NonNullable<Counterparty["defaultEntryKind"]>;
@@ -170,6 +172,30 @@ export function ReviewPage({ initialTab = "unknown" }: { initialTab?: ReviewTab 
     void queryClient.invalidateQueries({ queryKey: ["entries"] });
     void queryClient.invalidateQueries({ queryKey: ["transfers"] });
     void queryClient.invalidateQueries({ queryKey: ["spending"] });
+  }
+
+  function openStandaloneRuleBuilder() {
+    setEditingGroupKey(STANDALONE_RULE_KEY);
+    setActionError(null);
+    setPreviewResult(null);
+
+    const cats = categoriesForKind(categories, "spend");
+    setCpMode("new");
+    setExistingCpId("");
+    setNewCpName("");
+    setNewCpKind("merchant");
+    setNewCpEntryKind("spend");
+    setNewCpCategoryId(cats[0]?.id ?? "");
+    setNewCpBucket("");
+    setNewCpOwnAccountId("");
+
+    setRuleMatchField("descriptor_contains");
+    setRulePattern("");
+    setRuleAccountId("");
+    setRuleDirection("");
+    setRulePriority("100");
+    setRuleAppliesAll(true);
+    setRuleAppliesDate("");
   }
 
   function openRuleBuilderForGroup(group: UnknownPayeeGroup) {
@@ -341,6 +367,309 @@ export function ReviewPage({ initialTab = "unknown" }: { initialTab?: ReviewTab 
 
   const unknownGroups = unknownQuery.data ?? [];
 
+  const ruleBuilderPanel =
+    editingGroupKey !== null ? (
+      <div className="mt-4 flex flex-col gap-4 rounded-lg border border-border bg-surface-raised p-4">
+        <div className="flex flex-wrap items-center gap-3">
+          <span className="text-xs font-medium text-secondary-foreground">
+            Counterparty:
+          </span>
+          <label className="flex items-center gap-1.5 text-sm text-foreground">
+            <input
+              type="radio"
+              checked={cpMode === "new"}
+              onChange={() => setCpMode("new")}
+            />
+            New counterparty
+          </label>
+          <label className="flex items-center gap-1.5 text-sm text-foreground">
+            <input
+              type="radio"
+              checked={cpMode === "existing"}
+              onChange={() => setCpMode("existing")}
+            />
+            Existing counterparty
+          </label>
+        </div>
+
+        {cpMode === "existing" ? (
+          <div>
+            <label htmlFor="existing-cp" className="block text-xs font-medium text-secondary-foreground">
+              Select counterparty
+            </label>
+            <select
+              id="existing-cp"
+              value={existingCpId}
+              onChange={(e) => setExistingCpId(e.target.value ? Number(e.target.value) : "")}
+              className="mt-1 w-full rounded-md border border-border bg-card px-3 py-2 text-sm text-foreground"
+            >
+              <option value="">Choose counterparty...</option>
+              {counterparties
+                .filter((c) => !c.archived)
+                .map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.displayName} ({c.kind})
+                  </option>
+                ))}
+            </select>
+          </div>
+        ) : (
+          <div className="grid gap-3 md:grid-cols-3">
+            <div>
+              <label htmlFor="new-cp-name" className="block text-xs font-medium text-secondary-foreground">
+                Display name
+              </label>
+              <input
+                id="new-cp-name"
+                type="text"
+                value={newCpName}
+                onChange={(e) => setNewCpName(e.target.value)}
+                className="mt-1 w-full rounded-md border border-border bg-card px-3 py-2 text-sm text-foreground"
+              />
+            </div>
+            <div>
+              <label htmlFor="new-cp-kind" className="block text-xs font-medium text-secondary-foreground">
+                Counterparty kind
+              </label>
+              <select
+                id="new-cp-kind"
+                value={newCpKind}
+                onChange={(e) => setNewCpKind(e.target.value as CounterpartyKind)}
+                className="mt-1 w-full rounded-md border border-border bg-card px-3 py-2 text-sm text-foreground"
+              >
+                {COUNTERPARTY_KIND_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label htmlFor="new-cp-entry-kind" className="block text-xs font-medium text-secondary-foreground">
+                Default entry kind
+              </label>
+              <select
+                id="new-cp-entry-kind"
+                value={newCpEntryKind}
+                onChange={(e) => {
+                  const next = e.target.value as DefaultEntryKind;
+                  setNewCpEntryKind(next);
+                  const cats = categoriesForKind(categories, next);
+                  setNewCpCategoryId(cats[0]?.id ?? "");
+                }}
+                className="mt-1 w-full rounded-md border border-border bg-card px-3 py-2 text-sm text-foreground"
+              >
+                {ENTRY_KIND_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {compatibleCats.length > 0 ? (
+              <div>
+                <label htmlFor="new-cp-cat" className="block text-xs font-medium text-secondary-foreground">
+                  Default category
+                </label>
+                <select
+                  id="new-cp-cat"
+                  value={newCpCategoryId}
+                  onChange={(e) => setNewCpCategoryId(e.target.value ? Number(e.target.value) : "")}
+                  className="mt-1 w-full rounded-md border border-border bg-card px-3 py-2 text-sm text-foreground"
+                >
+                  {compatibleCats.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name} ({c.defaultBucket})
+                    </option>
+                  ))}
+                </select>
+              </div>
+            ) : null}
+
+            {newCpEntryKind === "spend" || newCpEntryKind === "refund" ? (
+              <div>
+                <label htmlFor="new-cp-bucket" className="block text-xs font-medium text-secondary-foreground">
+                  Bucket override
+                </label>
+                <select
+                  id="new-cp-bucket"
+                  value={newCpBucket}
+                  onChange={(e) => setNewCpBucket(e.target.value as "" | "need" | "want")}
+                  className="mt-1 w-full rounded-md border border-border bg-card px-3 py-2 text-sm text-foreground"
+                >
+                  <option value="">Category default</option>
+                  <option value="need">Need</option>
+                  <option value="want">Want</option>
+                </select>
+              </div>
+            ) : null}
+
+            {newCpKind === "own_account" ? (
+              <div>
+                <label htmlFor="new-cp-own-acc" className="block text-xs font-medium text-secondary-foreground">
+                  Own account
+                </label>
+                <select
+                  id="new-cp-own-acc"
+                  value={newCpOwnAccountId}
+                  onChange={(e) => setNewCpOwnAccountId(e.target.value ? Number(e.target.value) : "")}
+                  className="mt-1 w-full rounded-md border border-border bg-card px-3 py-2 text-sm text-foreground"
+                >
+                  <option value="">Select account...</option>
+                  {visibleAccounts.map((a) => (
+                    <option key={a.id} value={a.id}>
+                      {a.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            ) : null}
+          </div>
+        )}
+
+        <div className="grid gap-3 border-t border-border pt-3 md:grid-cols-4">
+          <div>
+            <label htmlFor="rule-field" className="block text-xs font-medium text-secondary-foreground">
+              Match field
+            </label>
+            <select
+              id="rule-field"
+              value={ruleMatchField}
+              onChange={(e) => setRuleMatchField(e.target.value as RuleMatchField)}
+              className="mt-1 w-full rounded-md border border-border bg-card px-3 py-2 text-sm text-foreground"
+            >
+              {MATCH_FIELD_OPTIONS.map((m) => (
+                <option key={m.value} value={m.value}>
+                  {m.label}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label htmlFor="rule-pattern" className="block text-xs font-medium text-secondary-foreground">
+              Pattern
+            </label>
+            <input
+              id="rule-pattern"
+              type="text"
+              value={rulePattern}
+              onChange={(e) => setRulePattern(e.target.value)}
+              className="mt-1 w-full rounded-md border border-border bg-card px-3 py-2 text-sm text-foreground"
+            />
+          </div>
+          <div>
+            <label htmlFor="rule-account" className="block text-xs font-medium text-secondary-foreground">
+              Account scope
+            </label>
+            <select
+              id="rule-account"
+              value={ruleAccountId}
+              onChange={(e) => setRuleAccountId(e.target.value ? Number(e.target.value) : "")}
+              className="mt-1 w-full rounded-md border border-border bg-card px-3 py-2 text-sm text-foreground"
+            >
+              <option value="">Any account</option>
+              {visibleAccounts.map((a) => (
+                <option key={a.id} value={a.id}>
+                  {a.name}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label htmlFor="rule-direction" className="block text-xs font-medium text-secondary-foreground">
+              Direction
+            </label>
+            <select
+              id="rule-direction"
+              value={ruleDirection}
+              onChange={(e) => setRuleDirection(e.target.value as "" | "D" | "C")}
+              className="mt-1 w-full rounded-md border border-border bg-card px-3 py-2 text-sm text-foreground"
+            >
+              <option value="">Any</option>
+              <option value="D">Debit (out)</option>
+              <option value="C">Credit (in)</option>
+            </select>
+          </div>
+          <div>
+            <label htmlFor="rule-priority" className="block text-xs font-medium text-secondary-foreground">
+              Priority (lower wins)
+            </label>
+            <input
+              id="rule-priority"
+              type="number"
+              value={rulePriority}
+              onChange={(e) => setRulePriority(e.target.value)}
+              className="mt-1 w-full rounded-md border border-border bg-card px-3 py-2 text-sm text-foreground tabular-nums"
+            />
+          </div>
+          <div className="md:col-span-2">
+            <span className="block text-xs font-medium text-secondary-foreground">
+              Applies from (D-060)
+            </span>
+            <div className="mt-1 flex flex-wrap items-center gap-3">
+              <label className="flex items-center gap-1.5 text-sm text-foreground">
+                <input
+                  type="checkbox"
+                  checked={ruleAppliesAll}
+                  onChange={(e) => setRuleAppliesAll(e.target.checked)}
+                />
+                All past data
+              </label>
+              {!ruleAppliesAll ? (
+                <input
+                  type="date"
+                  aria-label="Effective from date"
+                  value={ruleAppliesDate}
+                  onChange={(e) => setRuleAppliesDate(e.target.value)}
+                  className="rounded-md border border-border bg-card px-2 py-1 text-sm text-foreground"
+                />
+              ) : null}
+            </div>
+          </div>
+        </div>
+
+        {previewResult ? (
+          <div className="flex flex-col gap-3 rounded-md border border-border bg-card p-3">
+            <p className="text-xs font-medium text-foreground">
+              Preview: matches {previewResult.matchedLines} line
+              {previewResult.matchedLines === 1 ? "" : "s"} (
+              {formatInr(previewResult.matchedAmount)});{" "}
+              {previewResult.overriddenByManual} manual label
+              {previewResult.overriddenByManual === 1 ? "" : "s"} will still win.
+            </p>
+            <LinesPage
+              embedded
+              externalLines={previewResult.sample}
+              emptyMessage="No statement lines match this rule."
+              onExternalLinesUpdated={handlePreviewClick}
+            />
+          </div>
+        ) : null}
+
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={previewMutation.isPending}
+            onClick={handlePreviewClick}
+          >
+            <Eye className="size-icon-sm" aria-hidden="true" />
+            {previewMutation.isPending ? "Previewing..." : "Preview impact"}
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            disabled={saveRuleMutation.isPending}
+            onClick={() => saveRuleMutation.mutate()}
+          >
+            {saveRuleMutation.isPending ? "Saving..." : "Save rule"}
+          </Button>
+        </div>
+      </div>
+    ) : null;
+
   return (
     <div className="tt-reveal flex flex-col gap-6">
       <header className="flex flex-wrap items-start justify-between gap-4">
@@ -367,7 +696,19 @@ export function ReviewPage({ initialTab = "unknown" }: { initialTab?: ReviewTab 
             type="button"
             size="sm"
             variant={activeTab === tab.id ? "default" : "outline"}
-            onClick={() => setActiveTab(tab.id)}
+            onClick={() => {
+              setActiveTab(tab.id);
+              if (tab.id !== "unknown" && tab.id !== "rules") {
+                setEditingGroupKey(null);
+                setPreviewResult(null);
+              } else if (tab.id === "unknown" && editingGroupKey === STANDALONE_RULE_KEY) {
+                setEditingGroupKey(null);
+                setPreviewResult(null);
+              } else if (tab.id === "rules" && editingGroupKey !== null && editingGroupKey !== STANDALONE_RULE_KEY) {
+                setEditingGroupKey(null);
+                setPreviewResult(null);
+              }
+            }}
           >
             {tab.label}
           </Button>
@@ -426,8 +767,25 @@ export function ReviewPage({ initialTab = "unknown" }: { initialTab?: ReviewTab 
           {unknownQuery.isLoading ? (
             <p className="text-sm text-muted-foreground">Grouping unlabelled payees...</p>
           ) : unknownGroups.length === 0 ? (
-            <div className="rounded-xl border border-border bg-card p-6 text-sm text-secondary-foreground">
-              No unknown payee groups right now. Everything imported is either labelled, matched by a rule, or marked Decide later.
+            <div className="flex flex-col gap-4 rounded-xl border border-border bg-card p-6 text-sm text-secondary-foreground">
+              <div className="flex flex-wrap items-center justify-between gap-4">
+                <span>
+                  No unknown payee groups right now. Everything imported is either labelled, matched by a rule, or marked Decide later.
+                </span>
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={() =>
+                    editingGroupKey === STANDALONE_RULE_KEY
+                      ? setEditingGroupKey(null)
+                      : openStandaloneRuleBuilder()
+                  }
+                >
+                  <Plus className="size-icon-sm" aria-hidden="true" />
+                  {editingGroupKey === STANDALONE_RULE_KEY ? "Close rule" : "Create rule"}
+                </Button>
+              </div>
+              {editingGroupKey === STANDALONE_RULE_KEY ? ruleBuilderPanel : null}
             </div>
           ) : (
             <div className="flex flex-col gap-3">
@@ -495,301 +853,7 @@ export function ReviewPage({ initialTab = "unknown" }: { initialTab?: ReviewTab 
                       ))}
                     </ul>
 
-                    {isEditing ? (
-                      <div className="mt-4 flex flex-col gap-4 rounded-lg border border-border bg-surface-raised p-4">
-                        <div className="flex flex-wrap items-center gap-3">
-                          <span className="text-xs font-medium text-secondary-foreground">
-                            Counterparty:
-                          </span>
-                          <label className="flex items-center gap-1.5 text-sm text-foreground">
-                            <input
-                              type="radio"
-                              checked={cpMode === "new"}
-                              onChange={() => setCpMode("new")}
-                            />
-                            New counterparty
-                          </label>
-                          <label className="flex items-center gap-1.5 text-sm text-foreground">
-                            <input
-                              type="radio"
-                              checked={cpMode === "existing"}
-                              onChange={() => setCpMode("existing")}
-                            />
-                            Existing counterparty
-                          </label>
-                        </div>
-
-                        {cpMode === "existing" ? (
-                          <div>
-                            <label htmlFor="existing-cp" className="block text-xs font-medium text-secondary-foreground">
-                              Select counterparty
-                            </label>
-                            <select
-                              id="existing-cp"
-                              value={existingCpId}
-                              onChange={(e) => setExistingCpId(e.target.value ? Number(e.target.value) : "")}
-                              className="mt-1 w-full rounded-md border border-border bg-card px-3 py-2 text-sm text-foreground"
-                            >
-                              <option value="">Choose counterparty...</option>
-                              {counterparties
-                                .filter((c) => !c.archived)
-                                .map((c) => (
-                                  <option key={c.id} value={c.id}>
-                                    {c.displayName} ({c.kind})
-                                  </option>
-                                ))}
-                            </select>
-                          </div>
-                        ) : (
-                          <div className="grid gap-3 md:grid-cols-3">
-                            <div>
-                              <label htmlFor="new-cp-name" className="block text-xs font-medium text-secondary-foreground">
-                                Display name
-                              </label>
-                              <input
-                                id="new-cp-name"
-                                type="text"
-                                value={newCpName}
-                                onChange={(e) => setNewCpName(e.target.value)}
-                                className="mt-1 w-full rounded-md border border-border bg-card px-3 py-2 text-sm text-foreground"
-                              />
-                            </div>
-                            <div>
-                              <label htmlFor="new-cp-kind" className="block text-xs font-medium text-secondary-foreground">
-                                Counterparty kind
-                              </label>
-                              <select
-                                id="new-cp-kind"
-                                value={newCpKind}
-                                onChange={(e) => setNewCpKind(e.target.value as CounterpartyKind)}
-                                className="mt-1 w-full rounded-md border border-border bg-card px-3 py-2 text-sm text-foreground"
-                              >
-                                {COUNTERPARTY_KIND_OPTIONS.map((opt) => (
-                                  <option key={opt.value} value={opt.value}>
-                                    {opt.label}
-                                  </option>
-                                ))}
-                              </select>
-                            </div>
-                            <div>
-                              <label htmlFor="new-cp-entry-kind" className="block text-xs font-medium text-secondary-foreground">
-                                Default entry kind
-                              </label>
-                              <select
-                                id="new-cp-entry-kind"
-                                value={newCpEntryKind}
-                                onChange={(e) => {
-                                  const next = e.target.value as DefaultEntryKind;
-                                  setNewCpEntryKind(next);
-                                  const cats = categoriesForKind(categories, next);
-                                  setNewCpCategoryId(cats[0]?.id ?? "");
-                                }}
-                                className="mt-1 w-full rounded-md border border-border bg-card px-3 py-2 text-sm text-foreground"
-                              >
-                                {ENTRY_KIND_OPTIONS.map((opt) => (
-                                  <option key={opt.value} value={opt.value}>
-                                    {opt.label}
-                                  </option>
-                                ))}
-                              </select>
-                            </div>
-
-                            {compatibleCats.length > 0 ? (
-                              <div>
-                                <label htmlFor="new-cp-cat" className="block text-xs font-medium text-secondary-foreground">
-                                  Default category
-                                </label>
-                                <select
-                                  id="new-cp-cat"
-                                  value={newCpCategoryId}
-                                  onChange={(e) => setNewCpCategoryId(e.target.value ? Number(e.target.value) : "")}
-                                  className="mt-1 w-full rounded-md border border-border bg-card px-3 py-2 text-sm text-foreground"
-                                >
-                                  {compatibleCats.map((c) => (
-                                    <option key={c.id} value={c.id}>
-                                      {c.name} ({c.defaultBucket})
-                                    </option>
-                                  ))}
-                                </select>
-                              </div>
-                            ) : null}
-
-                            {newCpEntryKind === "spend" || newCpEntryKind === "refund" ? (
-                              <div>
-                                <label htmlFor="new-cp-bucket" className="block text-xs font-medium text-secondary-foreground">
-                                  Bucket override
-                                </label>
-                                <select
-                                  id="new-cp-bucket"
-                                  value={newCpBucket}
-                                  onChange={(e) => setNewCpBucket(e.target.value as "" | "need" | "want")}
-                                  className="mt-1 w-full rounded-md border border-border bg-card px-3 py-2 text-sm text-foreground"
-                                >
-                                  <option value="">Category default</option>
-                                  <option value="need">Need</option>
-                                  <option value="want">Want</option>
-                                </select>
-                              </div>
-                            ) : null}
-
-                            {newCpKind === "own_account" ? (
-                              <div>
-                                <label htmlFor="new-cp-own-acc" className="block text-xs font-medium text-secondary-foreground">
-                                  Own account
-                                </label>
-                                <select
-                                  id="new-cp-own-acc"
-                                  value={newCpOwnAccountId}
-                                  onChange={(e) => setNewCpOwnAccountId(e.target.value ? Number(e.target.value) : "")}
-                                  className="mt-1 w-full rounded-md border border-border bg-card px-3 py-2 text-sm text-foreground"
-                                >
-                                  <option value="">Select account...</option>
-                                  {visibleAccounts.map((a) => (
-                                    <option key={a.id} value={a.id}>
-                                      {a.name}
-                                    </option>
-                                  ))}
-                                </select>
-                              </div>
-                            ) : null}
-                          </div>
-                        )}
-
-                        <div className="grid gap-3 border-t border-border pt-3 md:grid-cols-4">
-                          <div>
-                            <label htmlFor="rule-field" className="block text-xs font-medium text-secondary-foreground">
-                              Match field
-                            </label>
-                            <select
-                              id="rule-field"
-                              value={ruleMatchField}
-                              onChange={(e) => setRuleMatchField(e.target.value as RuleMatchField)}
-                              className="mt-1 w-full rounded-md border border-border bg-card px-3 py-2 text-sm text-foreground"
-                            >
-                              {MATCH_FIELD_OPTIONS.map((m) => (
-                                <option key={m.value} value={m.value}>
-                                  {m.label}
-                                </option>
-                              ))}
-                            </select>
-                          </div>
-                          <div>
-                            <label htmlFor="rule-pattern" className="block text-xs font-medium text-secondary-foreground">
-                              Pattern
-                            </label>
-                            <input
-                              id="rule-pattern"
-                              type="text"
-                              value={rulePattern}
-                              onChange={(e) => setRulePattern(e.target.value)}
-                              className="mt-1 w-full rounded-md border border-border bg-card px-3 py-2 text-sm text-foreground"
-                            />
-                          </div>
-                          <div>
-                            <label htmlFor="rule-account" className="block text-xs font-medium text-secondary-foreground">
-                              Account scope
-                            </label>
-                            <select
-                              id="rule-account"
-                              value={ruleAccountId}
-                              onChange={(e) => setRuleAccountId(e.target.value ? Number(e.target.value) : "")}
-                              className="mt-1 w-full rounded-md border border-border bg-card px-3 py-2 text-sm text-foreground"
-                            >
-                              <option value="">Any account</option>
-                              {visibleAccounts.map((a) => (
-                                <option key={a.id} value={a.id}>
-                                  {a.name}
-                                </option>
-                              ))}
-                            </select>
-                          </div>
-                          <div>
-                            <label htmlFor="rule-direction" className="block text-xs font-medium text-secondary-foreground">
-                              Direction
-                            </label>
-                            <select
-                              id="rule-direction"
-                              value={ruleDirection}
-                              onChange={(e) => setRuleDirection(e.target.value as "" | "D" | "C")}
-                              className="mt-1 w-full rounded-md border border-border bg-card px-3 py-2 text-sm text-foreground"
-                            >
-                              <option value="">Any</option>
-                              <option value="D">Debit (out)</option>
-                              <option value="C">Credit (in)</option>
-                            </select>
-                          </div>
-                          <div>
-                            <label htmlFor="rule-priority" className="block text-xs font-medium text-secondary-foreground">
-                              Priority (lower wins)
-                            </label>
-                            <input
-                              id="rule-priority"
-                              type="number"
-                              value={rulePriority}
-                              onChange={(e) => setRulePriority(e.target.value)}
-                              className="mt-1 w-full rounded-md border border-border bg-card px-3 py-2 text-sm text-foreground tabular-nums"
-                            />
-                          </div>
-                          <div className="md:col-span-2">
-                            <span className="block text-xs font-medium text-secondary-foreground">
-                              Applies from (D-060)
-                            </span>
-                            <div className="mt-1 flex flex-wrap items-center gap-3">
-                              <label className="flex items-center gap-1.5 text-sm text-foreground">
-                                <input
-                                  type="checkbox"
-                                  checked={ruleAppliesAll}
-                                  onChange={(e) => setRuleAppliesAll(e.target.checked)}
-                                />
-                                All past data
-                              </label>
-                              {!ruleAppliesAll ? (
-                                <input
-                                  type="date"
-                                  aria-label="Effective from date"
-                                  value={ruleAppliesDate}
-                                  onChange={(e) => setRuleAppliesDate(e.target.value)}
-                                  className="rounded-md border border-border bg-card px-2 py-1 text-sm text-foreground"
-                                />
-                              ) : null}
-                            </div>
-                          </div>
-                        </div>
-
-                        {previewResult ? (
-                          <div className="rounded-md border border-border bg-card p-3 text-xs">
-                            <p className="font-medium text-foreground">
-                              Preview: matches {previewResult.matchedLines} line
-                              {previewResult.matchedLines === 1 ? "" : "s"} (
-                              {formatInr(previewResult.matchedAmount)});{" "}
-                              {previewResult.overriddenByManual} manual label
-                              {previewResult.overriddenByManual === 1 ? "" : "s"} will still win.
-                            </p>
-                          </div>
-                        ) : null}
-
-                        <div className="flex flex-wrap items-center justify-end gap-2">
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant="outline"
-                            disabled={previewMutation.isPending}
-                            onClick={handlePreviewClick}
-                          >
-                            <Eye className="size-icon-sm" aria-hidden="true" />
-                            {previewMutation.isPending ? "Previewing..." : "Preview impact"}
-                          </Button>
-                          <Button
-                            type="button"
-                            size="sm"
-                            disabled={saveRuleMutation.isPending}
-                            onClick={() => saveRuleMutation.mutate()}
-                          >
-                            {saveRuleMutation.isPending ? "Saving..." : "Save rule"}
-                          </Button>
-                        </div>
-                      </div>
-                    ) : null}
+                    {isEditing ? ruleBuilderPanel : null}
                   </article>
                 );
               })}
@@ -805,10 +869,27 @@ export function ReviewPage({ initialTab = "unknown" }: { initialTab?: ReviewTab 
       {activeTab === "rules" ? (
         <section className="flex flex-col gap-6">
           <div className="rounded-xl border border-border bg-card p-5">
-            <h2 className="text-base font-medium text-foreground">Counterparty rules</h2>
-            <p className="mt-1 text-xs text-muted-foreground">
-              Sorted by priority (lowest wins, newest breaks ties). Manual labels always override rules.
-            </p>
+            <div className="flex flex-wrap items-start justify-between gap-4">
+              <div>
+                <h2 className="text-base font-medium text-foreground">Counterparty rules</h2>
+                <p className="mt-1 text-xs text-muted-foreground">
+                  Sorted by priority (lowest wins, newest breaks ties). Manual labels always override rules.
+                </p>
+              </div>
+              <Button
+                type="button"
+                size="sm"
+                onClick={() =>
+                  editingGroupKey === STANDALONE_RULE_KEY
+                    ? setEditingGroupKey(null)
+                    : openStandaloneRuleBuilder()
+                }
+              >
+                <Plus className="size-icon-sm" aria-hidden="true" />
+                {editingGroupKey === STANDALONE_RULE_KEY ? "Close rule" : "Create rule"}
+              </Button>
+            </div>
+            {editingGroupKey === STANDALONE_RULE_KEY ? ruleBuilderPanel : null}
             <div className="mt-4 overflow-x-auto">
               <table className="w-full border-collapse text-left text-sm">
                 <thead>

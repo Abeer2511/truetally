@@ -198,4 +198,155 @@ describe("ReviewPage", () => {
     fireEvent.click(screen.getByRole("button", { name: "Decide later" }));
     expect(await screen.findByLabelText("Filter statement lines")).toBeInTheDocument();
   });
+
+  it("allows creating a rule in Rules & counterparties when no unknown payees exist and bulk-updating preview matches", async () => {
+    const key1 = "b".repeat(64);
+    let bulkCalled = false;
+    let bulkPayload: Record<string, unknown> | null = null;
+    let currentLine: Record<string, unknown> = {
+      accountId: 10,
+      lineKey: key1,
+      postingDate: "2026-11-12",
+      amount: "1200.00",
+      direction: "D",
+      reference: "200000000001",
+      description: "NEFT ACME RENT",
+      runningBalance: "8800.00",
+      channel: "neft",
+      upiKind: null,
+      counterpartyName: "ACME",
+      counterpartyVpa: null,
+      labelSource: "none",
+      ruleId: null,
+      entryKind: "unclassified",
+      counterpartyId: null,
+      categoryId: null,
+      bucket: null,
+      note: null,
+      decideLater: false,
+      splits: [],
+      entryId: 201,
+      transferState: null,
+    };
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input instanceof Request ? input.url : String(input);
+      const method = (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase();
+
+      if (url.includes("/api/review/unknown-payees") && method === "GET") {
+        return jsonResponse([]);
+      }
+
+      if (url.endsWith("/api/counterparties") && method === "GET") {
+        return jsonResponse([
+          {
+            id: 1,
+            displayName: "ATM",
+            kind: "other",
+            ownAccountId: null,
+            defaultCategoryId: 30,
+            defaultBucket: null,
+            defaultEntryKind: "spend",
+            archived: false,
+          },
+        ]);
+      }
+
+      if (url.endsWith("/api/counterparty-rules") && method === "GET") {
+        return jsonResponse([]);
+      }
+
+      if (url.includes("/api/counterparty-rules/preview") && method === "POST") {
+        return jsonResponse({
+          matchedLines: 1,
+          matchedAmount: "1200.00",
+          overriddenByManual: bulkCalled ? 1 : 0,
+          sample: [currentLine],
+        });
+      }
+
+      if (url.endsWith("/api/labels/bulk") && method === "POST") {
+        const rawBody = input instanceof Request ? await input.clone().text() : String(init?.body ?? "{}");
+        bulkPayload = JSON.parse(rawBody);
+        bulkCalled = true;
+        currentLine = {
+          ...currentLine,
+          labelSource: "manual",
+          entryKind: "spend",
+          categoryId: 24,
+        };
+        return jsonResponse({ updated: 1 });
+      }
+
+      if (url.includes("/api/categories") && method === "GET") {
+        return jsonResponse([
+          { id: 24, kind: "expense", name: "Rent", parentId: null, defaultBucket: "need", isSystem: false, archived: false },
+        ]);
+      }
+
+      if (url.includes("/api/accounts") && method === "GET") {
+        return jsonResponse([
+          {
+            id: 10,
+            kind: "savings",
+            name: "SBI Main",
+            institution: "sbi",
+            maskedIdentifier: "5951",
+            currency: "INR",
+            openingDate: "2026-04-01",
+            openingBalance: "10000.00",
+            balance: "8800.00",
+            balanceAsOf: "2026-11-12",
+            isSpendingAccount: true,
+            statementDueDay: null,
+            coveredTo: "2026-11-30",
+            archived: false,
+          },
+        ]);
+      }
+
+      if (url.includes("/api/lines") && method === "GET") {
+        return jsonResponse({ items: [], nextCursor: null });
+      }
+
+      throw new Error(`Unexpected request: ${method} ${url}`);
+    });
+
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(
+      <QueryClientProvider client={createAppQueryClient()}>
+        <MemoryRouter>
+          <ReviewPage />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByText(/No unknown payee groups right now/)).toBeInTheDocument();
+
+    // Switch to Rules & counterparties and open standalone rule builder.
+    fireEvent.click(screen.getByRole("button", { name: /Rules & counterparties/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Create rule" }));
+
+    fireEvent.change(screen.getByLabelText("Pattern"), { target: { value: "ACME RENT" } });
+    fireEvent.click(screen.getByRole("button", { name: "Preview impact" }));
+
+    expect(await screen.findByText("NEFT ACME RENT")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Label" })).toBeInTheDocument();
+
+    // Select matched line and bulk update classification.
+    fireEvent.click(screen.getByLabelText("Select line NEFT ACME RENT"));
+    fireEvent.click(screen.getByRole("button", { name: "Apply to selected" }));
+
+    await waitFor(() => {
+      expect(bulkCalled).toBe(true);
+    });
+    expect(bulkPayload).toMatchObject({
+      lines: [{ accountId: 10, lineKey: key1 }],
+      label: { entryKind: "spend", categoryId: 24 },
+    });
+    await waitFor(() => {
+      expect(screen.getByText(/1 manual label will still win/)).toBeInTheDocument();
+    });
+  });
 });

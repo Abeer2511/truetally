@@ -401,7 +401,7 @@ public sealed class CounterpartyService(
 
         var matchedAmount = Money.Sum(matched.Select(static l => Money.FromDecimal(l.Amount)));
         var sampleLines = await LineLabelService
-            .MapLineDtosAsync(db, matched.Take(20).ToList(), cancellationToken)
+            .MapLineDtosAsync(db, matched, cancellationToken)
             .ConfigureAwait(false);
 
         return new RulePreviewDto(

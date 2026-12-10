@@ -1226,6 +1226,7 @@ export interface components {
             matchedLines: number;
             matchedAmount: components["schemas"]["Money"];
             overriddenByManual: number;
+            /** @description All matching statement lines ordered newest first. */
             sample: components["schemas"]["Line"][];
         };
         TransferLink: {

@@ -74,10 +74,17 @@ function defaultCategoryIdForKind(categories: Category[], kind: EditorEntryKind)
 export function LinesPage({
   initialLabelState = "any",
   embedded = false,
+  externalLines,
+  emptyMessage,
+  onExternalLinesUpdated,
 }: {
   initialLabelState?: LabelStateFilter;
   embedded?: boolean;
+  externalLines?: LineItem[];
+  emptyMessage?: string;
+  onExternalLinesUpdated?: () => void;
 } = {}) {
+  const isExternal = externalLines !== undefined;
   const queryClient = useQueryClient();
 
   const [accountIdFilter, setAccountIdFilter] = useState<number | "">("");
@@ -135,6 +142,7 @@ export function LinesPage({
   const linesQuery = useQuery({
     queryKey: ["lines", baseQueryParams],
     queryFn: () => fetchLines(baseQueryParams),
+    enabled: !isExternal,
     retry: false,
   });
 
@@ -174,6 +182,10 @@ export function LinesPage({
 
   // Merge first page and any cursor-loaded pages without duplicating by ref key.
   const lines = useMemo(() => {
+    if (externalLines !== undefined) {
+      return externalLines;
+    }
+
     const pageItems = linesQuery.data?.items ?? [];
     if (cursor === undefined) {
       return pageItems;
@@ -187,7 +199,7 @@ export function LinesPage({
       merged.set(lineRefId(item), item);
     }
     return Array.from(merged.values());
-  }, [linesQuery.data?.items, loadedExtraPages, cursor]);
+  }, [externalLines, linesQuery.data?.items, loadedExtraPages, cursor]);
 
   const bulkCategories = useMemo(
     () => compatibleCategories(categories, bulkEntryKind),
@@ -285,6 +297,8 @@ export function LinesPage({
     void queryClient.invalidateQueries({ queryKey: ["lines"] });
     void queryClient.invalidateQueries({ queryKey: ["spending"] });
     void queryClient.invalidateQueries({ queryKey: ["accounts"] });
+    void queryClient.invalidateQueries({ queryKey: ["unknown-payees"] });
+    onExternalLinesUpdated?.();
   }
 
   const saveLabelMutation = useMutation({
@@ -861,7 +875,8 @@ export function LinesPage({
         </header>
       ) : null}
 
-      <section aria-label="Filter statement lines" className="rounded-lg border border-border bg-card p-5">
+      {!isExternal ? (
+        <section aria-label="Filter statement lines" className="rounded-lg border border-border bg-card p-5">
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
           <div className="flex flex-col gap-1">
             <label htmlFor="lines-account-filter" className="text-xs font-medium text-secondary-foreground">
@@ -959,13 +974,14 @@ export function LinesPage({
                 }}
                 className="h-nav-row w-full rounded-md border border-input bg-card px-3 text-sm text-foreground"
               />
-              <Button type="button" variant="outline" size="sm" onClick={resetFilters}>
+                <Button type="button" variant="outline" size="sm" onClick={resetFilters}>
                 Reset
               </Button>
             </div>
           </div>
         </div>
-      </section>
+        </section>
+      ) : null}
 
       {actionError ? (
         <div
@@ -1091,9 +1107,9 @@ export function LinesPage({
       ) : null}
 
       <section className="rounded-lg border border-border bg-card p-5">
-        {linesQuery.isLoading ? (
+        {!isExternal && linesQuery.isLoading ? (
           <p className="text-sm text-muted-foreground">Loading statement lines...</p>
-        ) : linesQuery.isError ? (
+        ) : !isExternal && linesQuery.isError ? (
           <p className="text-sm text-destructive" role="alert">
             {linesQuery.error instanceof ApiError
               ? linesQuery.error.message
@@ -1101,7 +1117,7 @@ export function LinesPage({
           </p>
         ) : lines.length === 0 ? (
           <p className="text-sm text-muted-foreground">
-            No statement lines match the current filter. Import a statement or adjust filters.
+            {emptyMessage ?? "No statement lines match the current filter. Import a statement or adjust filters."}
           </p>
         ) : (
           <div className="flex flex-col gap-4">
@@ -1255,7 +1271,7 @@ export function LinesPage({
               </table>
             </div>
 
-            {linesQuery.data?.nextCursor ? (
+            {!isExternal && linesQuery.data?.nextCursor ? (
               <div className="flex justify-center">
                 <Button
                   type="button"

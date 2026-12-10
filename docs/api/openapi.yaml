@@ -1573,7 +1573,7 @@ components:
         overriddenByManual: { type: integer }
         sample:
           type: array
-          maxItems: 20
+          description: All matching statement lines ordered newest first.
           items: { $ref: '#/components/schemas/Line' }
 
     TransferLink:
