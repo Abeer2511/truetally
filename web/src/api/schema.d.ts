@@ -777,6 +777,23 @@ export interface paths {
         patch: operations["updateSettings"];
         trace?: never;
     };
+    "/api/imports/reset": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Wipes all uploaded documents, imported lines, derived entries, reviews, transfer links, month closes, import sessions, and document jobs after passphrase confirmation and a pre-reset backup. Accounts, categories, counterparties, and rules stay intact. */
+        post: operations["resetImports"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -1058,6 +1075,21 @@ export interface components {
             linesAlreadyPresent: number;
             linesRemoved: number;
             reopenedMonths: components["schemas"]["YearMonth"][];
+        };
+        ResetImportsRequest: {
+            passphrase: string;
+            confirmWipe: boolean;
+        };
+        ResetImportsResult: {
+            backupRunId: number;
+            documentsDeleted: number;
+            linesDeleted: number;
+            entriesDeleted: number;
+            labelsDeleted: number;
+            transferLinksDeleted: number;
+            monthClosesDeleted: number;
+            importSessionsDeleted: number;
+            jobsDeleted: number;
         };
         Job: {
             id: number;
@@ -2899,6 +2931,34 @@ export interface operations {
             };
             400: components["responses"]["Problem"];
             401: components["responses"]["Problem"];
+        };
+    };
+    resetImports: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ResetImportsRequest"];
+            };
+        };
+        responses: {
+            /** @description Reset completed */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResetImportsResult"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            429: components["responses"]["Problem"];
         };
     };
 }

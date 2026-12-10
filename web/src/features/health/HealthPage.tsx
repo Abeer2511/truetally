@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Download, HardDrive, RefreshCw } from "lucide-react";
+import { AlertTriangle, Download, HardDrive, RefreshCw, RotateCcw } from "lucide-react";
 import {
   ApiError,
   fetchBackups,
@@ -9,11 +9,13 @@ import {
   fetchHealth,
   fetchJob,
   fetchJobs,
+  resetImports,
   retryJob,
   startBackup,
   updateBackupExternalCopy,
   type DocumentItem,
   type HealthComponent,
+  type ResetImportsResult,
 } from "@/api/client";
 import { formatBytes, formatTimestamp } from "@/lib/dates";
 import { downloadJsonFile } from "@/lib/download";
@@ -46,6 +48,19 @@ function getErrorText(error: unknown): string {
   return "Request failed.";
 }
 
+function getResetErrorText(error: unknown): string {
+  if (error instanceof ApiError) {
+    if (error.code === "wrong_passphrase") {
+      return "Wrong passphrase. Nothing was deleted.";
+    }
+    if (error.code === "too_many_attempts") {
+      return "Too many wrong passphrases. Wait 5 minutes before trying again.";
+    }
+    return error.message;
+  }
+  return getErrorText(error);
+}
+
 function getBackupStatusTone(status: string): StatusTone {
   switch (status) {
     case "done":
@@ -65,6 +80,11 @@ export function HealthPage() {
   const [backupNotice, setBackupNotice] = useState<{ tone: StatusTone; text: string } | null>(null);
   const [bundleError, setBundleError] = useState<string | null>(null);
   const [bundleDownloading, setBundleDownloading] = useState(false);
+  const [resetPanelOpen, setResetPanelOpen] = useState(false);
+  const [resetPassphrase, setResetPassphrase] = useState("");
+  const [resetConfirmWipe, setResetConfirmWipe] = useState(false);
+  const [resetError, setResetError] = useState<string | null>(null);
+  const [resetSummary, setResetSummary] = useState<ResetImportsResult | null>(null);
 
   const healthQuery = useQuery({
     queryKey: ["health"],
@@ -196,6 +216,49 @@ export function HealthPage() {
     },
   });
 
+  const resetImportsMutation = useMutation({
+    mutationFn: resetImports,
+    onSuccess: async (summary) => {
+      setResetSummary(summary);
+      setResetPassphrase("");
+      setResetConfirmWipe(false);
+      setResetError(null);
+      setResetPanelOpen(false);
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["health"] }),
+        queryClient.invalidateQueries({ queryKey: ["backups"] }),
+        queryClient.invalidateQueries({ queryKey: ["jobs"] }),
+        queryClient.invalidateQueries({ queryKey: ["documents"] }),
+        queryClient.invalidateQueries({ queryKey: ["import-preview"] }),
+        queryClient.invalidateQueries({ queryKey: ["accounts"] }),
+        queryClient.invalidateQueries({ queryKey: ["lines"] }),
+        queryClient.invalidateQueries({ queryKey: ["entries"] }),
+        queryClient.invalidateQueries({ queryKey: ["spending"] }),
+        queryClient.invalidateQueries({ queryKey: ["unknown-payees"] }),
+        queryClient.invalidateQueries({ queryKey: ["transfers"] }),
+        queryClient.invalidateQueries({ queryKey: ["months"] }),
+        queryClient.invalidateQueries({ queryKey: ["coverage"] }),
+        queryClient.invalidateQueries({ queryKey: ["import-sessions"] }),
+      ]);
+    },
+    onError: (error) => {
+      setResetPassphrase("");
+      setResetError(getResetErrorText(error));
+    },
+  });
+
+  function handleResetSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setResetError(null);
+    if (!resetConfirmWipe || resetPassphrase.length === 0) {
+      return;
+    }
+    resetImportsMutation.mutate({
+      passphrase: resetPassphrase,
+      confirmWipe: resetConfirmWipe,
+    });
+  }
+
   async function handleDownloadBundle() {
     setBundleError(null);
     setBundleDownloading(true);
@@ -318,12 +381,11 @@ export function HealthPage() {
               <span className="text-xs text-muted-foreground">
                 {latestDoneBackup
                   ? `Latest completed backup #${latestDoneBackup.id} (${formatTimestamp(
-                      latestDoneBackup.finishedAt ?? latestDoneBackup.startedAt,
-                    )}, ${formatBytes(latestDoneBackup.sizeBytes)})${
-                      latestDoneBackup.externalConfirmedAt
-                        ? ` · Confirmed ${formatTimestamp(latestDoneBackup.externalConfirmedAt)}`
-                        : ""
-                    }`
+                    latestDoneBackup.finishedAt ?? latestDoneBackup.startedAt,
+                  )}, ${formatBytes(latestDoneBackup.sizeBytes)})${latestDoneBackup.externalConfirmedAt
+                    ? ` · Confirmed ${formatTimestamp(latestDoneBackup.externalConfirmedAt)}`
+                    : ""
+                  }`
                   : "Run a completed backup first before confirming an external copy."}
               </span>
             </span>
@@ -458,8 +520,8 @@ export function HealthPage() {
                         ) : job.subjectId !== null ? (
                           <span className="text-secondary-foreground tabular-nums">
                             {job.kind === "parse_document" ||
-                            job.kind === "llm_extract" ||
-                            job.kind === "cas_parse"
+                              job.kind === "llm_extract" ||
+                              job.kind === "cas_parse"
                               ? `Doc #${job.subjectId}`
                               : `#${job.subjectId}`}
                           </span>
@@ -590,6 +652,143 @@ export function HealthPage() {
             </table>
           </div>
         )}
+      </section>
+
+      {/* Reset imports */}
+      <section aria-labelledby="reset-imports-heading" className="rounded-lg border border-border bg-card p-5">
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div className="max-w-page">
+            <h2 id="reset-imports-heading" className="text-base font-medium text-foreground">
+              Reset imports
+            </h2>
+            <p className="mt-1 text-sm text-secondary-foreground">
+              Clears every uploaded statement (including undone and rejected files), imported statement lines,
+              generated entries, reviews, transfer pairings, month closes, and import jobs. Your accounts,
+              opening balances, categories, counterparties, and rules stay intact.
+            </p>
+          </div>
+
+          {!resetPanelOpen ? (
+            <Button
+              type="button"
+              variant="destructive"
+              onClick={() => {
+                setResetPanelOpen(true);
+                setResetError(null);
+              }}
+            >
+              <RotateCcw className="size-icon-sm" strokeWidth={1.5} aria-hidden="true" />
+              Reset imports...
+            </Button>
+          ) : null}
+        </div>
+
+        {resetSummary && !resetPanelOpen ? (
+          <div
+            role="status"
+            className="mt-4 flex flex-wrap items-center gap-3 rounded-md border border-positive bg-positive-soft p-3 text-sm text-foreground"
+          >
+            <StatusBadge tone="ok" label="Reset complete" />
+            <span>
+              Removed {resetSummary.documentsDeleted} document(s), {resetSummary.linesDeleted} line(s),{" "}
+              {resetSummary.labelsDeleted} review(s), and {resetSummary.entriesDeleted} derived entry(ies).
+              {resetSummary.backupRunId ? ` Saved backup #${resetSummary.backupRunId} first.` : ""}
+            </span>
+          </div>
+        ) : null}
+
+        {resetPanelOpen ? (
+          <form
+            onSubmit={handleResetSubmit}
+            className="mt-4 flex flex-col gap-4 rounded-md border border-destructive bg-destructive-soft p-4"
+            noValidate
+          >
+            <div className="flex items-start gap-3">
+              <AlertTriangle
+                className="mt-1 size-icon-sm shrink-0 text-destructive"
+                strokeWidth={1.5}
+                aria-hidden="true"
+              />
+              <div>
+                <p className="text-sm font-medium text-destructive">Complete import data wipe</p>
+                <p className="mt-1 text-sm text-foreground">
+                  This permanently deletes all uploaded files, imported statement lines, reviews, transfer
+                  links, month closes, and import history so no trace remains in the app. A pre-reset
+                  encrypted backup is created automatically before wiping.
+                </p>
+              </div>
+            </div>
+
+            <label className="flex cursor-pointer items-start gap-2 text-sm text-foreground">
+              <input
+                type="checkbox"
+                checked={resetConfirmWipe}
+                onChange={(event) => {
+                  setResetConfirmWipe(event.target.checked);
+                  if (resetError) {
+                    setResetError(null);
+                  }
+                }}
+                disabled={resetImportsMutation.isPending}
+                className="mt-1 size-4 accent-destructive"
+              />
+              <span>I understand this permanently wipes all imported statements and reviews.</span>
+            </label>
+
+            <div className="flex max-w-unlock flex-col gap-2">
+              <label htmlFor="reset-passphrase" className="text-xs font-medium text-foreground">
+                Unlock passphrase
+              </label>
+              <input
+                id="reset-passphrase"
+                name="resetPassphrase"
+                type="password"
+                autoComplete="current-password"
+                maxLength={200}
+                value={resetPassphrase}
+                onChange={(event) => {
+                  setResetPassphrase(event.target.value);
+                  if (resetError) {
+                    setResetError(null);
+                  }
+                }}
+                disabled={resetImportsMutation.isPending}
+                placeholder="Enter your unlock passphrase"
+                aria-invalid={resetError !== null}
+                className="tt-transition-action h-10 w-full rounded-md border border-border bg-card px-3 text-sm text-foreground outline-none focus-visible:border-primary focus-visible:ring-2 focus-visible:ring-primary/30 disabled:opacity-50"
+              />
+            </div>
+
+            {resetError ? (
+              <p className="text-sm font-medium text-destructive" role="alert">
+                {resetError}
+              </p>
+            ) : null}
+
+            <div className="flex flex-wrap items-center gap-3">
+              <Button
+                type="submit"
+                variant="destructive"
+                disabled={!resetConfirmWipe || resetPassphrase.length === 0 || resetImportsMutation.isPending}
+              >
+                {resetImportsMutation.isPending ? "Resetting imports..." : "Confirm & reset imports"}
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                disabled={resetImportsMutation.isPending}
+                onClick={() => {
+                  setResetPanelOpen(false);
+                  setResetPassphrase("");
+                  setResetConfirmWipe(false);
+                  setResetError(null);
+                }}
+              >
+                Cancel
+              </Button>
+            </div>
+          </form>
+        ) : null}
       </section>
     </div>
   );

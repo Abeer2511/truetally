@@ -133,6 +133,64 @@ public sealed class SessionService(
         string? passphrase,
         CancellationToken cancellationToken = default)
     {
+        var verification = await VerifyPassphraseAttemptAsync(passphrase, cancellationToken).ConfigureAwait(false);
+        if (verification.Outcome != UnlockOutcome.Unlocked)
+        {
+            return verification;
+        }
+
+        var postCheckNow = timeProvider.GetUtcNow();
+        var idleMinutes = await idleTimeoutProvider.GetIdleMinutesAsync(cancellationToken).ConfigureAwait(false);
+        var expiresAt = postCheckNow + TimeSpan.FromMinutes(idleMinutes);
+        var token = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32));
+
+        lock (_sync)
+        {
+            PruneExpiredStateLocked(postCheckNow);
+            if (_lockedOutUntil is { } concurrentLockout)
+            {
+                return new UnlockAttemptResult(UnlockOutcome.TooManyAttempts, null, null, concurrentLockout);
+            }
+
+            _failedAttempts = 0;
+            _lockedOutUntil = null;
+            _sessions[token] = new SessionRecord(expiresAt);
+        }
+
+        logger.Information("Event {EventCode}", LogEvents.AuthUnlocked);
+        return new UnlockAttemptResult(UnlockOutcome.Unlocked, token, expiresAt, null);
+    }
+
+    public async Task<UnlockAttemptResult> VerifyPassphraseAsync(
+        string? passphrase,
+        CancellationToken cancellationToken = default)
+    {
+        var verification = await VerifyPassphraseAttemptAsync(passphrase, cancellationToken).ConfigureAwait(false);
+        if (verification.Outcome != UnlockOutcome.Unlocked)
+        {
+            return verification;
+        }
+
+        var postCheckNow = timeProvider.GetUtcNow();
+        lock (_sync)
+        {
+            PruneExpiredStateLocked(postCheckNow);
+            if (_lockedOutUntil is { } concurrentLockout)
+            {
+                return new UnlockAttemptResult(UnlockOutcome.TooManyAttempts, null, null, concurrentLockout);
+            }
+
+            _failedAttempts = 0;
+            _lockedOutUntil = null;
+        }
+
+        return new UnlockAttemptResult(UnlockOutcome.Unlocked, null, null, null);
+    }
+
+    private async Task<UnlockAttemptResult> VerifyPassphraseAttemptAsync(
+        string? passphrase,
+        CancellationToken cancellationToken)
+    {
         var now = timeProvider.GetUtcNow();
         lock (_sync)
         {
@@ -183,25 +241,7 @@ public sealed class SessionService(
             }
         }
 
-        var idleMinutes = await idleTimeoutProvider.GetIdleMinutesAsync(cancellationToken).ConfigureAwait(false);
-        var expiresAt = postCheckNow + TimeSpan.FromMinutes(idleMinutes);
-        var token = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32));
-
-        lock (_sync)
-        {
-            PruneExpiredStateLocked(postCheckNow);
-            if (_lockedOutUntil is { } concurrentLockout)
-            {
-                return new UnlockAttemptResult(UnlockOutcome.TooManyAttempts, null, null, concurrentLockout);
-            }
-
-            _failedAttempts = 0;
-            _lockedOutUntil = null;
-            _sessions[token] = new SessionRecord(expiresAt);
-        }
-
-        logger.Information("Event {EventCode}", LogEvents.AuthUnlocked);
-        return new UnlockAttemptResult(UnlockOutcome.Unlocked, token, expiresAt, null);
+        return new UnlockAttemptResult(UnlockOutcome.Unlocked, null, null, null);
     }
 
     public async Task<bool> ValidateAndRefreshAsync(

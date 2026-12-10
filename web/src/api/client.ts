@@ -19,6 +19,8 @@ export type UploadResult = components["schemas"]["UploadResult"];
 export type ImportPreview = components["schemas"]["ImportPreview"];
 export type PreviewLine = components["schemas"]["PreviewLine"];
 export type ImportResult = components["schemas"]["ImportResult"];
+export type ResetImportsRequest = components["schemas"]["ResetImportsRequest"];
+export type ResetImportsResult = components["schemas"]["ResetImportsResult"];
 export type LineItem = components["schemas"]["Line"];
 export type LineRef = components["schemas"]["LineRef"];
 export type LabelInput = components["schemas"]["LabelInput"];
@@ -312,6 +314,11 @@ export async function undoImport(documentId: number): Promise<ImportResult> {
   const result = await api.POST("/api/documents/{documentId}/undo", {
     params: { path: { documentId } },
   });
+  return unwrap(result);
+}
+
+export async function resetImports(body: ResetImportsRequest): Promise<ResetImportsResult> {
+  const result = await api.POST("/api/imports/reset", { body });
   return unwrap(result);
 }
 

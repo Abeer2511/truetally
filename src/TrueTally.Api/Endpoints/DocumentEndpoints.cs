@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using TrueTally.Api.Auth;
 using TrueTally.Api.Documents;
 using TrueTally.Api.Http;
 using TrueTally.Core;
@@ -116,6 +117,17 @@ public sealed record ImportResultDto(
     [property: JsonPropertyName("linesAlreadyPresent")] int LinesAlreadyPresent,
     [property: JsonPropertyName("linesRemoved")] int LinesRemoved,
     [property: JsonPropertyName("reopenedMonths")] IReadOnlyList<string> ReopenedMonths);
+
+public sealed record ResetImportsResultDto(
+    [property: JsonPropertyName("backupRunId")] int BackupRunId,
+    [property: JsonPropertyName("documentsDeleted")] int DocumentsDeleted,
+    [property: JsonPropertyName("linesDeleted")] int LinesDeleted,
+    [property: JsonPropertyName("entriesDeleted")] int EntriesDeleted,
+    [property: JsonPropertyName("labelsDeleted")] int LabelsDeleted,
+    [property: JsonPropertyName("transferLinksDeleted")] int TransferLinksDeleted,
+    [property: JsonPropertyName("monthClosesDeleted")] int MonthClosesDeleted,
+    [property: JsonPropertyName("importSessionsDeleted")] int ImportSessionsDeleted,
+    [property: JsonPropertyName("jobsDeleted")] int JobsDeleted);
 
 public static class DocumentEndpoints
 {
@@ -312,6 +324,107 @@ public static class DocumentEndpoints
             try
             {
                 var result = await importService.UndoImportAsync(documentId, cancellationToken)
+                    .ConfigureAwait(false);
+                return Results.Ok(result);
+            }
+            catch (DocumentImportProblemException ex)
+            {
+                return ToProblemResult(ex);
+            }
+        });
+
+        endpoints.MapPost("/api/imports/reset", async (
+            HttpContext context,
+            SessionService sessionService,
+            DocumentImportService importService,
+            CancellationToken cancellationToken) =>
+        {
+            string? passphrase = null;
+            var confirmWipe = false;
+
+            try
+            {
+                using var json = await JsonDocument.ParseAsync(context.Request.Body, cancellationToken: cancellationToken)
+                    .ConfigureAwait(false);
+
+                if (json.RootElement.ValueKind != JsonValueKind.Object)
+                {
+                    return TrueTallyProblem.Result(
+                        StatusCodes.Status400BadRequest,
+                        "validation_failed",
+                        "Validation failed",
+                        "Request body must be a JSON object.");
+                }
+
+                if (!json.RootElement.TryGetProperty("passphrase", out var passEl)
+                    || passEl.ValueKind != JsonValueKind.String
+                    || passEl.GetString() is not { } passStr
+                    || string.IsNullOrEmpty(passStr)
+                    || passStr.Length > 200)
+                {
+                    return TrueTallyProblem.Result(
+                        StatusCodes.Status400BadRequest,
+                        "validation_failed",
+                        "Validation failed",
+                        "Passphrase must be 1 to 200 characters.");
+                }
+
+                if (!json.RootElement.TryGetProperty("confirmWipe", out var confirmEl)
+                    || (confirmEl.ValueKind != JsonValueKind.True && confirmEl.ValueKind != JsonValueKind.False)
+                    || !confirmEl.GetBoolean())
+                {
+                    return TrueTallyProblem.Result(
+                        StatusCodes.Status400BadRequest,
+                        "validation_failed",
+                        "Validation failed",
+                        "You must explicitly confirm the data wipe.");
+                }
+
+                passphrase = passStr;
+                confirmWipe = true;
+            }
+            catch (JsonException)
+            {
+                return TrueTallyProblem.Result(
+                    StatusCodes.Status400BadRequest,
+                    "validation_failed",
+                    "Validation failed",
+                    "Request body must be valid JSON.");
+            }
+
+            if (!confirmWipe)
+            {
+                return TrueTallyProblem.Result(
+                    StatusCodes.Status400BadRequest,
+                    "validation_failed",
+                    "Validation failed",
+                    "You must explicitly confirm the data wipe.");
+            }
+
+            var verification = await sessionService.VerifyPassphraseAsync(passphrase, cancellationToken)
+                .ConfigureAwait(false);
+
+            if (verification.Outcome == UnlockOutcome.TooManyAttempts)
+            {
+                return TrueTallyProblem.Result(
+                    StatusCodes.Status429TooManyRequests,
+                    code: "too_many_attempts",
+                    title: "Too many attempts",
+                    detail: "Verification is temporarily locked after 5 wrong passphrases.");
+            }
+
+            if (verification.Outcome != UnlockOutcome.Unlocked)
+            {
+                return TrueTallyProblem.Result(
+                    StatusCodes.Status401Unauthorized,
+                    code: "wrong_passphrase",
+                    title: "Wrong passphrase",
+                    detail: "The passphrase did not match.");
+            }
+
+            try
+            {
+                var result = await importService.ResetImportsAsync(cancellationToken)
                     .ConfigureAwait(false);
                 return Results.Ok(result);
             }

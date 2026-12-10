@@ -545,6 +545,414 @@ public sealed class DocumentEndpointsTests
         return new OverlapScenarioOutcome(lineKeys, acct.Balance, acct.CoveredTo);
     }
 
+    [Fact]
+    public async Task Reset_imports_validates_confirmation_checks_passphrase_rate_limits_and_blocks_active_jobs()
+    {
+        await using var dbOwner = new TemporaryLocalDbDatabase();
+        await dbOwner.InitializeAsync();
+
+        var clock = new FakeTimeProvider(new DateTimeOffset(2026, 12, 10, 10, 0, 0, TimeSpan.Zero));
+        await using var harness = await ApiTestHostHarness.StartAsync(
+            connectionString: dbOwner.ConnectionString,
+            timeProvider: clock);
+
+        using (var anonResp = await harness.CreateAnonymousClient().PostAsJsonAsync(
+                   "/api/imports/reset",
+                   new { passphrase = "dev", confirmWipe = true }))
+        {
+            anonResp.StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
+            await AssertProblemCodeAsync(anonResp, "locked");
+        }
+
+        await harness.UnlockAsync();
+
+        using (var unconfirmedResp = await harness.Client.PostAsJsonAsync(
+                   "/api/imports/reset",
+                   new { passphrase = "dev", confirmWipe = false }))
+        {
+            unconfirmedResp.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+            await AssertProblemCodeAsync(unconfirmedResp, "validation_failed");
+        }
+
+        using (var emptyPassResp = await harness.Client.PostAsJsonAsync(
+                   "/api/imports/reset",
+                   new { passphrase = "", confirmWipe = true }))
+        {
+            emptyPassResp.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+            await AssertProblemCodeAsync(emptyPassResp, "validation_failed");
+        }
+
+        for (var i = 0; i < 4; i++)
+        {
+            using var wrongResp = await harness.Client.PostAsJsonAsync(
+                "/api/imports/reset",
+                new { passphrase = "wrong-passphrase", confirmWipe = true });
+            wrongResp.StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
+            await AssertProblemCodeAsync(wrongResp, "wrong_passphrase");
+        }
+
+        using (var fifthWrongResp = await harness.Client.PostAsJsonAsync(
+                   "/api/imports/reset",
+                   new { passphrase = "wrong-passphrase", confirmWipe = true }))
+        {
+            fifthWrongResp.StatusCode.ShouldBe(HttpStatusCode.TooManyRequests);
+            await AssertProblemCodeAsync(fifthWrongResp, "too_many_attempts");
+        }
+
+        using (var lockedOutResp = await harness.Client.PostAsJsonAsync(
+                   "/api/imports/reset",
+                   new { passphrase = "dev", confirmWipe = true }))
+        {
+            lockedOutResp.StatusCode.ShouldBe(HttpStatusCode.TooManyRequests);
+            await AssertProblemCodeAsync(lockedOutResp, "too_many_attempts");
+        }
+
+        clock.Advance(TimeSpan.FromMinutes(6));
+
+        var jobStore = harness.Services.GetRequiredService<IJobStore>();
+        await jobStore.EnqueueAsync(JobKinds.ParseDocument, null, clock.GetUtcNow(), CancellationToken.None);
+
+        using (var activeJobResp = await harness.Client.PostAsJsonAsync(
+                   "/api/imports/reset",
+                   new { passphrase = "dev", confirmWipe = true }))
+        {
+            activeJobResp.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+            await AssertProblemCodeAsync(activeJobResp, "conflict");
+        }
+
+        LogScan.AssertClean(harness.LogSink);
+    }
+
+    [Fact]
+    public async Task Reset_imports_wipes_all_import_traces_reviews_and_derived_entries_while_preserving_accounts_rules_and_manual_entries()
+    {
+        await using var dbOwner = new TemporaryLocalDbDatabase();
+        await dbOwner.InitializeAsync();
+
+        var clock = new FakeTimeProvider(new DateTimeOffset(2026, 12, 10, 10, 0, 0, TimeSpan.Zero));
+        await using var harness = await ApiTestHostHarness.StartAsync(
+            connectionString: dbOwner.ConnectionString,
+            timeProvider: clock);
+        await harness.UnlockAsync();
+
+        var runner = harness.Services.GetRequiredService<JobRunner>();
+        var dbFactory = harness.Services.GetRequiredService<IDbContextFactory<TrueTallyDbContext>>();
+
+        var account1Id = await CreateSavingsAccountAsync(harness, "SBI Main", "6488", "2026-10-01", "10000.00");
+        var account2Id = await CreateSavingsAccountAsync(harness, "SBI Secondary", "7799", "2026-10-01", "5000.00");
+
+        int expenseCategoryId;
+        using (var catsResp = await harness.Client.GetAsync("/api/categories"))
+        {
+            catsResp.EnsureSuccessStatusCode();
+            using var catsDoc = JsonDocument.Parse(await catsResp.Content.ReadAsStringAsync());
+            expenseCategoryId = catsDoc.RootElement
+                .EnumerateArray()
+                .First(c => string.Equals(c.GetProperty("kind").GetString(), "expense", StringComparison.Ordinal))
+                .GetProperty("id")
+                .GetInt32();
+        }
+
+        var acc1NovPdf = BuildSyntheticSbiPdf(
+            maskedAccount: "XXXXXXX6488",
+            opening: 10000.00m,
+            rows:
+            [
+                ("05-11-26", "UPI/DR/111111111111/VENDOR/SBIN/vendor@oksbi/Tea", "111111111111", 0m, 250.00m, 9750.00m),
+                ("06-11-26", "NEFT/TRANSFER TO 7799", "NEFT001", 0m, 500.00m, 9250.00m),
+            ],
+            closingDate: "30-11-26",
+            closing: 9250.00m);
+
+        var acc2NovPdf = BuildSyntheticSbiPdf(
+            maskedAccount: "XXXXXXX7799",
+            opening: 5000.00m,
+            rows:
+            [
+                ("06-11-26", "NEFT/TRANSFER FROM 6488", "NEFT002", 500.00m, 0m, 5500.00m),
+            ],
+            closingDate: "30-11-26",
+            closing: 5500.00m);
+
+        var undoneOctPdf = BuildSyntheticSbiPdf(
+            maskedAccount: "XXXXXXX6488",
+            opening: 9900.00m,
+            rows:
+            [
+                ("02-10-26", "INTEREST CREDIT", "-", 100.00m, 0m, 10000.00m),
+            ],
+            closingDate: "31-10-26",
+            closing: 10000.00m);
+
+        var badBalancePdf = BuildSyntheticSbiPdf(
+            maskedAccount: "XXXXXXX6488",
+            opening: 10000.00m,
+            rows:
+            [
+                ("01-12-26", "ATM WITHDRAWAL", "ATM001", 0m, 200.00m, 9800.00m),
+            ],
+            closingDate: "10-12-26",
+            closing: 9999.00m);
+
+        var up1 = await UploadSingleFileAsync(harness, "nov-acc1.pdf", acc1NovPdf);
+        var up2 = await UploadSingleFileAsync(harness, "nov-acc2.pdf", acc2NovPdf);
+        var up3 = await UploadSingleFileAsync(harness, "oct-undone.pdf", undoneOctPdf);
+        await UploadSingleFileAsync(harness, "dec-bad.pdf", badBalancePdf);
+
+        while (await runner.ProcessNextPendingJobAsync())
+        {
+        }
+
+        using (var commit1 = await harness.Client.PostAsJsonAsync(
+                   $"/api/documents/{up1[0].DocumentId}/commit",
+                   new { accountId = account1Id }))
+        {
+            commit1.EnsureSuccessStatusCode();
+        }
+
+        using (var commit2 = await harness.Client.PostAsJsonAsync(
+                   $"/api/documents/{up2[0].DocumentId}/commit",
+                   new { accountId = account2Id }))
+        {
+            commit2.EnsureSuccessStatusCode();
+        }
+
+        using (var commit3 = await harness.Client.PostAsJsonAsync(
+                   $"/api/documents/{up3[0].DocumentId}/commit",
+                   new { accountId = account1Id }))
+        {
+            commit3.EnsureSuccessStatusCode();
+        }
+
+        using (var undo3 = await harness.Client.PostAsync($"/api/documents/{up3[0].DocumentId}/undo", content: null))
+        {
+            undo3.EnsureSuccessStatusCode();
+        }
+
+        string acc1SpendLineKey;
+        string acc1TransferLineKey;
+        using (var lines1Resp = await harness.Client.GetAsync($"/api/lines?accountId={account1Id}"))
+        {
+            lines1Resp.EnsureSuccessStatusCode();
+            using var lines1Doc = JsonDocument.Parse(await lines1Resp.Content.ReadAsStringAsync());
+            var items = lines1Doc.RootElement.GetProperty("items").EnumerateArray().ToList();
+            acc1SpendLineKey = items.Single(x => x.GetProperty("amount").GetString() == "250.00" && x.GetProperty("direction").GetString() == "D")
+                .GetProperty("lineKey").GetString()!;
+            acc1TransferLineKey = items.Single(x => x.GetProperty("amount").GetString() == "500.00" && x.GetProperty("direction").GetString() == "D")
+                .GetProperty("lineKey").GetString()!;
+        }
+
+        string acc2TransferLineKey;
+        using (var lines2Resp = await harness.Client.GetAsync($"/api/lines?accountId={account2Id}"))
+        {
+            lines2Resp.EnsureSuccessStatusCode();
+            using var lines2Doc = JsonDocument.Parse(await lines2Resp.Content.ReadAsStringAsync());
+            acc2TransferLineKey = lines2Doc.RootElement.GetProperty("items")[0].GetProperty("lineKey").GetString()!;
+        }
+
+        long derivedSpendEntryId;
+        using (var label1Resp = await harness.Client.PutAsJsonAsync(
+                   $"/api/lines/{account1Id}/{acc1SpendLineKey}/label",
+                   new
+                   {
+                       entryKind = EntryKinds.Spend,
+                       splits = new[]
+                       {
+                           new { categoryId = expenseCategoryId, amount = "100.00", bucket = "need" },
+                           new { categoryId = expenseCategoryId, amount = "150.00", bucket = "want" },
+                       },
+                   }))
+        {
+            label1Resp.EnsureSuccessStatusCode();
+            using var label1Doc = JsonDocument.Parse(await label1Resp.Content.ReadAsStringAsync());
+            derivedSpendEntryId = label1Doc.RootElement.GetProperty("entryId").GetInt64();
+        }
+
+        using (var labelTransfer1 = await harness.Client.PutAsJsonAsync(
+                   $"/api/lines/{account1Id}/{acc1TransferLineKey}/label",
+                   new { entryKind = EntryKinds.Transfer }))
+        {
+            labelTransfer1.EnsureSuccessStatusCode();
+        }
+
+        using (var labelTransfer2 = await harness.Client.PutAsJsonAsync(
+                   $"/api/lines/{account2Id}/{acc2TransferLineKey}/label",
+                   new { entryKind = EntryKinds.Transfer }))
+        {
+            labelTransfer2.EnsureSuccessStatusCode();
+        }
+
+        int transferId;
+        using (var createTransferResp = await harness.Client.PostAsJsonAsync("/api/transfers", new
+               {
+                   kind = "own_account",
+                   from = new { accountId = account1Id, lineKey = acc1TransferLineKey },
+                   to = new { accountId = account2Id, lineKey = acc2TransferLineKey },
+               }))
+        {
+            createTransferResp.EnsureSuccessStatusCode();
+            using var trDoc = JsonDocument.Parse(await createTransferResp.Content.ReadAsStringAsync());
+            transferId = trDoc.RootElement.GetProperty("id").GetInt32();
+        }
+
+        using (var confirmTransferResp = await harness.Client.PostAsync($"/api/transfers/{transferId}/confirm", content: null))
+        {
+            confirmTransferResp.EnsureSuccessStatusCode();
+        }
+
+        using (var closeNovResp = await harness.Client.PostAsync("/api/months/2026-11/close", content: null))
+        {
+            closeNovResp.EnsureSuccessStatusCode();
+        }
+
+        using (var exResp = await harness.Client.PostAsJsonAsync(
+                   "/api/months/2026-12/exemptions",
+                   new { accountId = account2Id, reason = "Statement arrives next month" }))
+        {
+            exResp.EnsureSuccessStatusCode();
+        }
+
+        using (var sessionStartResp = await harness.Client.PostAsJsonAsync("/api/import-sessions", new { targetMonth = "2026-12" }))
+        {
+            sessionStartResp.EnsureSuccessStatusCode();
+            using var sessDoc = JsonDocument.Parse(await sessionStartResp.Content.ReadAsStringAsync());
+            var sessionId = sessDoc.RootElement.GetProperty("id").GetInt32();
+            using var sessionEndResp = await harness.Client.PostAsync($"/api/import-sessions/{sessionId}/end", content: null);
+            sessionEndResp.EnsureSuccessStatusCode();
+        }
+
+        int counterpartyId;
+        using (var cpResp = await harness.Client.PostAsJsonAsync("/api/counterparties", new
+               {
+                   displayName = "Reset Kept Merchant",
+                   kind = "merchant",
+                   defaultCategoryId = expenseCategoryId,
+                   defaultBucket = "need",
+                   defaultEntryKind = EntryKinds.Spend,
+               }))
+        {
+            cpResp.EnsureSuccessStatusCode();
+            using var cpDoc = JsonDocument.Parse(await cpResp.Content.ReadAsStringAsync());
+            counterpartyId = cpDoc.RootElement.GetProperty("id").GetInt32();
+        }
+
+        using (var ruleResp = await harness.Client.PostAsJsonAsync("/api/counterparty-rules", new
+               {
+                   counterpartyId,
+                   matchField = "vpa_prefix",
+                   pattern = "resetkept@",
+                   appliesFrom = (string?)null,
+                   priority = 100,
+               }))
+        {
+            ruleResp.EnsureSuccessStatusCode();
+        }
+
+        while (await runner.ProcessNextPendingJobAsync())
+        {
+        }
+
+        long manualReversalEntryId;
+        using (var manualResp = await harness.Client.PostAsJsonAsync("/api/entries", new
+               {
+                   entryDate = "2026-12-09",
+                   kind = EntryKinds.Adjustment,
+                   description = "Manual correction kept after reset",
+                   reversesEntryId = derivedSpendEntryId,
+                   postings = new object[]
+                   {
+                       new { accountId = account1Id, amount = "-50.00" },
+                       new { categoryId = expenseCategoryId, amount = "50.00", bucket = "need" },
+                   },
+               }))
+        {
+            manualResp.EnsureSuccessStatusCode();
+            using var manualDoc = JsonDocument.Parse(await manualResp.Content.ReadAsStringAsync());
+            manualReversalEntryId = manualDoc.RootElement.GetProperty("id").GetInt64();
+        }
+
+        int accountsBeforeReset;
+        await using (var dbBefore = await dbFactory.CreateDbContextAsync())
+        {
+            accountsBeforeReset = await dbBefore.Accounts.CountAsync();
+        }
+
+        using var resetResp = await harness.Client.PostAsJsonAsync(
+            "/api/imports/reset",
+            new { passphrase = "dev", confirmWipe = true });
+        resetResp.StatusCode.ShouldBe(HttpStatusCode.OK);
+        var result = await resetResp.Content.ReadFromJsonAsync<ResetImportsResultDto>();
+        result.ShouldNotBeNull();
+        result.BackupRunId.ShouldBeGreaterThan(0);
+        result.DocumentsDeleted.ShouldBe(4);
+        result.LinesDeleted.ShouldBe(3);
+        result.EntriesDeleted.ShouldBe(3);
+        result.LabelsDeleted.ShouldBe(3);
+        result.TransferLinksDeleted.ShouldBe(1);
+        result.MonthClosesDeleted.ShouldBe(1);
+        result.ImportSessionsDeleted.ShouldBe(2);
+        result.JobsDeleted.ShouldBeGreaterThanOrEqualTo(4);
+
+        using (var docsAfter = await harness.Client.GetAsync("/api/documents"))
+        {
+            docsAfter.EnsureSuccessStatusCode();
+            using var docsJson = JsonDocument.Parse(await docsAfter.Content.ReadAsStringAsync());
+            docsJson.RootElement.GetArrayLength().ShouldBe(0);
+        }
+
+        var acc1After = await harness.Client.GetFromJsonAsync<AccountDto>($"/api/accounts/{account1Id}");
+        var acc2After = await harness.Client.GetFromJsonAsync<AccountDto>($"/api/accounts/{account2Id}");
+        acc1After.ShouldNotBeNull();
+        acc1After.Balance.ShouldBe("9950.00");
+        acc1After.CoveredTo.ShouldBeNull();
+        acc2After.ShouldNotBeNull();
+        acc2After.Balance.ShouldBe("5000.00");
+        acc2After.CoveredTo.ShouldBeNull();
+
+        await using (var db = await dbFactory.CreateDbContextAsync())
+        {
+            (await db.SourceDocuments.CountAsync()).ShouldBe(0);
+            (await db.SourceDocumentContents.CountAsync()).ShouldBe(0);
+            (await db.StagedStatementSections.CountAsync()).ShouldBe(0);
+            (await db.StagedStatementLines.CountAsync()).ShouldBe(0);
+            (await db.StatementPeriods.CountAsync()).ShouldBe(0);
+            (await db.StatementLines.CountAsync()).ShouldBe(0);
+            (await db.StatementLineSources.CountAsync()).ShouldBe(0);
+            (await db.Labels.CountAsync()).ShouldBe(0);
+            (await db.LabelSplits.CountAsync()).ShouldBe(0);
+            (await db.TransferLinks.CountAsync()).ShouldBe(0);
+            (await db.MonthCloses.CountAsync()).ShouldBe(0);
+            (await db.CoverageExemptions.CountAsync()).ShouldBe(0);
+            (await db.ImportSessions.CountAsync()).ShouldBe(0);
+            (await db.Jobs.CountAsync(j => j.Kind != JobKinds.Backup)).ShouldBe(0);
+            (await db.Entries.CountAsync(e => e.Origin == EntryOrigins.Derived)).ShouldBe(0);
+
+            (await db.Accounts.CountAsync()).ShouldBe(accountsBeforeReset);
+            (await db.Accounts.CountAsync(a => a.Id == account1Id || a.Id == account2Id)).ShouldBe(2);
+            (await db.Categories.CountAsync(c => c.Id == expenseCategoryId)).ShouldBe(1);
+            (await db.Counterparties.CountAsync(cp => cp.Id == counterpartyId)).ShouldBe(1);
+            (await db.CounterpartyRules.CountAsync(r => r.CounterpartyId == counterpartyId)).ShouldBe(1);
+            (await db.Entries.CountAsync(e => e.Origin == EntryOrigins.Manual)).ShouldBeGreaterThanOrEqualTo(3);
+
+            var keptManual = await db.Entries.SingleAsync(e => e.Id == manualReversalEntryId);
+            keptManual.ReversesEntryId.ShouldBeNull();
+
+            var preResetBackup = await db.BackupRuns.SingleAsync(b => b.Id == result.BackupRunId);
+            preResetBackup.Reason.ShouldBe(BackupReasons.PreImport);
+            preResetBackup.Status.ShouldBe(BackupStatuses.Done);
+
+            (await db.AuditLog.AnyAsync(a => a.Action == LogEvents.ImportsReset)).ShouldBeTrue();
+        }
+
+        LogScan.AssertClean(harness.LogSink);
+    }
+
+    private static async Task AssertProblemCodeAsync(HttpResponseMessage response, string expectedCode)
+    {
+        using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        doc.RootElement.GetProperty("code").GetString().ShouldBe(expectedCode);
+    }
+
     private static async Task<int> CreateSavingsAccountAsync(
         ApiTestHostHarness harness,
         string name,

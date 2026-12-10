@@ -992,6 +992,38 @@ public sealed class OpenApiContractTests
             [
                 () => harness.Client.PostAsync("/api/session/lock", content: null),
             ],
+            ["resetImports"] =
+            [
+                () => harness.CreateAnonymousClient().PostAsJsonAsync(
+                    "/api/imports/reset",
+                    new { passphrase = "dev", confirmWipe = true }),
+                async () =>
+                {
+                    await harness.UnlockAsync();
+                    return await harness.Client.PostAsJsonAsync(
+                        "/api/imports/reset",
+                        new { passphrase = "dev", confirmWipe = false });
+                },
+                async () =>
+                {
+                    await harness.UnlockAsync();
+                    return await harness.Client.PostAsJsonAsync(
+                        "/api/imports/reset",
+                        new { passphrase = "wrong-passphrase-contract", confirmWipe = true });
+                },
+                async () =>
+                {
+                    await harness.UnlockAsync();
+                    var runner = harness.Services.GetRequiredService<JobRunner>();
+                    while (await runner.ProcessNextPendingJobAsync())
+                    {
+                    }
+
+                    return await harness.Client.PostAsJsonAsync(
+                        "/api/imports/reset",
+                        new { passphrase = "dev", confirmWipe = true });
+                },
+            ],
         };
     }
 

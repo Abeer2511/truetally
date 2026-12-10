@@ -1014,6 +1014,28 @@ paths:
               schema: { $ref: '#/components/schemas/Settings' }
         '400': { $ref: '#/components/responses/Problem' }
         '401': { $ref: '#/components/responses/Problem' }
+
+  /api/imports/reset:
+    post:
+      tags: [documents]
+      operationId: resetImports
+      description: Wipes all uploaded documents, imported lines, derived entries, reviews, transfer links, month closes, import sessions, and document jobs after passphrase confirmation and a pre-reset backup. Accounts, categories, counterparties, and rules stay intact.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ResetImportsRequest' }
+      responses:
+        '200':
+          description: Reset completed
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ResetImportsResult' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/Problem' }
+
 components:
   securitySchemes:
     session:
@@ -1388,6 +1410,29 @@ components:
         reopenedMonths:
           type: array
           items: { $ref: '#/components/schemas/YearMonth' }
+    ResetImportsRequest:
+      type: object
+      required: [passphrase, confirmWipe]
+      properties:
+        passphrase:
+          type: string
+          minLength: 1
+          maxLength: 200
+        confirmWipe:
+          type: boolean
+    ResetImportsResult:
+      type: object
+      required: [backupRunId, documentsDeleted, linesDeleted, entriesDeleted, labelsDeleted, transferLinksDeleted, monthClosesDeleted, importSessionsDeleted, jobsDeleted]
+      properties:
+        backupRunId: { type: integer }
+        documentsDeleted: { type: integer }
+        linesDeleted: { type: integer }
+        entriesDeleted: { type: integer }
+        labelsDeleted: { type: integer }
+        transferLinksDeleted: { type: integer }
+        monthClosesDeleted: { type: integer }
+        importSessionsDeleted: { type: integer }
+        jobsDeleted: { type: integer }
 
     Job:
       type: object

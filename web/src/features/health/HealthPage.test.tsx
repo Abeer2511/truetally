@@ -309,4 +309,119 @@ describe("HealthPage", () => {
     ).toBeInTheDocument();
     expect(screen.getByText(/Retry queued:/)).toBeInTheDocument();
   });
+
+  it("requires wipe confirmation and passphrase before resetting imports, handles wrong passphrase, and displays reset summary", async () => {
+    const resetRequests: Array<{ passphrase: string; confirmWipe: boolean }> = [];
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = typeof input === "string" ? input : input instanceof Request ? input.url : String(input);
+        const method = (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase();
+
+        if (url.endsWith("/api/health") && method === "GET") {
+          return jsonResponse({
+            components: [{ name: "database", status: "ok", message: "Database connected.", fix: null }],
+            lastImportAt: "2026-12-09T10:00:00Z",
+            lastBackupAt: "2026-12-09T09:00:00Z",
+            lastExternalCopyAt: null,
+            lastRestoreVerifiedAt: null,
+            failedJobs: 0,
+            appVersion: "0.1.0",
+          });
+        }
+
+        if (url.endsWith("/api/backups") && method === "GET") {
+          return jsonResponse([]);
+        }
+
+        if (url.endsWith("/api/jobs") && method === "GET") {
+          return jsonResponse([]);
+        }
+
+        if (url.endsWith("/api/imports/reset") && method === "POST") {
+          const bodyText =
+            typeof init?.body === "string"
+              ? init.body
+              : input instanceof Request
+                ? await input.clone().text()
+                : "{}";
+          const payload = JSON.parse(bodyText) as { passphrase: string; confirmWipe: boolean };
+          resetRequests.push(payload);
+
+          if (payload.passphrase !== "dev") {
+            return jsonResponse(
+              {
+                type: "about:blank",
+                title: "Wrong passphrase",
+                status: 401,
+                code: "wrong_passphrase",
+                detail: "Unlock passphrase is wrong.",
+              },
+              401,
+            );
+          }
+
+          return jsonResponse({
+            backupRunId: 55,
+            documentsDeleted: 11,
+            linesDeleted: 140,
+            entriesDeleted: 95,
+            labelsDeleted: 80,
+            transferLinksDeleted: 4,
+            monthClosesDeleted: 3,
+            importSessionsDeleted: 2,
+            jobsDeleted: 12,
+          });
+        }
+
+        throw new Error(`Unexpected request: ${method} ${url}`);
+      }),
+    );
+
+    render(
+      <QueryClientProvider client={createAppQueryClient()}>
+        <MemoryRouter>
+          <HealthPage />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    const openResetButton = await screen.findByRole("button", { name: /Reset imports/i });
+    fireEvent.click(openResetButton);
+
+    expect(screen.getByText("Complete import data wipe")).toBeInTheDocument();
+
+    const confirmCheckbox = screen.getByRole("checkbox", {
+      name: /I understand this permanently wipes all imported statements and reviews/i,
+    });
+    const passphraseInput = screen.getByLabelText("Unlock passphrase") as HTMLInputElement;
+    const submitButton = screen.getByRole("button", { name: "Confirm & reset imports" });
+
+    expect(submitButton).toBeDisabled();
+
+    fireEvent.click(confirmCheckbox);
+    expect(submitButton).toBeDisabled();
+
+    fireEvent.change(passphraseInput, { target: { value: "wrong" } });
+    expect(submitButton).not.toBeDisabled();
+
+    fireEvent.click(submitButton);
+    expect(await screen.findByText("Wrong passphrase. Nothing was deleted.")).toBeInTheDocument();
+    expect(passphraseInput.value).toBe("");
+
+    fireEvent.change(passphraseInput, { target: { value: "dev" } });
+    fireEvent.click(submitButton);
+
+    expect(await screen.findByText("Reset complete")).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "Removed 11 document(s), 140 line(s), 80 review(s), and 95 derived entry(ies). Saved backup #55 first.",
+      ),
+    ).toBeInTheDocument();
+    expect(resetRequests).toEqual([
+      { passphrase: "wrong", confirmWipe: true },
+      { passphrase: "dev", confirmWipe: true },
+    ]);
+  });
 });

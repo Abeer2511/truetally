@@ -1143,6 +1143,131 @@ public sealed partial class DocumentImportService(
             ReopenedMonths: []);
     }
 
+    public async Task<ResetImportsResultDto> ResetImportsAsync(CancellationToken cancellationToken)
+    {
+        await using (var checkDb = await dbFactory.CreateDbContextAsync(cancellationToken).ConfigureAwait(false))
+        {
+            var hasActiveJobs = await checkDb.Jobs
+                .AsNoTracking()
+                .AnyAsync(
+                    j => j.Kind != JobKinds.Backup
+                        && (j.Status == JobStatuses.Pending || j.Status == JobStatuses.Running),
+                    cancellationToken)
+                .ConfigureAwait(false);
+
+            if (hasActiveJobs)
+            {
+                throw new DocumentImportProblemException(
+                    409,
+                    "conflict",
+                    "Background jobs active",
+                    "Wait for pending or running import jobs to finish before resetting.");
+            }
+        }
+
+        // Take a verified encrypted backup before wiping imported statements, lines, and reviews.
+        var backup = await backupService.RunBackupAsync(BackupReasons.PreImport, cancellationToken)
+            .ConfigureAwait(false);
+
+        await using var db = await dbFactory.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
+        await using var tx = await db.Database.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
+
+        var derivedEntries = await db.Entries
+            .Where(static e => e.Origin == EntryOrigins.Derived)
+            .OrderByDescending(static e => e.Id)
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false);
+
+        if (derivedEntries.Count > 0)
+        {
+            var derivedIds = derivedEntries.Select(static e => e.Id).ToHashSet();
+            var referencingEntries = await db.Entries
+                .Where(e => e.ReversesEntryId != null && derivedIds.Contains(e.ReversesEntryId.Value))
+                .ToListAsync(cancellationToken)
+                .ConfigureAwait(false);
+
+            if (referencingEntries.Count > 0)
+            {
+                foreach (var rev in referencingEntries)
+                {
+                    rev.ReversesEntryId = null;
+                }
+                await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+            }
+
+            foreach (var entry in derivedEntries)
+            {
+                await StatementImportDataOperations
+                    .DeleteDerivedEntryWithContextAsync(db, entry, cancellationToken)
+                    .ConfigureAwait(false);
+            }
+        }
+
+        await db.StatementLineSources.ExecuteDeleteAsync(cancellationToken).ConfigureAwait(false);
+        var linesDeleted = await db.StatementLines.ExecuteDeleteAsync(cancellationToken).ConfigureAwait(false);
+        await db.StatementPeriods.ExecuteDeleteAsync(cancellationToken).ConfigureAwait(false);
+        await db.StagedStatementLines.ExecuteDeleteAsync(cancellationToken).ConfigureAwait(false);
+        await db.StagedStatementSections.ExecuteDeleteAsync(cancellationToken).ConfigureAwait(false);
+        await db.SourceDocumentContents.ExecuteDeleteAsync(cancellationToken).ConfigureAwait(false);
+        var documentsDeleted = await db.SourceDocuments.ExecuteDeleteAsync(cancellationToken).ConfigureAwait(false);
+        await db.LabelSplits.ExecuteDeleteAsync(cancellationToken).ConfigureAwait(false);
+        var labelsDeleted = await db.Labels.ExecuteDeleteAsync(cancellationToken).ConfigureAwait(false);
+        var transferLinksDeleted = await db.TransferLinks.ExecuteDeleteAsync(cancellationToken).ConfigureAwait(false);
+        var monthClosesDeleted = await db.MonthCloses.ExecuteDeleteAsync(cancellationToken).ConfigureAwait(false);
+        await db.CoverageExemptions.ExecuteDeleteAsync(cancellationToken).ConfigureAwait(false);
+        var importSessionsDeleted = await db.ImportSessions.ExecuteDeleteAsync(cancellationToken).ConfigureAwait(false);
+        var jobsDeleted = await db.Jobs
+            .Where(static j => j.Kind != JobKinds.Backup)
+            .ExecuteDeleteAsync(cancellationToken)
+            .ConfigureAwait(false);
+
+        var now = timeProvider.GetUtcNow();
+        db.AuditLog.Add(new AuditLogEntity
+        {
+            At = now,
+            Actor = AuditActors.Owner,
+            Action = LogEvents.ImportsReset,
+            SubjectTable = "source_documents",
+            SubjectId = "all",
+            BeforeJson = null,
+            AfterJson = System.Text.Json.JsonSerializer.Serialize(new
+            {
+                backupRunId = backup.BackupRunId,
+                documentsDeleted,
+                linesDeleted,
+                entriesDeleted = derivedEntries.Count,
+                labelsDeleted,
+                transferLinksDeleted,
+                monthClosesDeleted,
+                importSessionsDeleted,
+                jobsDeleted,
+            }),
+            CreatedAt = now,
+        });
+        await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+
+        await tx.CommitAsync(cancellationToken).ConfigureAwait(false);
+
+        logger.Warning(
+            "Event {EventCode} backup {BackupRunId} documents {Documents} lines {Lines} entries {Entries}",
+            LogEvents.ImportsReset,
+            backup.BackupRunId,
+            documentsDeleted,
+            linesDeleted,
+            derivedEntries.Count);
+
+        return new ResetImportsResultDto(
+            BackupRunId: backup.BackupRunId,
+            DocumentsDeleted: documentsDeleted,
+            LinesDeleted: linesDeleted,
+            EntriesDeleted: derivedEntries.Count,
+            LabelsDeleted: labelsDeleted,
+            TransferLinksDeleted: transferLinksDeleted,
+            MonthClosesDeleted: monthClosesDeleted,
+            ImportSessionsDeleted: importSessionsDeleted,
+            JobsDeleted: jobsDeleted);
+    }
+
     private async Task RejectDocumentAsync(
         TrueTallyDbContext db,
         SourceDocumentEntity doc,

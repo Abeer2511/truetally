@@ -44,6 +44,7 @@ public static class LogEvents
     public const string DocumentRejected = "document.rejected";
     public const string DocumentCommitted = "document.committed";
     public const string DocumentUndone = "document.undone";
+    public const string ImportsReset = "imports.reset";
 
     public const string DeriverEntryReplaced = "deriver.entry_replaced";
     public const string LabelUpdated = "label.updated";
