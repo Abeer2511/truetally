@@ -15,11 +15,8 @@ import {
 } from "lucide-react";
 import { fetchHealth } from "@/api/client";
 import { useLockMutation } from "@/features/auth/useSession";
-import { formatTimestamp } from "@/lib/dates";
 import { cn } from "@/lib/utils";
 import { Button } from "@/ui/button";
-import { useSelectedMonth } from "./MonthContext";
-import { MonthYearPicker } from "./MonthYearPicker";
 
 const NAV_ITEMS = [
   { to: "/", label: "Dashboard", icon: LayoutDashboard, end: true },
@@ -36,7 +33,6 @@ export function AppShell() {
   const menuButtonRef = useRef<HTMLButtonElement | null>(null);
   const closeDrawerButtonRef = useRef<HTMLButtonElement | null>(null);
 
-  const { selectedMonth, setSelectedMonth } = useSelectedMonth();
   const lockMutation = useLockMutation();
 
   const healthQuery = useQuery({
@@ -67,18 +63,6 @@ export function AppShell() {
 
   const hasHealthIssue =
     healthQuery.data?.components.some((component) => component.status !== "ok") ?? false;
-
-  const lastImportText = healthQuery.isLoading
-    ? "Checking..."
-    : healthQuery.isError
-      ? "Unavailable"
-      : formatTimestamp(healthQuery.data?.lastImportAt);
-
-  const lastBackupText = healthQuery.isLoading
-    ? "Checking..."
-    : healthQuery.isError
-      ? "Unavailable"
-      : formatTimestamp(healthQuery.data?.lastBackupAt);
 
   function renderNavLinks(onNavigate?: () => void) {
     return (
@@ -177,22 +161,9 @@ export function AppShell() {
             >
               <Menu className="size-icon-sm" strokeWidth={1.5} aria-hidden="true" />
             </Button>
-
-            <MonthYearPicker value={selectedMonth} onChange={setSelectedMonth} />
           </div>
 
-          <div className="flex flex-wrap items-center gap-4 text-xs text-secondary-foreground">
-            <div className="flex items-center gap-1">
-              <span className="text-muted-foreground">Last import:</span>
-              <span className="font-medium text-foreground tabular-nums">{lastImportText}</span>
-            </div>
-            <Link
-              to="/health"
-              className="tt-transition-action flex items-center gap-1 rounded-sm px-1 py-1 outline-none hover:bg-surface-raised focus-visible:ring-2 focus-visible:ring-primary/30"
-            >
-              <span className="text-muted-foreground">Last backup:</span>
-              <span className="font-medium text-foreground tabular-nums">{lastBackupText}</span>
-            </Link>
+          <div className="flex items-center gap-3">
             <Button
               type="button"
               variant="outline"

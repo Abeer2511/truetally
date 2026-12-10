@@ -16,6 +16,11 @@ import {
   type LinesQuery,
   type SplitItem,
 } from "@/api/client";
+import {
+  serializeSearchClauses,
+  useLedgerFilters,
+} from "@/app/LedgerFilterContext";
+import { LineFilterBar } from "./LineFilterBar";
 import { formatDateOnly } from "@/lib/dates";
 import {
   formatInr,
@@ -92,12 +97,17 @@ export function LinesPage({
 } = {}) {
   const isExternal = externalLines !== undefined;
   const queryClient = useQueryClient();
+  const {
+    filters,
+    setAccountIds,
+    setFrom,
+    setTo,
+    setDirection,
+    setSearchClauses,
+    resetSharedFilters,
+  } = useLedgerFilters();
 
-  const [accountIdFilter, setAccountIdFilter] = useState<number | "">("");
-  const [fromFilter, setFromFilter] = useState("");
-  const [toFilter, setToFilter] = useState("");
   const [labelStateFilter, setLabelStateFilter] = useState<LabelStateFilter>(initialLabelState);
-  const [searchFilter, setSearchFilter] = useState("");
   const [cursor, setCursor] = useState<string | undefined>(undefined);
   const [loadedExtraPages, setLoadedExtraPages] = useState<LineItem[]>([]);
 
@@ -138,17 +148,23 @@ export function LinesPage({
     retry: false,
   });
 
+  const serializedSearchClauses = useMemo(
+    () => serializeSearchClauses(filters.searchClauses),
+    [filters.searchClauses],
+  );
+
   const baseQueryParams: LinesQuery = useMemo(
     () => ({
-      accountId: accountIdFilter === "" ? undefined : accountIdFilter,
-      from: fromFilter || undefined,
-      to: toFilter || undefined,
+      accountIds: filters.accountIds.length > 0 ? filters.accountIds.join(",") : undefined,
+      from: filters.from || undefined,
+      to: filters.to || undefined,
+      direction: filters.direction !== "any" ? filters.direction : undefined,
       labelState: labelStateFilter,
-      search: searchFilter.trim() || undefined,
+      searchClauses: serializedSearchClauses,
       cursor,
       limit: 50,
     }),
-    [accountIdFilter, fromFilter, toFilter, labelStateFilter, searchFilter, cursor],
+    [filters.accountIds, filters.from, filters.to, filters.direction, labelStateFilter, serializedSearchClauses, cursor],
   );
 
   const linesQuery = useQuery({
@@ -318,15 +334,16 @@ export function LinesPage({
     }
   }
 
-  function resetFilters() {
-    setAccountIdFilter("");
-    setFromFilter("");
-    setToFilter("");
-    setLabelStateFilter("any");
-    setSearchFilter("");
+  function clearPagingAndSelection() {
     setCursor(undefined);
     setLoadedExtraPages([]);
     setSelectedRefs(new Set());
+  }
+
+  function resetFilters() {
+    resetSharedFilters();
+    setLabelStateFilter(initialLabelState);
+    clearPagingAndSelection();
   }
 
   function invalidateAfterMutation() {
@@ -912,111 +929,41 @@ export function LinesPage({
       ) : null}
 
       {!isExternal ? (
-        <section aria-label="Filter statement lines" className="rounded-lg border border-border bg-card p-5">
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
-          <div className="flex flex-col gap-1">
-            <label htmlFor="lines-account-filter" className="text-xs font-medium text-secondary-foreground">
-              Account
-            </label>
-            <select
-              id="lines-account-filter"
-              value={accountIdFilter}
-              onChange={(event) => {
-                setAccountIdFilter(event.target.value ? Number(event.target.value) : "");
-                setCursor(undefined);
-                setLoadedExtraPages([]);
-              }}
-              className="h-nav-row rounded-md border border-input bg-card px-3 text-sm text-foreground"
-            >
-              <option value="">All accounts</option>
-              {visibleAccounts.map((acc) => (
-                <option key={acc.id} value={acc.id}>
-                  {acc.name}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div className="flex flex-col gap-1">
-            <label htmlFor="lines-state-filter" className="text-xs font-medium text-secondary-foreground">
-              Label state
-            </label>
-            <select
-              id="lines-state-filter"
-              value={labelStateFilter}
-              onChange={(event) => {
-                setLabelStateFilter(event.target.value as LabelStateFilter);
-                setCursor(undefined);
-                setLoadedExtraPages([]);
-              }}
-              className="h-nav-row rounded-md border border-input bg-card px-3 text-sm text-foreground"
-            >
-              <option value="any">Any</option>
-              <option value="unlabelled">Unlabelled</option>
-              <option value="manual">Manual</option>
-              <option value="decide_later">Decide later</option>
-              <option value="ruled">Ruled</option>
-            </select>
-          </div>
-
-          <div className="flex flex-col gap-1">
-            <label htmlFor="lines-from-filter" className="text-xs font-medium text-secondary-foreground">
-              From date
-            </label>
-            <input
-              id="lines-from-filter"
-              type="date"
-              value={fromFilter}
-              onChange={(event) => {
-                setFromFilter(event.target.value);
-                setCursor(undefined);
-                setLoadedExtraPages([]);
-              }}
-              className="h-nav-row rounded-md border border-input bg-card px-3 text-sm text-foreground"
-            />
-          </div>
-
-          <div className="flex flex-col gap-1">
-            <label htmlFor="lines-to-filter" className="text-xs font-medium text-secondary-foreground">
-              To date
-            </label>
-            <input
-              id="lines-to-filter"
-              type="date"
-              value={toFilter}
-              onChange={(event) => {
-                setToFilter(event.target.value);
-                setCursor(undefined);
-                setLoadedExtraPages([]);
-              }}
-              className="h-nav-row rounded-md border border-input bg-card px-3 text-sm text-foreground"
-            />
-          </div>
-
-          <div className="flex flex-col gap-1">
-            <label htmlFor="lines-search-filter" className="text-xs font-medium text-secondary-foreground">
-              Search narration / VPA
-            </label>
-            <div className="flex gap-2">
-              <input
-                id="lines-search-filter"
-                type="search"
-                placeholder="Search..."
-                value={searchFilter}
-                onChange={(event) => {
-                  setSearchFilter(event.target.value);
-                  setCursor(undefined);
-                  setLoadedExtraPages([]);
-                }}
-                className="h-nav-row w-full rounded-md border border-input bg-card px-3 text-sm text-foreground"
-              />
-                <Button type="button" variant="outline" size="sm" onClick={resetFilters}>
-                Reset
-              </Button>
-            </div>
-          </div>
-        </div>
-        </section>
+        <LineFilterBar
+          accounts={visibleAccounts}
+          accountIds={filters.accountIds}
+          onAccountIdsChange={(ids) => {
+            setAccountIds(ids);
+            clearPagingAndSelection();
+          }}
+          from={filters.from}
+          onFromChange={(value) => {
+            setFrom(value);
+            clearPagingAndSelection();
+          }}
+          to={filters.to}
+          onToChange={(value) => {
+            setTo(value);
+            clearPagingAndSelection();
+          }}
+          direction={filters.direction}
+          onDirectionChange={(value) => {
+            setDirection(value);
+            clearPagingAndSelection();
+          }}
+          searchClauses={filters.searchClauses}
+          onSearchClausesChange={(clauses) => {
+            setSearchClauses(clauses);
+            clearPagingAndSelection();
+          }}
+          onReset={resetFilters}
+          showLabelState
+          labelState={labelStateFilter}
+          onLabelStateChange={(value) => {
+            setLabelStateFilter(value);
+            clearPagingAndSelection();
+          }}
+        />
       ) : null}
 
       {actionError ? (

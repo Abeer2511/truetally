@@ -7,8 +7,10 @@ import { scaleBand, scaleLinear } from "@visx/scale";
 import { Bar } from "@visx/shape";
 import { Link } from "react-router";
 import { useSelectedMonth } from "@/app/MonthContext";
+import { MonthYearPicker } from "@/app/MonthYearPicker";
 import {
   ApiError,
+  fetchAggregateSpending,
   fetchMonthlySpending,
   fetchSpendingTrend,
   type SpendingTrendPoint,
@@ -52,12 +54,25 @@ function roundUpAxisCeilingPaise(maxPaise: bigint): bigint {
 }
 
 export function SpendingPage() {
-  const { selectedMonth } = useSelectedMonth();
-  const trendFrom = useMemo(() => shiftYearMonth(selectedMonth, -5), [selectedMonth]);
+  const { selectedMonth, selectedMonths, setSelectedMonths } = useSelectedMonth();
+  const isMultiMonth = selectedMonths.length > 1;
+  const earliestSelectedMonth = selectedMonths[0] ?? selectedMonth;
+  const trendFrom = useMemo(() => {
+    const trailingSixStart = shiftYearMonth(selectedMonth, -5);
+    return earliestSelectedMonth < trailingSixStart ? earliestSelectedMonth : trailingSixStart;
+  }, [earliestSelectedMonth, selectedMonth]);
 
-  const spendingQuery = useQuery({
+  const singleSpendingQuery = useQuery({
     queryKey: ["spending", "monthly", selectedMonth],
     queryFn: () => fetchMonthlySpending(selectedMonth),
+    enabled: !isMultiMonth,
+    retry: false,
+  });
+
+  const aggregateSpendingQuery = useQuery({
+    queryKey: ["spending", "aggregate", selectedMonths],
+    queryFn: () => fetchAggregateSpending(selectedMonths),
+    enabled: isMultiMonth,
     retry: false,
   });
 
@@ -67,8 +82,19 @@ export function SpendingPage() {
     retry: false,
   });
 
-  const spending = spendingQuery.data;
+  const spendingQuery = isMultiMonth ? aggregateSpendingQuery : singleSpendingQuery;
+  const spending = isMultiMonth ? aggregateSpendingQuery.data : singleSpendingQuery.data;
   const trend = trendQuery.data ?? [];
+
+  const periodLabel = useMemo(() => {
+    if (selectedMonths.length === 1) {
+      return formatYearMonthLabel(selectedMonths[0]);
+    }
+    if (selectedMonths.length === 2) {
+      return `${formatYearMonthLabel(selectedMonths[0])} & ${formatYearMonthLabel(selectedMonths[1])}`;
+    }
+    return `${formatYearMonthLabel(selectedMonths[0])} – ${formatYearMonthLabel(selectedMonths[selectedMonths.length - 1])} (${selectedMonths.length} months)`;
+  }, [selectedMonths]);
 
   const monthlyAllocatedTotal = useMemo(() => {
     if (!spending) {
@@ -156,16 +182,29 @@ export function SpendingPage() {
         <div>
           <h1 className="text-title font-medium text-foreground">Spending</h1>
           <p className="mt-1 text-sm text-secondary-foreground">
-            {formatYearMonthLabel(selectedMonth)} · Need, want, savings, and unclassified breakdown.
+            {periodLabel} · Need, want, savings, and unclassified breakdown.
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <MonthYearPicker
+            mode="multi"
+            values={selectedMonths}
+            onChangeMany={setSelectedMonths}
+          />
           {spending ? (
             <>
               <StatusBadge
                 tone={spending.isPartial ? "warn" : "ok"}
-                label={spending.isPartial ? "Partial month" : "Full month covered"}
+                label={
+                  spending.isPartial
+                    ? isMultiMonth
+                      ? "Partial period"
+                      : "Partial month"
+                    : isMultiMonth
+                      ? "Full period covered"
+                      : "Full month covered"
+                }
               />
               <span className="rounded-full border border-border bg-card px-3 py-1 text-xs text-secondary-foreground tabular-nums">
                 As of{" "}
@@ -210,7 +249,9 @@ export function SpendingPage() {
               <p className="mt-1 text-figure font-medium text-positive tabular-nums">
                 {formatInr(spending.incomeBase)}
               </p>
-              <p className="mt-1 text-xs text-muted-foreground">State: {spending.monthState}</p>
+              <p className="mt-1 text-xs text-muted-foreground">
+                {"monthState" in spending ? `State: ${spending.monthState}` : `${spending.months.length} months combined`}
+              </p>
             </article>
 
             <article className="rounded-lg border border-border bg-card p-4">
@@ -251,7 +292,7 @@ export function SpendingPage() {
           <section className="rounded-lg border border-border bg-card p-5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="text-base font-medium text-foreground">
-                Bucket distribution ({formatYearMonthLabel(spending.month)})
+                Bucket distribution ({periodLabel})
               </h2>
               <div className="flex flex-wrap gap-3 text-xs text-secondary-foreground">
                 {SERIES_META.map((series) => (
@@ -297,7 +338,7 @@ export function SpendingPage() {
               </div>
             ) : (
               <p className="mt-3 text-sm text-muted-foreground">
-                No spending or investment entries posted in {formatYearMonthLabel(spending.month)}.
+                No spending or investment entries posted in {periodLabel}.
                 Use the month selector above or{" "}
                 <Link to="/import" className="text-primary underline">
                   import a statement
@@ -349,7 +390,9 @@ export function SpendingPage() {
           <section className="rounded-lg border border-border bg-card p-5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
-                <h2 className="text-base font-medium text-foreground">6-month trend</h2>
+                <h2 className="text-base font-medium text-foreground">
+                  {trend.length > 6 ? `${trend.length}-month trend` : "6-month trend"}
+                </h2>
                 <p className="mt-0.5 text-xs text-muted-foreground">
                   {trendFrom} to {selectedMonth} · Dashed outline indicates a partial month.
                 </p>

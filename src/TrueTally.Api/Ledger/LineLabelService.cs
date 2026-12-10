@@ -23,11 +23,8 @@ public sealed class LineLabelProblemException(
 }
 
 public sealed record ListLinesQuery(
-    int? AccountId,
-    DateOnly? From,
-    DateOnly? To,
+    StatementLineFilter Filter,
     string LabelState,
-    string? Search,
     string? Cursor,
     int Limit);
 
@@ -82,32 +79,9 @@ public sealed partial class LineLabelService(
 
         await using var db = await dbFactory.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
 
-        IQueryable<StatementLineEntity> linesQuery = db.StatementLines.AsNoTracking();
-
-        if (query.AccountId is int accountId)
-        {
-            linesQuery = linesQuery.Where(l => l.AccountId == accountId);
-        }
-
-        if (query.From is DateOnly fromDate)
-        {
-            linesQuery = linesQuery.Where(l => l.PostingDate >= fromDate);
-        }
-
-        if (query.To is DateOnly toDate)
-        {
-            linesQuery = linesQuery.Where(l => l.PostingDate <= toDate);
-        }
-
-        if (!string.IsNullOrWhiteSpace(query.Search))
-        {
-            var term = query.Search.Trim();
-            linesQuery = linesQuery.Where(l =>
-                l.Description.Contains(term)
-                || (l.CounterpartyName != null && l.CounterpartyName.Contains(term))
-                || (l.CounterpartyVpa != null && l.CounterpartyVpa.Contains(term))
-                || (l.Reference != null && l.Reference.Contains(term)));
-        }
+        IQueryable<StatementLineEntity> linesQuery = StatementLineFilterHelper.ApplyFilters(
+            db.StatementLines.AsNoTracking(),
+            query.Filter);
 
         linesQuery = query.LabelState switch
         {

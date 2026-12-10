@@ -19,6 +19,11 @@ import {
   type RulePreview,
   type UnknownPayeeGroup,
 } from "@/api/client";
+import {
+  serializeSearchClauses,
+  useLedgerFilters,
+} from "@/app/LedgerFilterContext";
+import { LineFilterBar } from "@/features/lines/LineFilterBar";
 import { LinesPage } from "@/features/lines/LinesPage";
 import { TransfersPanel } from "@/features/transfers/TransfersPanel";
 import { formatDateOnly } from "@/lib/dates";
@@ -79,10 +84,17 @@ function categoriesForKind(categories: Category[], kind: DefaultEntryKind): Cate
 
 export function ReviewPage({ initialTab = "unknown" }: { initialTab?: ReviewTab }) {
   const queryClient = useQueryClient();
+  const {
+    filters,
+    setAccountIds,
+    setFrom,
+    setTo,
+    setDirection,
+    setSearchClauses,
+    resetSharedFilters,
+  } = useLedgerFilters();
 
   const [activeTab, setActiveTab] = useState<ReviewTab>(initialTab);
-  const [fromFilter, setFromFilter] = useState("");
-  const [toFilter, setToFilter] = useState("");
 
   // Rule creator state (inline on an UnknownPayeeGroup or standalone in Rules tab)
   const [editingGroupKey, setEditingGroupKey] = useState<string | null>(null);
@@ -108,13 +120,25 @@ export function ReviewPage({ initialTab = "unknown" }: { initialTab?: ReviewTab 
   const [feedback, setFeedback] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
 
+  const serializedSearchClauses = useMemo(
+    () => serializeSearchClauses(filters.searchClauses),
+    [filters.searchClauses],
+  );
+
+  const unknownQueryParams = useMemo(
+    () => ({
+      accountIds: filters.accountIds.length > 0 ? filters.accountIds.join(",") : undefined,
+      from: filters.from || undefined,
+      to: filters.to || undefined,
+      direction: filters.direction !== "any" ? filters.direction : undefined,
+      searchClauses: serializedSearchClauses,
+    }),
+    [filters.accountIds, filters.from, filters.to, filters.direction, serializedSearchClauses],
+  );
+
   const unknownQuery = useQuery({
-    queryKey: ["unknown-payees", fromFilter, toFilter],
-    queryFn: () =>
-      fetchUnknownPayees({
-        from: fromFilter || undefined,
-        to: toFilter || undefined,
-      }),
+    queryKey: ["unknown-payees", unknownQueryParams],
+    queryFn: () => fetchUnknownPayees(unknownQueryParams),
     retry: false,
   });
 
@@ -798,32 +822,21 @@ export function ReviewPage({ initialTab = "unknown" }: { initialTab?: ReviewTab 
 
       {activeTab === "unknown" ? (
         <div className="flex flex-col gap-4">
-          <div className="flex flex-wrap items-end gap-3 rounded-xl border border-border bg-card p-4">
-            <div>
-              <label htmlFor="unknown-from" className="block text-xs font-medium text-secondary-foreground">
-                From
-              </label>
-              <input
-                id="unknown-from"
-                type="date"
-                value={fromFilter}
-                onChange={(e) => setFromFilter(e.target.value)}
-                className="mt-1 rounded-md border border-border bg-background px-3 py-1.5 text-sm text-foreground"
-              />
-            </div>
-            <div>
-              <label htmlFor="unknown-to" className="block text-xs font-medium text-secondary-foreground">
-                To
-              </label>
-              <input
-                id="unknown-to"
-                type="date"
-                value={toFilter}
-                onChange={(e) => setToFilter(e.target.value)}
-                className="mt-1 rounded-md border border-border bg-background px-3 py-1.5 text-sm text-foreground"
-              />
-            </div>
-          </div>
+          <LineFilterBar
+            ariaLabel="Filter unknown payees"
+            accounts={visibleAccounts}
+            accountIds={filters.accountIds}
+            onAccountIdsChange={setAccountIds}
+            from={filters.from}
+            onFromChange={setFrom}
+            to={filters.to}
+            onToChange={setTo}
+            direction={filters.direction}
+            onDirectionChange={setDirection}
+            searchClauses={filters.searchClauses}
+            onSearchClausesChange={setSearchClauses}
+            onReset={resetSharedFilters}
+          />
 
           {unknownQuery.isLoading ? (
             <p className="text-sm text-muted-foreground">Grouping unlabelled payees...</p>

@@ -171,6 +171,20 @@ public sealed class SpendingAnalyticsTests
         trend[1].Savings.ShouldBe("5000.00");
         trend[1].Unclassified.ShouldBe("4000.00");
 
+        // Aggregate endpoint combines October + November into one combined summary.
+        var combined = await harness.Client.GetFromJsonAsync<PeriodSpendingDto>(
+            "/api/analytics/spending/aggregate?months=2026-10,2026-11");
+        combined.ShouldNotBeNull();
+        combined.Months.ShouldBe(["2026-10", "2026-11"]);
+        combined.IsPartial.ShouldBeTrue();
+        combined.AsOf.ShouldBe("2026-11-15");
+        combined.ByBucket.Need.ShouldBe("13000.00");
+        combined.ByBucket.Want.ShouldBe("6500.00");
+        combined.ByBucket.Savings.ShouldBe("5000.00");
+        combined.ByBucket.Unclassified.ShouldBe("4000.00");
+        combined.Total.ShouldBe("23500.00");
+        combined.IncomeBase.ShouldBe("50000.00");
+
         LogScan.AssertClean(harness.LogSink);
     }
 

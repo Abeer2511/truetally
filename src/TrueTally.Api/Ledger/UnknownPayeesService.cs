@@ -21,24 +21,16 @@ public sealed record UnknownPayeeGroupDto(
 public sealed class UnknownPayeesService(IDbContextFactory<TrueTallyDbContext> dbFactory)
 {
     public async Task<IReadOnlyList<UnknownPayeeGroupDto>> ListUnknownPayeesAsync(
-        DateOnly? from,
-        DateOnly? to,
+        StatementLineFilter filter,
         CancellationToken cancellationToken)
     {
         await using var db = await dbFactory.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
 
         var ctx = await EffectiveClassificationResolver.LoadContextAsync(db, cancellationToken).ConfigureAwait(false);
 
-        var linesQuery = db.StatementLines.AsNoTracking();
-        if (from is DateOnly fromDate)
-        {
-            linesQuery = linesQuery.Where(l => l.PostingDate >= fromDate);
-        }
-
-        if (to is DateOnly toDate)
-        {
-            linesQuery = linesQuery.Where(l => l.PostingDate <= toDate);
-        }
+        var linesQuery = StatementLineFilterHelper.ApplyFilters(
+            db.StatementLines.AsNoTracking(),
+            filter);
 
         var candidateLines = await linesQuery
             .Where(l => !db.Labels.Any(lb =>

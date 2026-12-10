@@ -16,20 +16,18 @@ public static class LineEndpoints
     {
         endpoints.MapGet("/api/lines", async (
             int? accountId,
+            string? accountIds,
             string? from,
             string? to,
+            string? direction,
             string? labelState,
             string? search,
+            string? searchClauses,
             string? cursor,
             int? limit,
             LineLabelService service,
             CancellationToken cancellationToken) =>
         {
-            if (accountId is <= 0)
-            {
-                return TrueTallyProblem.Result(StatusCodes.Status400BadRequest, "validation_failed", "Validation failed", "accountId must be positive.");
-            }
-
             if (!TryParseOptionalDate(from, out var fromDate))
             {
                 return TrueTallyProblem.Result(StatusCodes.Status400BadRequest, "validation_failed", "Validation failed", "from must be yyyy-MM-dd.");
@@ -46,11 +44,6 @@ public static class LineEndpoints
                 return TrueTallyProblem.Result(StatusCodes.Status400BadRequest, "validation_failed", "Validation failed", "Invalid labelState.");
             }
 
-            if (search is { Length: > 100 })
-            {
-                return TrueTallyProblem.Result(StatusCodes.Status400BadRequest, "validation_failed", "Validation failed", "search cannot exceed 100 characters.");
-            }
-
             var effectiveLimit = limit ?? 100;
             if (effectiveLimit is < 1 or > 500)
             {
@@ -59,8 +52,15 @@ public static class LineEndpoints
 
             try
             {
+                var filter = new StatementLineFilter(
+                    AccountIds: StatementLineFilterHelper.ParseAccountIds(accountId, accountIds),
+                    From: fromDate,
+                    To: toDate,
+                    Direction: StatementLineFilterHelper.ParseDirection(direction),
+                    SearchClauses: StatementLineFilterHelper.ParseSearchClauses(search, searchClauses));
+
                 var result = await service.ListLinesAsync(
-                    new ListLinesQuery(accountId, fromDate, toDate, effectiveLabelState, search, cursor, effectiveLimit),
+                    new ListLinesQuery(filter, effectiveLabelState, cursor, effectiveLimit),
                     cancellationToken).ConfigureAwait(false);
                 return Results.Ok(result);
             }
@@ -163,8 +163,12 @@ public static class LineEndpoints
         });
 
         endpoints.MapGet("/api/review/unknown-payees", async (
+            string? accountIds,
             string? from,
             string? to,
+            string? direction,
+            string? search,
+            string? searchClauses,
             UnknownPayeesService service,
             CancellationToken cancellationToken) =>
         {
@@ -173,9 +177,23 @@ public static class LineEndpoints
                 return TrueTallyProblem.Result(StatusCodes.Status400BadRequest, "validation_failed", "Validation failed", "from and to must be yyyy-MM-dd.");
             }
 
-            var groups = await service.ListUnknownPayeesAsync(fromDate, toDate, cancellationToken)
-                .ConfigureAwait(false);
-            return Results.Ok(groups);
+            try
+            {
+                var filter = new StatementLineFilter(
+                    AccountIds: StatementLineFilterHelper.ParseAccountIds(null, accountIds),
+                    From: fromDate,
+                    To: toDate,
+                    Direction: StatementLineFilterHelper.ParseDirection(direction),
+                    SearchClauses: StatementLineFilterHelper.ParseSearchClauses(search, searchClauses));
+
+                var groups = await service.ListUnknownPayeesAsync(filter, cancellationToken)
+                    .ConfigureAwait(false);
+                return Results.Ok(groups);
+            }
+            catch (LineLabelProblemException ex)
+            {
+                return ToProblemResult(ex);
+            }
         });
 
         return endpoints;

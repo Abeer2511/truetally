@@ -13,6 +13,7 @@ import { SpendingPage } from "@/features/spending/SpendingPage";
 import { TransfersPanel } from "@/features/transfers/TransfersPanel";
 import { Button } from "@/ui/button";
 import { AppShell } from "./AppShell";
+import { LedgerFilterProvider } from "./LedgerFilterContext";
 import { MonthProvider } from "./MonthContext";
 
 export function createAppQueryClient() {
@@ -65,21 +66,23 @@ function SessionGate() {
 
   return (
     <MonthProvider>
-      <Routes>
-        <Route element={<AppShell />}>
-          <Route path="/" element={<SpendingPage />} />
-          <Route path="/spending" element={<SpendingPage />} />
-          <Route path="/import" element={<ImportPage />} />
-          <Route path="/review" element={<ReviewPage />} />
-          <Route path="/transfers" element={<TransfersPanel />} />
-          <Route path="/lines" element={<LinesPage />} />
-          <Route path="/ledger" element={<LedgerPage />} />
-          <Route path="/accounts" element={<AccountsPage />} />
-          <Route path="/months" element={<MonthsPage />} />
-          <Route path="/health" element={<HealthPage />} />
-          <Route path="*" element={<Navigate to="/" replace />} />
-        </Route>
-      </Routes>
+      <LedgerFilterProvider>
+        <Routes>
+          <Route element={<AppShell />}>
+            <Route path="/" element={<SpendingPage />} />
+            <Route path="/spending" element={<SpendingPage />} />
+            <Route path="/import" element={<ImportPage />} />
+            <Route path="/review" element={<ReviewPage />} />
+            <Route path="/transfers" element={<TransfersPanel />} />
+            <Route path="/lines" element={<LinesPage />} />
+            <Route path="/ledger" element={<LedgerPage />} />
+            <Route path="/accounts" element={<AccountsPage />} />
+            <Route path="/months" element={<MonthsPage />} />
+            <Route path="/health" element={<HealthPage />} />
+            <Route path="*" element={<Navigate to="/" replace />} />
+          </Route>
+        </Routes>
+      </LedgerFilterProvider>
     </MonthProvider>
   );
 }

@@ -253,13 +253,27 @@ export function ImportPage() {
       ? parseRejectDetail(selectedDoc.rejectDetail, selectedDoc.rejectCode)
       : null;
 
+  const lastImportedDoc = documents.find((d) => d.status === "committed") ?? documents[0];
+
   return (
     <div className="tt-reveal flex flex-col gap-6">
-      <header>
-        <h1 className="text-title font-medium text-foreground">Import statements</h1>
-        <p className="mt-1 text-sm text-secondary-foreground">
-          Upload unlocked bank PDFs or exports, review extracted sections and duplicate matches, then commit or undo.
-        </p>
+      <header className="flex flex-wrap items-start justify-between gap-4">
+        <div>
+          <h1 className="text-title font-medium text-foreground">Import statements</h1>
+          <p className="mt-1 text-sm text-secondary-foreground">
+            Upload unlocked bank PDFs or exports, review extracted sections and duplicate matches, then commit or undo.
+          </p>
+        </div>
+        <div className="rounded-lg border border-border bg-card px-3 py-2 text-xs text-secondary-foreground">
+          <span className="text-muted-foreground">Last import: </span>
+          <span className="font-medium text-foreground tabular-nums">
+            {documentsQuery.isLoading
+              ? "Checking..."
+              : lastImportedDoc
+                ? formatTimestamp(lastImportedDoc.receivedAt)
+                : "None yet"}
+          </span>
+        </div>
       </header>
 
       <section

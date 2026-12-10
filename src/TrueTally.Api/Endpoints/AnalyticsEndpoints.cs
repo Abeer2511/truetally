@@ -23,6 +23,23 @@ public static class AnalyticsEndpoints
             }
         });
 
+        endpoints.MapGet("/api/analytics/spending/aggregate", async (
+            string? months,
+            SpendingAnalyticsService service,
+            CancellationToken cancellationToken) =>
+        {
+            try
+            {
+                var result = await service.GetAggregateSpendingAsync(months ?? string.Empty, cancellationToken)
+                    .ConfigureAwait(false);
+                return Results.Ok(result);
+            }
+            catch (LineLabelProblemException ex)
+            {
+                return LineEndpoints.ToProblemResult(ex);
+            }
+        });
+
         endpoints.MapGet("/api/analytics/spending/trend", async (
             string? from,
             string? to,

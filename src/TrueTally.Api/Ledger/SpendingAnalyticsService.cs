@@ -38,6 +38,17 @@ public sealed record MonthlySpendingDto(
     [property: JsonPropertyName("unlabelled")] UnlabelledSpendDto Unlabelled,
     [property: JsonPropertyName("cashShare")] double CashShare);
 
+public sealed record PeriodSpendingDto(
+    [property: JsonPropertyName("months")] IReadOnlyList<string> Months,
+    [property: JsonPropertyName("isPartial")] bool IsPartial,
+    [property: JsonPropertyName("asOf")] string? AsOf,
+    [property: JsonPropertyName("total")] string Total,
+    [property: JsonPropertyName("incomeBase")] string IncomeBase,
+    [property: JsonPropertyName("byBucket")] BucketTotalsDto ByBucket,
+    [property: JsonPropertyName("byCategory")] IReadOnlyList<CategorySpendDto> ByCategory,
+    [property: JsonPropertyName("unlabelled")] UnlabelledSpendDto Unlabelled,
+    [property: JsonPropertyName("cashShare")] double CashShare);
+
 public sealed record SpendingTrendPointDto(
     [property: JsonPropertyName("need")] string Need,
     [property: JsonPropertyName("want")] string Want,
@@ -67,6 +78,117 @@ public sealed partial class SpendingAnalyticsService(IDbContextFactory<TrueTally
         var (year, month) = ParseYearMonth(yearMonth, "month");
         var list = await ComputeMonthsAsync(year, month, year, month, cancellationToken).ConfigureAwait(false);
         return list[0];
+    }
+
+    public async Task<PeriodSpendingDto> GetAggregateSpendingAsync(
+        string monthsCsv,
+        CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(monthsCsv))
+        {
+            throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "'months' query parameter is required.");
+        }
+
+        var parsedMonths = new SortedSet<(int Year, int Month)>();
+        foreach (var raw in monthsCsv.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            parsedMonths.Add(ParseYearMonth(raw, "months"));
+        }
+
+        if (parsedMonths.Count == 0 || parsedMonths.Count > MaxTrendMonths)
+        {
+            throw new LineLabelProblemException(400, "validation_failed", "Validation failed", $"'months' must contain between 1 and {MaxTrendMonths} YYYY-MM values.");
+        }
+
+        var ordered = parsedMonths.ToList();
+        var (minYear, minMonth) = ordered[0];
+        var (maxYear, maxMonth) = ordered[^1];
+        var rangeStart = new DateOnly(minYear, minMonth, 1);
+        var rangeEnd = new DateOnly(maxYear, maxMonth, DateTime.DaysInMonth(maxYear, maxMonth));
+
+        await using var db = await dbFactory.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
+
+        var accountsById = await db.Accounts
+            .AsNoTracking()
+            .ToDictionaryAsync(static a => a.Id, cancellationToken)
+            .ConfigureAwait(false);
+
+        var categoriesById = await db.Categories
+            .AsNoTracking()
+            .ToDictionaryAsync(static c => c.Id, cancellationToken)
+            .ConfigureAwait(false);
+
+        var periods = await db.StatementPeriods
+            .AsNoTracking()
+            .Where(p => p.PeriodStart <= rangeEnd)
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false);
+
+        var exemptions = (await db.CoverageExemptions
+                .AsNoTracking()
+                .ToListAsync(cancellationToken)
+                .ConfigureAwait(false))
+            .Select(static e => (e.AccountId, e.YearMonth))
+            .ToHashSet();
+
+        var monthSet = parsedMonths.ToHashSet();
+        var entries = (await db.Entries
+                .AsNoTracking()
+                .Where(e => e.Posted && e.EntryDate >= rangeStart && e.EntryDate <= rangeEnd)
+                .ToListAsync(cancellationToken)
+                .ConfigureAwait(false))
+            .Where(e => monthSet.Contains((e.EntryDate.Year, e.EntryDate.Month)))
+            .ToList();
+
+        var entryIds = entries.Select(static e => e.Id).ToList();
+        var postingsByEntryId = entryIds.Count == 0
+            ? new Dictionary<long, List<PostingEntity>>()
+            : (await db.Postings
+                    .AsNoTracking()
+                    .Where(p => entryIds.Contains(p.EntryId))
+                    .ToListAsync(cancellationToken)
+                    .ConfigureAwait(false))
+                .GroupBy(static p => p.EntryId)
+                .ToDictionary(static g => g.Key, static g => g.ToList());
+
+        var summary = SummarizeEntries(entries, postingsByEntryId, accountsById, categoriesById);
+
+        var anyPartial = false;
+        var anyMissingCoverage = false;
+        DateOnly? latestAsOf = null;
+        var monthLabels = new List<string>(ordered.Count);
+
+        foreach (var (y, m) in ordered)
+        {
+            var label = $"{y:D4}-{m:D2}";
+            monthLabels.Add(label);
+            var monthEnd = new DateOnly(y, m, DateTime.DaysInMonth(y, m));
+            var (partial, asOf) = ComputeCoverage(label, monthEnd, accountsById.Values, periods, exemptions);
+            if (partial)
+            {
+                anyPartial = true;
+            }
+
+            if (asOf is null)
+            {
+                anyMissingCoverage = true;
+            }
+            else if (latestAsOf is null || asOf.Value > latestAsOf.Value)
+            {
+                latestAsOf = asOf.Value;
+            }
+        }
+
+        return new PeriodSpendingDto(
+            Months: monthLabels,
+            IsPartial: anyPartial,
+            AsOf: anyMissingCoverage ? null : latestAsOf?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+            Total: summary.Total,
+            IncomeBase: summary.IncomeBase,
+            ByBucket: summary.ByBucket,
+            ByCategory: summary.ByCategory,
+            Unlabelled: summary.Unlabelled,
+            CashShare: summary.CashShare);
     }
 
     public async Task<IReadOnlyList<SpendingTrendPointDto>> GetSpendingTrendAsync(
@@ -192,6 +314,14 @@ public sealed partial class SpendingAnalyticsService(IDbContextFactory<TrueTally
         return result;
     }
 
+    private sealed record EntrySummary(
+        string Total,
+        string IncomeBase,
+        BucketTotalsDto ByBucket,
+        IReadOnlyList<CategorySpendDto> ByCategory,
+        UnlabelledSpendDto Unlabelled,
+        double CashShare);
+
     private static MonthlySpendingDto BuildMonthlySpending(
         int year,
         int month,
@@ -203,12 +333,31 @@ public sealed partial class SpendingAnalyticsService(IDbContextFactory<TrueTally
         IReadOnlyList<StatementPeriodEntity> allPeriods,
         HashSet<(int AccountId, string YearMonth)> exemptions)
     {
-        var monthStart = new DateOnly(year, month, 1);
         var monthEnd = new DateOnly(year, month, DateTime.DaysInMonth(year, month));
         var monthLabel = $"{year:D4}-{month:D2}";
 
         var (isPartial, asOfDate) = ComputeCoverage(monthLabel, monthEnd, accountsById.Values, allPeriods, exemptions);
+        var summary = SummarizeEntries(entries, postingsByEntryId, accountsById, categoriesById);
 
+        return new MonthlySpendingDto(
+            Month: monthLabel,
+            MonthState: monthState,
+            IsPartial: isPartial,
+            AsOf: asOfDate?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+            Total: summary.Total,
+            IncomeBase: summary.IncomeBase,
+            ByBucket: summary.ByBucket,
+            ByCategory: summary.ByCategory,
+            Unlabelled: summary.Unlabelled,
+            CashShare: summary.CashShare);
+    }
+
+    private static EntrySummary SummarizeEntries(
+        IReadOnlyList<EntryEntity> entries,
+        IReadOnlyDictionary<long, List<PostingEntity>> postingsByEntryId,
+        IReadOnlyDictionary<int, AccountEntity> accountsById,
+        IReadOnlyDictionary<int, CategoryEntity> categoriesById)
+    {
         var needTotal = 0.00m;
         var wantTotal = 0.00m;
         var savingsTotal = 0.00m;
@@ -319,11 +468,7 @@ public sealed partial class SpendingAnalyticsService(IDbContextFactory<TrueTally
                 Count: kvp.Value.Count))
             .ToList();
 
-        return new MonthlySpendingDto(
-            Month: monthLabel,
-            MonthState: monthState,
-            IsPartial: isPartial,
-            AsOf: asOfDate?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+        return new EntrySummary(
             Total: Money.FromDecimal(totalSpend).ToApiString(),
             IncomeBase: Money.FromDecimal(incomeBase).ToApiString(),
             ByBucket: new BucketTotalsDto(

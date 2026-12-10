@@ -442,12 +442,17 @@ paths:
       operationId: listLines
       parameters:
         - { name: accountId, in: query, schema: { type: integer } }
+        - { name: accountIds, in: query, schema: { type: string, maxLength: 500 }, description: Comma-separated account IDs }
         - { name: from, in: query, schema: { type: string, format: date } }
         - { name: to, in: query, schema: { type: string, format: date } }
+        - name: direction
+          in: query
+          schema: { type: string, enum: [any, D, C], default: any }
         - name: labelState
           in: query
           schema: { type: string, enum: [any, unlabelled, ruled, manual, decide_later], default: any }
-        - { name: search, in: query, schema: { type: string, maxLength: 100 } }
+        - { name: search, in: query, schema: { type: string, maxLength: 500 } }
+        - { name: searchClauses, in: query, schema: { type: string, maxLength: 2000 }, description: 'JSON array of { term, join? } clauses chained with and/or' }
         - { name: cursor, in: query, schema: { type: string } }
         - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 500, default: 100 } }
       responses:
@@ -532,8 +537,14 @@ paths:
       operationId: listUnknownPayees
       description: Unlabelled lines grouped by a suggested key (VPA prefix, name prefix, mandate reference), largest total first.
       parameters:
+        - { name: accountIds, in: query, schema: { type: string, maxLength: 500 }, description: Comma-separated account IDs }
         - { name: from, in: query, schema: { type: string, format: date } }
         - { name: to, in: query, schema: { type: string, format: date } }
+        - name: direction
+          in: query
+          schema: { type: string, enum: [any, D, C], default: any }
+        - { name: search, in: query, schema: { type: string, maxLength: 500 } }
+        - { name: searchClauses, in: query, schema: { type: string, maxLength: 2000 }, description: 'JSON array of { term, join? } clauses chained with and/or' }
       responses:
         '200':
           description: Groups
@@ -934,6 +945,20 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/MonthlySpending' }
+        '401': { $ref: '#/components/responses/Problem' }
+  /api/analytics/spending/aggregate:
+    get:
+      tags: [analytics]
+      operationId: getAggregateSpending
+      parameters:
+        - { name: months, in: query, required: true, schema: { type: string, maxLength: 1000 }, description: Comma-separated YYYY-MM list }
+      responses:
+        '200':
+          description: Combined spending across one or more selected months
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PeriodSpending' }
+        '400': { $ref: '#/components/responses/Problem' }
         '401': { $ref: '#/components/responses/Problem' }
   /api/analytics/spending/trend:
     get:
@@ -1661,6 +1686,37 @@ components:
         monthState: { type: string, enum: [open, closed, changed_after_close] }
         isPartial: { type: boolean, description: Some spending account is not covered to month end }
         asOf: { type: [string, 'null'], format: date, description: Earliest coverage date among spending accounts }
+        total: { $ref: '#/components/schemas/Money' }
+        incomeBase: { $ref: '#/components/schemas/Money' }
+        byBucket: { $ref: '#/components/schemas/BucketTotals' }
+        byCategory:
+          type: array
+          items:
+            type: object
+            required: [categoryId, name, bucket, amount, count]
+            properties:
+              categoryId: { type: integer }
+              name: { type: string }
+              bucket: { $ref: '#/components/schemas/Bucket' }
+              amount: { $ref: '#/components/schemas/Money' }
+              count: { type: integer }
+        unlabelled:
+          type: object
+          required: [amount, share, count]
+          properties:
+            amount: { $ref: '#/components/schemas/Money' }
+            share: { type: number, minimum: 0, maximum: 1 }
+            count: { type: integer }
+        cashShare: { type: number, minimum: 0, maximum: 1, description: '"Cash, not itemised" / total spend (D-058)' }
+    PeriodSpending:
+      type: object
+      required: [months, isPartial, asOf, total, incomeBase, byBucket, byCategory, unlabelled, cashShare]
+      properties:
+        months:
+          type: array
+          items: { $ref: '#/components/schemas/YearMonth' }
+        isPartial: { type: boolean, description: At least one selected month has partial coverage }
+        asOf: { type: [string, 'null'], format: date, description: Earliest coverage date among spending accounts within selected period }
         total: { $ref: '#/components/schemas/Money' }
         incomeBase: { $ref: '#/components/schemas/Money' }
         byBucket: { $ref: '#/components/schemas/BucketTotals' }

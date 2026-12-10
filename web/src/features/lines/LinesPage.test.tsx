@@ -230,5 +230,25 @@ describe("LinesPage", () => {
     const unlabelButtons = screen.getAllByRole("button", { name: "Unlabel" });
     fireEvent.click(unlabelButtons[0]);
     expect(await screen.findByText(/Cleared manual label/)).toBeInTheDocument();
+
+    // Multi-account, polarity, and chained && / || search filters update query params.
+    fireEvent.click(screen.getByRole("button", { name: "Filter accounts" }));
+    fireEvent.click(screen.getByLabelText("SBI Savings"));
+    fireEvent.change(screen.getByLabelText("Polarity"), { target: { value: "D" } });
+    fireEvent.change(screen.getByLabelText("Search narration or VPA"), { target: { value: "MART" } });
+    fireEvent.click(screen.getByRole("button", { name: "Add contains term" }));
+    fireEvent.change(screen.getByLabelText("Chain operator 1"), { target: { value: "or" } });
+    fireEvent.change(screen.getByLabelText("Search term 2"), { target: { value: "CAFE" } });
+
+    await waitFor(() => {
+      const lineUrls = fetchMock.mock.calls
+        .map(([u]) => (typeof u === "string" ? u : u instanceof Request ? u.url : String(u)))
+        .filter((u) => u.includes("/api/lines?"));
+      const lastUrl = decodeURIComponent(lineUrls[lineUrls.length - 1] ?? "");
+      expect(lastUrl).toContain("accountIds=10");
+      expect(lastUrl).toContain("direction=D");
+      expect(lastUrl).toContain('"term":"MART"');
+      expect(lastUrl).toContain('"term":"CAFE","join":"or"');
+    });
   });
 });

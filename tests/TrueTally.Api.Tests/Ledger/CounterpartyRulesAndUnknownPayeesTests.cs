@@ -303,6 +303,86 @@ public sealed class CounterpartyRulesAndUnknownPayeesTests
         preview.Sample.Count.ShouldBe(25);
     }
 
+    [Fact]
+    public async Task Lines_and_unknown_payees_support_multi_account_polarity_and_chained_search_clauses()
+    {
+        await using var dbOwner = new TemporaryLocalDbDatabase();
+        await dbOwner.InitializeAsync();
+
+        await using var harness = await ApiTestHostHarness.StartAsync(connectionString: dbOwner.ConnectionString);
+        await harness.UnlockAsync();
+
+        var acc1 = await CreateAccountAsync(harness.Client, "SBI One", AccountKinds.Savings, Institutions.Sbi, "8801");
+        var acc2 = await CreateAccountAsync(harness.Client, "SBI Two", AccountKinds.Savings, Institutions.Sbi, "8802");
+        var acc3 = await CreateAccountAsync(harness.Client, "SBI Three", AccountKinds.Savings, Institutions.Sbi, "8803");
+
+        await UploadParseAndCommitAsync(
+            harness,
+            DocumentEndpointsTests.BuildSyntheticSbiPdf(
+                maskedAccount: "XXXXXXX8801",
+                opening: 10000.00m,
+                rows:
+                [
+                    ("05-11-26", "UPI/DR/100000000201/NETFLIX/ICIC/netflix@icici/Monthly", "-", 0m, 499.00m, 9501.00m),
+                    ("06-11-26", "UPI/CR/100000000202/NETFLIX/ICIC/netflix@icici/Refund", "-", 499.00m, 0m, 10000.00m),
+                ],
+                closingDate: "30-11-26",
+                closing: 10000.00m),
+            "acc1.pdf",
+            acc1);
+
+        await UploadParseAndCommitAsync(
+            harness,
+            DocumentEndpointsTests.BuildSyntheticSbiPdf(
+                maskedAccount: "XXXXXXX8802",
+                opening: 10000.00m,
+                rows:
+                [
+                    ("07-11-26", "UPI/DR/100000000203/SPOTIFY/ICIC/spotify@icici/Music", "-", 0m, 199.00m, 9801.00m),
+                    ("08-11-26", "UPI/DR/100000000204/ZOMATO/ICIC/zomato@icici/Dinner", "-", 0m, 350.00m, 9451.00m),
+                ],
+                closingDate: "30-11-26",
+                closing: 9451.00m),
+            "acc2.pdf",
+            acc2);
+
+        await UploadParseAndCommitAsync(
+            harness,
+            DocumentEndpointsTests.BuildSyntheticSbiPdf(
+                maskedAccount: "XXXXXXX8803",
+                opening: 10000.00m,
+                rows:
+                [
+                    ("09-11-26", "UPI/DR/100000000205/NETFLIX/ICIC/netflix@icici/Monthly", "-", 0m, 499.00m, 9501.00m),
+                ],
+                closingDate: "30-11-26",
+                closing: 9501.00m),
+            "acc3.pdf",
+            acc3);
+
+        // Chained search: (NETFLIX && Monthly) || SPOTIFY, filtered to acc1 + acc2 and debit polarity.
+        var clausesJson = Uri.EscapeDataString(JsonSerializer.Serialize(new object[]
+        {
+            new { term = "NETFLIX" },
+            new { term = "Monthly", join = "and" },
+            new { term = "SPOTIFY", join = "or" },
+        }));
+
+        var linesResp = await harness.Client.GetFromJsonAsync<PagedResultDto<LineDto>>(
+            $"/api/lines?accountIds={acc1},{acc2}&direction=D&searchClauses={clausesJson}");
+        linesResp.ShouldNotBeNull();
+        linesResp.Items.Count.ShouldBe(2);
+        linesResp.Items.Select(static l => l.AccountId).Order().ShouldBe([acc1, acc2]);
+        linesResp.Items.ShouldAllBe(static l => l.Direction == "D");
+
+        // Same filters on unknown-payees: excludes acc3, excludes CR refund, excludes ZOMATO.
+        var groups = await harness.Client.GetFromJsonAsync<List<UnknownPayeeGroupDto>>(
+            $"/api/review/unknown-payees?accountIds={acc1},{acc2}&direction=D&searchClauses={clausesJson}");
+        groups.ShouldNotBeNull();
+        groups.Count.ShouldBe(2);
+        groups.Select(static g => g.Pattern).Order().ShouldBe(["netflix@", "spotify@"]);
+    }
+
     private static async Task<int> CreateAccountAsync(
         HttpClient client,
         string name,

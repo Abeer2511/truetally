@@ -729,6 +729,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/analytics/spending/aggregate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["getAggregateSpending"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/analytics/spending/trend": {
         parameters: {
             query?: never;
@@ -1305,6 +1321,33 @@ export interface components {
             /**
              * Format: date
              * @description Earliest coverage date among spending accounts
+             */
+            asOf: string | null;
+            total: components["schemas"]["Money"];
+            incomeBase: components["schemas"]["Money"];
+            byBucket: components["schemas"]["BucketTotals"];
+            byCategory: {
+                categoryId: number;
+                name: string;
+                bucket: components["schemas"]["Bucket"];
+                amount: components["schemas"]["Money"];
+                count: number;
+            }[];
+            unlabelled: {
+                amount: components["schemas"]["Money"];
+                share: number;
+                count: number;
+            };
+            /** @description "Cash, not itemised" / total spend (D-058) */
+            cashShare: number;
+        };
+        PeriodSpending: {
+            months: components["schemas"]["YearMonth"][];
+            /** @description At least one selected month has partial coverage */
+            isPartial: boolean;
+            /**
+             * Format: date
+             * @description Earliest coverage date among spending accounts within selected period
              */
             asOf: string | null;
             total: components["schemas"]["Money"];
@@ -1995,10 +2038,15 @@ export interface operations {
         parameters: {
             query?: {
                 accountId?: number;
+                /** @description Comma-separated account IDs */
+                accountIds?: string;
                 from?: string;
                 to?: string;
+                direction?: "any" | "D" | "C";
                 labelState?: "any" | "unlabelled" | "ruled" | "manual" | "decide_later";
                 search?: string;
+                /** @description JSON array of { term, join? } clauses chained with and/or */
+                searchClauses?: string;
                 cursor?: string;
                 limit?: number;
             };
@@ -2112,8 +2160,14 @@ export interface operations {
     listUnknownPayees: {
         parameters: {
             query?: {
+                /** @description Comma-separated account IDs */
+                accountIds?: string;
                 from?: string;
                 to?: string;
+                direction?: "any" | "D" | "C";
+                search?: string;
+                /** @description JSON array of { term, join? } clauses chained with and/or */
+                searchClauses?: string;
             };
             header?: never;
             path?: never;
@@ -2732,6 +2786,31 @@ export interface operations {
                     "application/json": components["schemas"]["MonthlySpending"];
                 };
             };
+            401: components["responses"]["Problem"];
+        };
+    };
+    getAggregateSpending: {
+        parameters: {
+            query: {
+                /** @description Comma-separated YYYY-MM list */
+                months: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Combined spending across one or more selected months */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PeriodSpending"];
+                };
+            };
+            400: components["responses"]["Problem"];
             401: components["responses"]["Problem"];
         };
     };

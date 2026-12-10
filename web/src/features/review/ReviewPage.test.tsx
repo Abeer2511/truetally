@@ -3,6 +3,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { describe, expect, it, vi } from "vitest";
 import { createAppQueryClient } from "@/app/App";
+import { LedgerFilterProvider } from "@/app/LedgerFilterContext";
 import { ReviewPage } from "./ReviewPage";
 
 function jsonResponse(body: unknown, status = 200): Response {
@@ -504,5 +505,108 @@ describe("ReviewPage", () => {
     expect(await screen.findByText("All lines labelled")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Save rule" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Close rule" })).toHaveAttribute("data-variant", "outline");
+  });
+
+  it("persists from/to dates across Review views and sends multi-account, polarity, and chained search on unknown payees", async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input instanceof Request ? input.url : String(input);
+      const method = (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase();
+
+      if (url.includes("/api/review/unknown-payees") && method === "GET") {
+        return jsonResponse([]);
+      }
+      if (url.endsWith("/api/counterparties") && method === "GET") {
+        return jsonResponse([]);
+      }
+      if (url.endsWith("/api/counterparty-rules") && method === "GET") {
+        return jsonResponse([]);
+      }
+      if (url.includes("/api/categories") && method === "GET") {
+        return jsonResponse([]);
+      }
+      if (url.includes("/api/accounts") && method === "GET") {
+        return jsonResponse([
+          {
+            id: 10,
+            kind: "savings",
+            name: "SBI Main",
+            institution: "sbi",
+            maskedIdentifier: "5951",
+            currency: "INR",
+            openingDate: "2026-04-01",
+            openingBalance: "10000.00",
+            balance: "10000.00",
+            balanceAsOf: "2026-11-27",
+            isSpendingAccount: true,
+            statementDueDay: null,
+            coveredTo: "2026-11-30",
+            archived: false,
+          },
+          {
+            id: 11,
+            kind: "savings",
+            name: "AXIS",
+            institution: "axis",
+            maskedIdentifier: "1234",
+            currency: "INR",
+            openingDate: "2026-04-01",
+            openingBalance: "10000.00",
+            balance: "10000.00",
+            balanceAsOf: "2026-11-27",
+            isSpendingAccount: true,
+            statementDueDay: null,
+            coveredTo: "2026-11-30",
+            archived: false,
+          },
+        ]);
+      }
+      if (url.includes("/api/lines") && method === "GET") {
+        return jsonResponse({ items: [], nextCursor: null });
+      }
+
+      throw new Error(`Unexpected request: ${method} ${url}`);
+    });
+
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(
+      <QueryClientProvider client={createAppQueryClient()}>
+        <MemoryRouter>
+          <LedgerFilterProvider>
+            <ReviewPage />
+          </LedgerFilterProvider>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByLabelText("Filter unknown payees")).toBeInTheDocument();
+
+    // Set From/To dates, multi-account, polarity, and chained search on Unknown payees.
+    fireEvent.change(screen.getByLabelText("From date"), { target: { value: "2026-11-01" } });
+    fireEvent.change(screen.getByLabelText("To date"), { target: { value: "2026-11-30" } });
+    fireEvent.click(screen.getByRole("button", { name: "Filter accounts" }));
+    fireEvent.click(screen.getByLabelText("SBI Main"));
+    fireEvent.click(screen.getByLabelText("AXIS"));
+    fireEvent.change(screen.getByLabelText("Polarity"), { target: { value: "C" } });
+    fireEvent.change(screen.getByLabelText("Search narration or VPA"), { target: { value: "SALARY" } });
+
+    await waitFor(() => {
+      const unknownUrls = fetchMock.mock.calls
+        .map(([u]) => (typeof u === "string" ? u : u instanceof Request ? u.url : String(u)))
+        .filter((u) => u.includes("/api/review/unknown-payees"));
+      const lastUrl = decodeURIComponent(unknownUrls[unknownUrls.length - 1] ?? "");
+      expect(lastUrl).toContain("accountIds=10,11");
+      expect(lastUrl).toContain("from=2026-11-01");
+      expect(lastUrl).toContain("to=2026-11-30");
+      expect(lastUrl).toContain("direction=C");
+      expect(lastUrl).toContain('"term":"SALARY"');
+    });
+
+    // Switch to All lines: From/To dates and other filters stay fixed.
+    fireEvent.click(screen.getByRole("button", { name: "All lines" }));
+    expect(await screen.findByLabelText("Filter statement lines")).toBeInTheDocument();
+    expect((screen.getByLabelText("From date") as HTMLInputElement).value).toBe("2026-11-01");
+    expect((screen.getByLabelText("To date") as HTMLInputElement).value).toBe("2026-11-30");
+    expect((screen.getByLabelText("Polarity") as HTMLSelectElement).value).toBe("C");
   });
 });

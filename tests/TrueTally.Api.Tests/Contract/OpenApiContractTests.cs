@@ -965,6 +965,14 @@ public sealed class OpenApiContractTests
                     return await harness.Client.GetAsync("/api/analytics/spending?month=2026-11");
                 },
             ],
+            ["getAggregateSpending"] =
+            [
+                async () =>
+                {
+                    await harness.UnlockAsync();
+                    return await harness.Client.GetAsync("/api/analytics/spending/aggregate?months=2026-10,2026-11");
+                },
+            ],
             ["getSpendingTrend"] =
             [
                 async () =>

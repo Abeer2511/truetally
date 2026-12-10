@@ -39,6 +39,7 @@ export type MonthState = components["schemas"]["MonthState"];
 export type CloseChecklist = components["schemas"]["CloseChecklist"];
 export type ImportSession = components["schemas"]["ImportSession"];
 export type MonthlySpending = components["schemas"]["MonthlySpending"];
+export type PeriodSpending = components["schemas"]["PeriodSpending"];
 export type SpendingTrendPoint = components["schemas"]["SpendingTrendPoint"];
 
 export type LinesPage = NonNullable<
@@ -47,6 +48,10 @@ export type LinesPage = NonNullable<
 
 export type LinesQuery = NonNullable<
   paths["/api/lines"]["get"]["parameters"]["query"]
+>;
+
+export type UnknownPayeesQuery = NonNullable<
+  paths["/api/review/unknown-payees"]["get"]["parameters"]["query"]
 >;
 
 export type EntriesPage = NonNullable<
@@ -353,6 +358,13 @@ export async function fetchMonthlySpending(month: string): Promise<MonthlySpendi
   return unwrap(result);
 }
 
+export async function fetchAggregateSpending(months: string[]): Promise<PeriodSpending> {
+  const result = await api.GET("/api/analytics/spending/aggregate", {
+    params: { query: { months: months.join(",") } },
+  });
+  return unwrap(result);
+}
+
 export async function fetchSpendingTrend(
   from: string,
   to: string,
@@ -363,10 +375,9 @@ export async function fetchSpendingTrend(
   return unwrap(result);
 }
 
-export async function fetchUnknownPayees(query?: {
-  from?: string;
-  to?: string;
-}): Promise<UnknownPayeeGroup[]> {
+export async function fetchUnknownPayees(
+  query?: UnknownPayeesQuery,
+): Promise<UnknownPayeeGroup[]> {
   const result = await api.GET("/api/review/unknown-payees", query ? { params: { query } } : undefined);
   return unwrap(result);
 }

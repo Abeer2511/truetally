@@ -7,6 +7,7 @@ import { scaleBand, scaleLinear } from "@visx/scale";
 import { Bar } from "@visx/shape";
 import { AlertCircle, CheckCircle2, Clock, LockKeyhole, Play, Square } from "lucide-react";
 import { useSelectedMonth } from "@/app/MonthContext";
+import { MonthYearPicker } from "@/app/MonthYearPicker";
 import {
   addCoverageExemption,
   ApiError,
@@ -216,7 +217,8 @@ export function MonthsPage() {
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-3">
+          <MonthYearPicker value={selectedMonth} onChange={setSelectedMonth} />
           {activeSession ? (
             <div className="flex items-center gap-3 rounded-lg border border-border bg-card px-3 py-2 text-xs">
               <Clock className="size-icon-sm text-primary" aria-hidden="true" />

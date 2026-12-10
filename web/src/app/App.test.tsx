@@ -102,8 +102,8 @@ describe("Unlock flow and app shell", () => {
       expect(screen.getByRole("link", { name: label })).toBeInTheDocument();
     }
     expect(screen.getByLabelText("Selected month")).toBeInTheDocument();
-    expect(screen.getByText("Last import:")).toBeInTheDocument();
-    expect(screen.getByText("Last backup:")).toBeInTheDocument();
+    expect(screen.queryByText("Last import:")).not.toBeInTheDocument();
+    expect(screen.queryByText("Last backup:")).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Lock" }));
     expect(await screen.findByRole("heading", { name: "Unlock ledger" })).toBeInTheDocument();
