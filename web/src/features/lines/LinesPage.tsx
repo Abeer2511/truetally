@@ -17,6 +17,7 @@ import {
   type SplitItem,
 } from "@/api/client";
 import {
+  normalizeQueryMoney,
   serializeSearchClauses,
   useLedgerFilters,
 } from "@/app/LedgerFilterContext";
@@ -32,9 +33,11 @@ import {
 } from "@/lib/money";
 import { cn } from "@/lib/utils";
 import { Button } from "@/ui/button";
+import { SortableHeader, type SortDirection } from "@/ui/sortable-header";
 import { StatusBadge } from "@/ui/status-badge";
 
 type LabelStateFilter = NonNullable<LinesQuery["labelState"]>;
+type LineSortField = NonNullable<LinesQuery["sortBy"]>;
 type EditorEntryKind = NonNullable<LabelInput["entryKind"]>;
 
 interface DraftSplitRow {
@@ -102,12 +105,16 @@ export function LinesPage({
     setAccountIds,
     setFrom,
     setTo,
+    setMinAmount,
+    setMaxAmount,
     setDirection,
     setSearchClauses,
     resetSharedFilters,
   } = useLedgerFilters();
 
   const [labelStateFilter, setLabelStateFilter] = useState<LabelStateFilter>(initialLabelState);
+  const [sortBy, setSortBy] = useState<LineSortField>("date");
+  const [sortDir, setSortDir] = useState<SortDirection>("desc");
   const [cursor, setCursor] = useState<string | undefined>(undefined);
   const [loadedExtraPages, setLoadedExtraPages] = useState<LineItem[]>([]);
 
@@ -153,24 +160,50 @@ export function LinesPage({
     [filters.searchClauses],
   );
 
+  const normalizedMinAmount = useMemo(
+    () => normalizeQueryMoney(filters.minAmount),
+    [filters.minAmount],
+  );
+  const normalizedMaxAmount = useMemo(
+    () => normalizeQueryMoney(filters.maxAmount),
+    [filters.maxAmount],
+  );
+
   const baseQueryParams: LinesQuery = useMemo(
     () => ({
       accountIds: filters.accountIds.length > 0 ? filters.accountIds.join(",") : undefined,
       from: filters.from || undefined,
       to: filters.to || undefined,
+      minAmount: normalizedMinAmount,
+      maxAmount: normalizedMaxAmount,
       direction: filters.direction !== "any" ? filters.direction : undefined,
       labelState: labelStateFilter,
       searchClauses: serializedSearchClauses,
+      sortBy: sortBy !== "date" || sortDir !== "desc" ? sortBy : undefined,
+      sortDir: sortBy !== "date" || sortDir !== "desc" ? sortDir : undefined,
       cursor,
       limit: 50,
     }),
-    [filters.accountIds, filters.from, filters.to, filters.direction, labelStateFilter, serializedSearchClauses, cursor],
+    [
+      filters.accountIds,
+      filters.from,
+      filters.to,
+      normalizedMinAmount,
+      normalizedMaxAmount,
+      filters.direction,
+      labelStateFilter,
+      serializedSearchClauses,
+      sortBy,
+      sortDir,
+      cursor,
+    ],
   );
 
   const linesQuery = useQuery({
     queryKey: ["lines", baseQueryParams],
     queryFn: () => fetchLines(baseQueryParams),
     enabled: !isExternal,
+    placeholderData: (previousData) => previousData,
     retry: false,
   });
 
@@ -211,7 +244,43 @@ export function LinesPage({
   // Merge first page and any cursor-loaded pages without duplicating by ref key.
   const lines = useMemo(() => {
     if (externalLines !== undefined) {
-      return externalLines;
+      if (sortBy === "date" && sortDir === "desc") {
+        return externalLines;
+      }
+
+      const factor = sortDir === "asc" ? 1 : -1;
+      return [...externalLines].sort((a, b) => {
+        let cmp = 0;
+        switch (sortBy) {
+          case "date":
+            cmp = a.postingDate.localeCompare(b.postingDate);
+            break;
+          case "account": {
+            const nameA = accountById.get(a.accountId)?.name ?? `#${a.accountId}`;
+            const nameB = accountById.get(b.accountId)?.name ?? `#${b.accountId}`;
+            cmp = nameA.localeCompare(nameB, undefined, { sensitivity: "base" });
+            break;
+          }
+          case "description":
+            cmp = a.description.localeCompare(b.description, undefined, { sensitivity: "base" });
+            break;
+          case "amount": {
+            const valA = a.direction === "D" ? -parsePaise(a.amount) : parsePaise(a.amount);
+            const valB = b.direction === "D" ? -parsePaise(b.amount) : parsePaise(b.amount);
+            cmp = valA < valB ? -1 : valA > valB ? 1 : 0;
+            break;
+          }
+          case "classification": {
+            const catA = a.categoryId !== null ? (categoryById.get(a.categoryId)?.name ?? "") : "";
+            const catB = b.categoryId !== null ? (categoryById.get(b.categoryId)?.name ?? "") : "";
+            cmp = `${a.entryKind} ${catA}`.localeCompare(`${b.entryKind} ${catB}`, undefined, {
+              sensitivity: "base",
+            });
+            break;
+          }
+        }
+        return cmp !== 0 ? cmp * factor : b.postingDate.localeCompare(a.postingDate);
+      });
     }
 
     const pageItems = linesQuery.data?.items ?? [];
@@ -227,7 +296,28 @@ export function LinesPage({
       merged.set(lineRefId(item), item);
     }
     return Array.from(merged.values());
-  }, [externalLines, linesQuery.data?.items, loadedExtraPages, cursor]);
+  }, [
+    externalLines,
+    sortBy,
+    sortDir,
+    accountById,
+    categoryById,
+    linesQuery.data?.items,
+    loadedExtraPages,
+    cursor,
+  ]);
+
+  function toggleSort(field: LineSortField) {
+    if (sortBy === field) {
+      setSortDir((prev) => (prev === "asc" ? "desc" : "asc"));
+    } else {
+      setSortBy(field);
+      setSortDir(field === "date" || field === "amount" ? "desc" : "asc");
+    }
+    if (!isExternal) {
+      clearPagingAndSelection();
+    }
+  }
 
   const bulkCategories = useMemo(
     () => compatibleCategories(categories, bulkEntryKind),
@@ -946,6 +1036,16 @@ export function LinesPage({
             setTo(value);
             clearPagingAndSelection();
           }}
+          minAmount={filters.minAmount}
+          onMinAmountChange={(value) => {
+            setMinAmount(value);
+            clearPagingAndSelection();
+          }}
+          maxAmount={filters.maxAmount}
+          onMaxAmountChange={(value) => {
+            setMaxAmount(value);
+            clearPagingAndSelection();
+          }}
           direction={filters.direction}
           onDirectionChange={(value) => {
             setDirection(value);
@@ -1122,11 +1222,47 @@ export function LinesPage({
                         }}
                       />
                     </th>
-                    <th className="py-2 pr-4 font-medium">Date</th>
-                    <th className="py-2 pr-4 font-medium">Account</th>
-                    <th className="py-2 pr-4 font-medium">Description</th>
-                    <th className="py-2 pr-4 text-right font-medium">Amount</th>
-                    <th className="py-2 pr-4 font-medium">Classification</th>
+                    <th className="py-2 pr-4">
+                      <SortableHeader
+                        label="Date"
+                        active={sortBy === "date"}
+                        direction={sortDir}
+                        onToggle={() => toggleSort("date")}
+                      />
+                    </th>
+                    <th className="py-2 pr-4">
+                      <SortableHeader
+                        label="Account"
+                        active={sortBy === "account"}
+                        direction={sortDir}
+                        onToggle={() => toggleSort("account")}
+                      />
+                    </th>
+                    <th className="py-2 pr-4">
+                      <SortableHeader
+                        label="Description"
+                        active={sortBy === "description"}
+                        direction={sortDir}
+                        onToggle={() => toggleSort("description")}
+                      />
+                    </th>
+                    <th className="py-2 pr-4 text-right">
+                      <SortableHeader
+                        label="Amount"
+                        align="right"
+                        active={sortBy === "amount"}
+                        direction={sortDir}
+                        onToggle={() => toggleSort("amount")}
+                      />
+                    </th>
+                    <th className="py-2 pr-4">
+                      <SortableHeader
+                        label="Classification"
+                        active={sortBy === "classification"}
+                        direction={sortDir}
+                        onToggle={() => toggleSort("classification")}
+                      />
+                    </th>
                     <th className="py-2 text-right font-medium">Actions</th>
                   </tr>
                 </thead>

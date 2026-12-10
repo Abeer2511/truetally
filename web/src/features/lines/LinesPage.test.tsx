@@ -231,14 +231,17 @@ describe("LinesPage", () => {
     fireEvent.click(unlabelButtons[0]);
     expect(await screen.findByText(/Cleared manual label/)).toBeInTheDocument();
 
-    // Multi-account, polarity, and chained && / || search filters update query params.
+    // Multi-account, polarity, amount range, sorting, and chained && / || search filters update query params.
     fireEvent.click(screen.getByRole("button", { name: "Filter accounts" }));
     fireEvent.click(screen.getByLabelText("SBI Savings"));
     fireEvent.change(screen.getByLabelText("Polarity"), { target: { value: "D" } });
+    fireEvent.change(screen.getByLabelText("Min amount"), { target: { value: "100" } });
+    fireEvent.change(screen.getByLabelText("Max amount"), { target: { value: "1500.00" } });
     fireEvent.change(screen.getByLabelText("Search narration or VPA"), { target: { value: "MART" } });
     fireEvent.click(screen.getByRole("button", { name: "Add contains term" }));
     fireEvent.change(screen.getByLabelText("Chain operator 1"), { target: { value: "or" } });
     fireEvent.change(screen.getByLabelText("Search term 2"), { target: { value: "CAFE" } });
+    fireEvent.click(screen.getByRole("button", { name: "Sort by Amount" }));
 
     await waitFor(() => {
       const lineUrls = fetchMock.mock.calls
@@ -247,6 +250,10 @@ describe("LinesPage", () => {
       const lastUrl = decodeURIComponent(lineUrls[lineUrls.length - 1] ?? "");
       expect(lastUrl).toContain("accountIds=10");
       expect(lastUrl).toContain("direction=D");
+      expect(lastUrl).toContain("minAmount=100.00");
+      expect(lastUrl).toContain("maxAmount=1500.00");
+      expect(lastUrl).toContain("sortBy=amount");
+      expect(lastUrl).toContain("sortDir=desc");
       expect(lastUrl).toContain('"term":"MART"');
       expect(lastUrl).toContain('"term":"CAFE","join":"or"');
     });

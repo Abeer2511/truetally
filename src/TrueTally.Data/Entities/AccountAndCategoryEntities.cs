@@ -52,6 +52,7 @@ public sealed class CounterpartyRuleEntity
     public string Pattern { get; set; } = string.Empty;
     public int? AccountId { get; set; }
     public string? Direction { get; set; }
+    public decimal? Amount { get; set; }
     public int Priority { get; set; }
     public DateOnly? EffectiveFrom { get; set; }
     public DateTimeOffset? RetiredAt { get; set; }

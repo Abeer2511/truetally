@@ -12,6 +12,16 @@ public static class LineEndpoints
         "any", "unlabelled", "ruled", "manual", "decide_later",
     };
 
+    private static readonly HashSet<string> ValidSortFields = new(StringComparer.Ordinal)
+    {
+        "date", "account", "description", "amount", "classification",
+    };
+
+    private static readonly HashSet<string> ValidSortDirs = new(StringComparer.Ordinal)
+    {
+        "asc", "desc",
+    };
+
     public static IEndpointRouteBuilder MapLineEndpoints(this IEndpointRouteBuilder endpoints)
     {
         endpoints.MapGet("/api/lines", async (
@@ -19,10 +29,14 @@ public static class LineEndpoints
             string? accountIds,
             string? from,
             string? to,
+            string? minAmount,
+            string? maxAmount,
             string? direction,
             string? labelState,
             string? search,
             string? searchClauses,
+            string? sortBy,
+            string? sortDir,
             string? cursor,
             int? limit,
             LineLabelService service,
@@ -44,6 +58,18 @@ public static class LineEndpoints
                 return TrueTallyProblem.Result(StatusCodes.Status400BadRequest, "validation_failed", "Validation failed", "Invalid labelState.");
             }
 
+            var effectiveSortBy = string.IsNullOrEmpty(sortBy) ? "date" : sortBy;
+            if (!ValidSortFields.Contains(effectiveSortBy))
+            {
+                return TrueTallyProblem.Result(StatusCodes.Status400BadRequest, "validation_failed", "Validation failed", "Invalid sortBy.");
+            }
+
+            var effectiveSortDir = string.IsNullOrEmpty(sortDir) ? "desc" : sortDir;
+            if (!ValidSortDirs.Contains(effectiveSortDir))
+            {
+                return TrueTallyProblem.Result(StatusCodes.Status400BadRequest, "validation_failed", "Validation failed", "Invalid sortDir.");
+            }
+
             var effectiveLimit = limit ?? 100;
             if (effectiveLimit is < 1 or > 500)
             {
@@ -52,15 +78,18 @@ public static class LineEndpoints
 
             try
             {
+                var (minAmt, maxAmt) = StatementLineFilterHelper.ParseAmountRange(minAmount, maxAmount);
                 var filter = new StatementLineFilter(
                     AccountIds: StatementLineFilterHelper.ParseAccountIds(accountId, accountIds),
                     From: fromDate,
                     To: toDate,
+                    MinAmount: minAmt,
+                    MaxAmount: maxAmt,
                     Direction: StatementLineFilterHelper.ParseDirection(direction),
                     SearchClauses: StatementLineFilterHelper.ParseSearchClauses(search, searchClauses));
 
                 var result = await service.ListLinesAsync(
-                    new ListLinesQuery(filter, effectiveLabelState, cursor, effectiveLimit),
+                    new ListLinesQuery(filter, effectiveLabelState, effectiveSortBy, effectiveSortDir, cursor, effectiveLimit),
                     cancellationToken).ConfigureAwait(false);
                 return Results.Ok(result);
             }
@@ -166,6 +195,8 @@ public static class LineEndpoints
             string? accountIds,
             string? from,
             string? to,
+            string? minAmount,
+            string? maxAmount,
             string? direction,
             string? search,
             string? searchClauses,
@@ -179,10 +210,13 @@ public static class LineEndpoints
 
             try
             {
+                var (minAmt, maxAmt) = StatementLineFilterHelper.ParseAmountRange(minAmount, maxAmount);
                 var filter = new StatementLineFilter(
                     AccountIds: StatementLineFilterHelper.ParseAccountIds(null, accountIds),
                     From: fromDate,
                     To: toDate,
+                    MinAmount: minAmt,
+                    MaxAmount: maxAmt,
                     Direction: StatementLineFilterHelper.ParseDirection(direction),
                     SearchClauses: StatementLineFilterHelper.ParseSearchClauses(search, searchClauses));
 

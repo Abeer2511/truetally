@@ -26,6 +26,7 @@ public sealed record CounterpartyRuleDto(
     [property: JsonPropertyName("pattern")] string Pattern,
     [property: JsonPropertyName("accountId")] int? AccountId,
     [property: JsonPropertyName("direction")] string? Direction,
+    [property: JsonPropertyName("amount")] string? Amount,
     [property: JsonPropertyName("priority")] int Priority,
     [property: JsonPropertyName("effectiveFrom")] string? EffectiveFrom,
     [property: JsonPropertyName("retired")] bool Retired,
@@ -59,6 +60,7 @@ public sealed class CounterpartyService(
         string Pattern,
         int? AccountId,
         string? Direction,
+        Money? Amount,
         int Priority,
         DateOnly? AppliesFrom);
 
@@ -351,7 +353,8 @@ public sealed class CounterpartyService(
             Priority: parsed.Priority,
             EffectiveFrom: parsed.AppliesFrom,
             Retired: false,
-            CounterpartyArchived: false);
+            CounterpartyArchived: false,
+            Amount: parsed.Amount);
 
         var linesQuery = db.StatementLines.AsNoTracking();
         if (parsed.AccountId is int reqAcc)
@@ -362,6 +365,11 @@ public sealed class CounterpartyService(
         if (parsed.Direction is { } reqDir)
         {
             linesQuery = linesQuery.Where(l => l.Direction == reqDir);
+        }
+
+        if (parsed.Amount is Money reqAmount)
+        {
+            linesQuery = linesQuery.Where(l => l.Amount == reqAmount.Amount);
         }
 
         if (parsed.AppliesFrom is DateOnly fromDate)
@@ -428,6 +436,7 @@ public sealed class CounterpartyService(
             Pattern = parsed.Pattern,
             AccountId = parsed.AccountId,
             Direction = parsed.Direction,
+            Amount = parsed.Amount?.Amount,
             Priority = parsed.Priority,
             EffectiveFrom = parsed.AppliesFrom,
             IsSystem = false,
@@ -521,6 +530,7 @@ public sealed class CounterpartyService(
         rule.Pattern = parsed.Pattern;
         rule.AccountId = parsed.AccountId;
         rule.Direction = parsed.Direction;
+        rule.Amount = parsed.Amount?.Amount;
         rule.Priority = parsed.Priority;
         rule.EffectiveFrom = parsed.AppliesFrom;
         rule.UpdatedAt = now;
@@ -906,6 +916,7 @@ public sealed class CounterpartyService(
             direction = dir;
         }
 
+        var amount = ParseOptionalPositiveMoney(root, "amount");
         var priority = 100;
         if (root.TryGetProperty("priority", out var prioEl) && prioEl.ValueKind != JsonValueKind.Null)
         {
@@ -917,7 +928,7 @@ public sealed class CounterpartyService(
 
         var appliesFrom = ParseAppliesFrom(root, required: true);
 
-        return new ParsedRuleInput(counterpartyId, matchField, pattern, accountId, direction, priority, appliesFrom);
+        return new ParsedRuleInput(counterpartyId, matchField, pattern, accountId, direction, amount, priority, appliesFrom);
     }
 
     private static DateOnly? ParseAppliesFrom(JsonElement root, bool required)
@@ -945,6 +956,23 @@ public sealed class CounterpartyService(
         }
 
         throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "appliesFrom must be null or YYYY-MM-DD.");
+    }
+
+    private static Money? ParseOptionalPositiveMoney(JsonElement root, string name)
+    {
+        if (!root.TryGetProperty(name, out var el) || el.ValueKind == JsonValueKind.Null)
+        {
+            return null;
+        }
+
+        if (el.ValueKind != JsonValueKind.String
+            || !Money.TryParse(el.GetString(), out var parsed)
+            || !parsed.IsPositive)
+        {
+            throw new LineLabelProblemException(400, "validation_failed", "Validation failed", $"{name} must be a positive decimal string or null.");
+        }
+
+        return parsed;
     }
 
     private static int? ParseOptionalPositiveInt(JsonElement root, string name)
@@ -1015,6 +1043,7 @@ public sealed class CounterpartyService(
             Pattern: rule.Pattern,
             AccountId: rule.AccountId,
             Direction: rule.Direction,
+            Amount: rule.Amount is decimal amt ? Money.FromDecimal(amt).ToApiString() : null,
             Priority: rule.Priority,
             EffectiveFrom: rule.EffectiveFrom?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
             Retired: rule.RetiredAt is not null,

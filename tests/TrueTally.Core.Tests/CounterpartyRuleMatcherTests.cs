@@ -14,8 +14,9 @@ public sealed class CounterpartyRuleMatcherTests
         string channel = Channels.Upi,
         string? reference = "123456789012",
         string? name = "SWIGGY",
-        string? vpa = "swiggy@icici") =>
-        new(id, accountId, DateOnly.Parse(date), dir, desc, channel, reference, name, vpa);
+        string? vpa = "swiggy@icici",
+        decimal amount = 499.00m) =>
+        new(id, accountId, DateOnly.Parse(date), dir, desc, channel, reference, name, vpa, Money.FromDecimal(amount));
 
     [Fact]
     public void Matches_all_rule_fields_case_insensitively_with_normalized_whitespace()
@@ -65,5 +66,21 @@ public sealed class CounterpartyRuleMatcherTests
 
         // On tie at priority 100, newest Id (20) beats older Id (10).
         CounterpartyRuleMatcher.FindWinningRule(line, rules.Take(2))!.Id.ShouldBe(20);
+    }
+
+    [Fact]
+    public void Enforces_optional_exact_amount_criterion()
+    {
+        var line = Line(amount: 499.00m);
+
+        CounterpartyRuleMatcher.Matches(
+            line,
+            new(1, 10, RuleMatchFields.VpaPrefix, "swiggy@", null, null, 100, null, false, false, Money.FromDecimal(499.00m)))
+            .ShouldBeTrue();
+
+        CounterpartyRuleMatcher.Matches(
+            line,
+            new(2, 10, RuleMatchFields.VpaPrefix, "swiggy@", null, null, 100, null, false, false, Money.FromDecimal(500.00m)))
+            .ShouldBeFalse();
     }
 }

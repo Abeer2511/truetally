@@ -271,6 +271,7 @@ Patterns that map lines to counterparties (RFC Major B, D-060).
 | pattern | nvarchar(100) not null | compared case-insensitively, whitespace normalised |
 | account_id | int null FK accounts | limit to one account |
 | direction | char(1) null | limit to `D` or `C` |
+| amount | decimal(18,2) null | limit to an exact transaction amount (`> 0`) |
 | priority | int not null | lower wins; ties go to the newer rule |
 | effective_from | date null | null = applies to all past data; a date = only lines on or after it (D-060) |
 | retired_at | datetimeoffset(3) null | |

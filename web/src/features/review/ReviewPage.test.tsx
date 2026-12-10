@@ -129,6 +129,7 @@ describe("ReviewPage", () => {
             pattern: "swiggy@",
             accountId: null,
             direction: null,
+            amount: "550.00",
             priority: 100,
             effectiveFrom: null,
             retired: false,
@@ -184,17 +185,24 @@ describe("ReviewPage", () => {
 
     expect(await screen.findByText("SWIGGY")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Create rule" }));
+    fireEvent.change(screen.getByLabelText("Exact amount (optional)"), { target: { value: "550" } });
 
     fireEvent.click(screen.getByRole("button", { name: "Preview impact" }));
     expect(await screen.findByText(/Preview: matches 2 lines/)).toBeInTheDocument();
-    expect(previewPayload).toMatchObject({ matchField: "vpa_prefix", pattern: "swiggy@" });
+    expect(previewPayload).toMatchObject({ matchField: "vpa_prefix", pattern: "swiggy@", amount: "550.00" });
 
     fireEvent.click(screen.getByRole("button", { name: "Save rule" }));
 
     await waitFor(() => {
       expect(screen.getByText(/Rule saved and matching lines re-derived/)).toBeInTheDocument();
     });
-    expect(createRulePayload).toMatchObject({ counterpartyId: 10, matchField: "vpa_prefix", pattern: "swiggy@", appliesFrom: null });
+    expect(createRulePayload).toMatchObject({
+      counterpartyId: 10,
+      matchField: "vpa_prefix",
+      pattern: "swiggy@",
+      amount: "550.00",
+      appliesFrom: null,
+    });
 
     fireEvent.click(screen.getByRole("button", { name: "Decide later" }));
     expect(await screen.findByLabelText("Filter statement lines")).toBeInTheDocument();
@@ -584,6 +592,8 @@ describe("ReviewPage", () => {
     // Set From/To dates, multi-account, polarity, and chained search on Unknown payees.
     fireEvent.change(screen.getByLabelText("From date"), { target: { value: "2026-11-01" } });
     fireEvent.change(screen.getByLabelText("To date"), { target: { value: "2026-11-30" } });
+    fireEvent.change(screen.getByLabelText("Min amount"), { target: { value: "400" } });
+    fireEvent.change(screen.getByLabelText("Max amount"), { target: { value: "1000.00" } });
     fireEvent.click(screen.getByRole("button", { name: "Filter accounts" }));
     fireEvent.click(screen.getByLabelText("SBI Main"));
     fireEvent.click(screen.getByLabelText("AXIS"));
@@ -598,6 +608,8 @@ describe("ReviewPage", () => {
       expect(lastUrl).toContain("accountIds=10,11");
       expect(lastUrl).toContain("from=2026-11-01");
       expect(lastUrl).toContain("to=2026-11-30");
+      expect(lastUrl).toContain("minAmount=400.00");
+      expect(lastUrl).toContain("maxAmount=1000.00");
       expect(lastUrl).toContain("direction=C");
       expect(lastUrl).toContain('"term":"SALARY"');
     });

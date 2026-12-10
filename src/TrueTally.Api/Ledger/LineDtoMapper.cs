@@ -198,4 +198,35 @@ public static class LineDtoMapper
             return false;
         }
     }
+
+    public static string EncodeOffsetCursor(int offset)
+    {
+        var raw = $"offset:{offset}";
+        return Convert.ToBase64String(Encoding.UTF8.GetBytes(raw));
+    }
+
+    public static bool TryDecodeOffsetCursor(string? cursor, out int offset)
+    {
+        offset = 0;
+        if (string.IsNullOrWhiteSpace(cursor))
+        {
+            return false;
+        }
+
+        try
+        {
+            var decoded = Encoding.UTF8.GetString(Convert.FromBase64String(cursor));
+            if (!decoded.StartsWith("offset:", StringComparison.Ordinal))
+            {
+                return false;
+            }
+
+            return int.TryParse(decoded.AsSpan("offset:".Length), NumberStyles.None, CultureInfo.InvariantCulture, out offset)
+                && offset >= 0;
+        }
+        catch (FormatException)
+        {
+            return false;
+        }
+    }
 }

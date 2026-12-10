@@ -15,6 +15,10 @@ interface LineFilterBarProps {
   onFromChange: (value: string) => void;
   to: string;
   onToChange: (value: string) => void;
+  minAmount: string;
+  onMinAmountChange: (value: string) => void;
+  maxAmount: string;
+  onMaxAmountChange: (value: string) => void;
   direction: PolarityFilter;
   onDirectionChange: (value: PolarityFilter) => void;
   searchClauses: SearchClauseItem[];
@@ -57,6 +61,10 @@ export function LineFilterBar({
   onFromChange,
   to,
   onToChange,
+  minAmount,
+  onMinAmountChange,
+  maxAmount,
+  onMaxAmountChange,
   direction,
   onDirectionChange,
   searchClauses,
@@ -145,7 +153,7 @@ export function LineFilterBar({
       <div
         className={cn(
           "grid grid-cols-1 gap-3 sm:grid-cols-2",
-          showLabelState ? "lg:grid-cols-5" : "lg:grid-cols-4",
+          showLabelState ? "lg:grid-cols-7" : "lg:grid-cols-6",
         )}
       >
         <div ref={accountsRef} className="relative flex flex-col gap-1">
@@ -263,6 +271,36 @@ export function LineFilterBar({
             value={to}
             onChange={(event) => onToChange(event.target.value)}
             className="h-nav-row rounded-md border border-input bg-card px-3 text-sm text-foreground"
+          />
+        </div>
+
+        <div className="flex flex-col gap-1">
+          <label htmlFor={`${ariaLabel}-min-amount`} className="text-xs font-medium text-secondary-foreground">
+            Min amount
+          </label>
+          <input
+            id={`${ariaLabel}-min-amount`}
+            type="text"
+            inputMode="decimal"
+            placeholder="0.00"
+            value={minAmount}
+            onChange={(event) => onMinAmountChange(event.target.value)}
+            className="h-nav-row rounded-md border border-input bg-card px-3 text-sm text-foreground tabular-nums"
+          />
+        </div>
+
+        <div className="flex flex-col gap-1">
+          <label htmlFor={`${ariaLabel}-max-amount`} className="text-xs font-medium text-secondary-foreground">
+            Max amount
+          </label>
+          <input
+            id={`${ariaLabel}-max-amount`}
+            type="text"
+            inputMode="decimal"
+            placeholder="Any"
+            value={maxAmount}
+            onChange={(event) => onMaxAmountChange(event.target.value)}
+            className="h-nav-row rounded-md border border-input bg-card px-3 text-sm text-foreground tabular-nums"
           />
         </div>
       </div>

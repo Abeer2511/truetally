@@ -381,6 +381,98 @@ public sealed class CounterpartyRulesAndUnknownPayeesTests
         groups.ShouldNotBeNull();
         groups.Count.ShouldBe(2);
         groups.Select(static g => g.Pattern).Order().ShouldBe(["netflix@", "spotify@"]);
+
+        // Min/max amount range filter on both /api/lines and /api/review/unknown-payees.
+        var rangeLines = await harness.Client.GetFromJsonAsync<PagedResultDto<LineDto>>(
+            "/api/lines?minAmount=200.00&maxAmount=400.00&sortBy=amount&sortDir=asc");
+        rangeLines.ShouldNotBeNull();
+        rangeLines.Items.Count.ShouldBe(1);
+        rangeLines.Items[0].Amount.ShouldBe("350.00");
+
+        var rangeGroups = await harness.Client.GetFromJsonAsync<List<UnknownPayeeGroupDto>>(
+            "/api/review/unknown-payees?minAmount=200.00&maxAmount=400.00");
+        rangeGroups.ShouldNotBeNull();
+        rangeGroups.Count.ShouldBe(1);
+        rangeGroups[0].Pattern.ShouldBe("zomato@");
+
+        // Sort /api/lines by amount ascending (debits have negative signed value, so -499 < -350 < -199 < +499).
+        var sortedAsc = await harness.Client.GetFromJsonAsync<PagedResultDto<LineDto>>(
+            $"/api/lines?accountIds={acc1},{acc2}&sortBy=amount&sortDir=asc");
+        sortedAsc.ShouldNotBeNull();
+        sortedAsc.Items.Select(static l => (l.Direction, l.Amount)).ShouldBe([
+            ("D", "499.00"),
+            ("D", "350.00"),
+            ("D", "199.00"),
+            ("C", "499.00"),
+        ]);
+    }
+
+    [Fact]
+    public async Task Rule_with_exact_amount_matches_only_transactions_with_that_exact_amount()
+    {
+        await using var dbOwner = new TemporaryLocalDbDatabase();
+        await dbOwner.InitializeAsync();
+
+        await using var harness = await ApiTestHostHarness.StartAsync(connectionString: dbOwner.ConnectionString);
+        await harness.UnlockAsync();
+
+        var axisId = await CreateAccountAsync(harness.Client, "Axis Main", AccountKinds.Savings, Institutions.Axis, "4401");
+        await UploadParseAndCommitAsync(
+            harness,
+            DocumentEndpointsTests.BuildSyntheticSbiPdf(
+                maskedAccount: "XXXXXXX4401",
+                opening: 10000.00m,
+                rows:
+                [
+                    ("05-11-26", "UPI/DR/100000000301/NETFLIX/ICIC/netflix@icici/Monthly", "-", 0m, 499.00m, 9501.00m),
+                    ("12-11-26", "UPI/DR/100000000302/NETFLIX/ICIC/netflix@icici/Upgrade", "-", 0m, 649.00m, 8852.00m),
+                ],
+                closingDate: "30-11-26",
+                closing: 8852.00m),
+            "netflix-amounts.pdf",
+            axisId);
+
+        var cp = await CreateCounterpartyAsync(harness.Client, new
+        {
+            displayName = "Netflix",
+            kind = "merchant",
+            defaultCategoryId = 25,
+            defaultBucket = "want",
+            defaultEntryKind = "spend",
+        });
+
+        var previewResp = await harness.Client.PostAsJsonAsync("/api/counterparty-rules/preview", new
+        {
+            counterpartyId = cp.Id,
+            matchField = "descriptor_contains",
+            pattern = "NETFLIX",
+            amount = "499.00",
+            appliesFrom = (string?)null,
+            priority = 100,
+        });
+        previewResp.StatusCode.ShouldBe(HttpStatusCode.OK);
+        var preview = await previewResp.Content.ReadFromJsonAsync<RulePreviewDto>();
+        preview.ShouldNotBeNull();
+        preview.MatchedLines.ShouldBe(1);
+        preview.Sample[0].Amount.ShouldBe("499.00");
+
+        var ruleResp = await harness.Client.PostAsJsonAsync("/api/counterparty-rules", new
+        {
+            counterpartyId = cp.Id,
+            matchField = "descriptor_contains",
+            pattern = "NETFLIX",
+            amount = "499.00",
+            appliesFrom = (string?)null,
+            priority = 100,
+        });
+        ruleResp.StatusCode.ShouldBe(HttpStatusCode.Created);
+        var createdRule = await ruleResp.Content.ReadFromJsonAsync<CounterpartyRuleDto>();
+        createdRule.ShouldNotBeNull();
+        createdRule.Amount.ShouldBe("499.00");
+
+        var lines = (await harness.Client.GetFromJsonAsync<PagedResultDto<LineDto>>($"/api/lines?accountId={axisId}"))!.Items;
+        lines.Single(l => l.Amount == "499.00").LabelSource.ShouldBe("rule");
+        lines.Single(l => l.Amount == "649.00").LabelSource.ShouldBe("none");
     }
 
     private static async Task<int> CreateAccountAsync(

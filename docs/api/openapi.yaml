@@ -445,6 +445,8 @@ paths:
         - { name: accountIds, in: query, schema: { type: string, maxLength: 500 }, description: Comma-separated account IDs }
         - { name: from, in: query, schema: { type: string, format: date } }
         - { name: to, in: query, schema: { type: string, format: date } }
+        - { name: minAmount, in: query, schema: { $ref: '#/components/schemas/Money' } }
+        - { name: maxAmount, in: query, schema: { $ref: '#/components/schemas/Money' } }
         - name: direction
           in: query
           schema: { type: string, enum: [any, D, C], default: any }
@@ -453,6 +455,12 @@ paths:
           schema: { type: string, enum: [any, unlabelled, ruled, manual, decide_later], default: any }
         - { name: search, in: query, schema: { type: string, maxLength: 500 } }
         - { name: searchClauses, in: query, schema: { type: string, maxLength: 2000 }, description: 'JSON array of { term, join? } clauses chained with and/or' }
+        - name: sortBy
+          in: query
+          schema: { type: string, enum: [date, account, description, amount, classification], default: date }
+        - name: sortDir
+          in: query
+          schema: { type: string, enum: [asc, desc], default: desc }
         - { name: cursor, in: query, schema: { type: string } }
         - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 500, default: 100 } }
       responses:
@@ -540,6 +548,8 @@ paths:
         - { name: accountIds, in: query, schema: { type: string, maxLength: 500 }, description: Comma-separated account IDs }
         - { name: from, in: query, schema: { type: string, format: date } }
         - { name: to, in: query, schema: { type: string, format: date } }
+        - { name: minAmount, in: query, schema: { $ref: '#/components/schemas/Money' } }
+        - { name: maxAmount, in: query, schema: { $ref: '#/components/schemas/Money' } }
         - name: direction
           in: query
           schema: { type: string, enum: [any, D, C], default: any }
@@ -1566,7 +1576,7 @@ components:
       enum: [vpa_prefix, vpa_exact, name_prefix, name_contains, descriptor_contains, reference_exact, channel]
     CounterpartyRule:
       type: object
-      required: [id, counterpartyId, matchField, pattern, accountId, direction, priority, effectiveFrom, retired, isSystem]
+      required: [id, counterpartyId, matchField, pattern, accountId, direction, amount, priority, effectiveFrom, retired, isSystem]
       properties:
         id: { type: integer }
         counterpartyId: { type: integer }
@@ -1574,6 +1584,7 @@ components:
         pattern: { type: string }
         accountId: { type: [integer, 'null'] }
         direction: { type: [string, 'null'], enum: [D, C, null] }
+        amount: { $ref: '#/components/schemas/NullableMoney' }
         priority: { type: integer }
         effectiveFrom: { type: [string, 'null'], format: date }
         retired: { type: boolean }
@@ -1587,6 +1598,7 @@ components:
         pattern: { type: string, minLength: 1, maxLength: 100 }
         accountId: { type: [integer, 'null'] }
         direction: { type: [string, 'null'], enum: [D, C, null] }
+        amount: { $ref: '#/components/schemas/NullableMoney' }
         priority: { type: integer, default: 100 }
         appliesFrom: { $ref: '#/components/schemas/AppliesFrom' }
     RulePreview:

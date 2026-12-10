@@ -1221,6 +1221,7 @@ export interface components {
             accountId: number | null;
             /** @enum {string|null} */
             direction: "D" | "C" | null;
+            amount: components["schemas"]["NullableMoney"];
             priority: number;
             /** Format: date */
             effectiveFrom: string | null;
@@ -1234,6 +1235,7 @@ export interface components {
             accountId?: number | null;
             /** @enum {string|null} */
             direction?: "D" | "C" | null;
+            amount?: components["schemas"]["NullableMoney"];
             /** @default 100 */
             priority: number;
             appliesFrom: components["schemas"]["AppliesFrom"];
@@ -2042,11 +2044,15 @@ export interface operations {
                 accountIds?: string;
                 from?: string;
                 to?: string;
+                minAmount?: components["schemas"]["Money"];
+                maxAmount?: components["schemas"]["Money"];
                 direction?: "any" | "D" | "C";
                 labelState?: "any" | "unlabelled" | "ruled" | "manual" | "decide_later";
                 search?: string;
                 /** @description JSON array of { term, join? } clauses chained with and/or */
                 searchClauses?: string;
+                sortBy?: "date" | "account" | "description" | "amount" | "classification";
+                sortDir?: "asc" | "desc";
                 cursor?: string;
                 limit?: number;
             };
@@ -2164,6 +2170,8 @@ export interface operations {
                 accountIds?: string;
                 from?: string;
                 to?: string;
+                minAmount?: components["schemas"]["Money"];
+                maxAmount?: components["schemas"]["Money"];
                 direction?: "any" | "D" | "C";
                 search?: string;
                 /** @description JSON array of { term, join? } clauses chained with and/or */

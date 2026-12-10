@@ -83,7 +83,8 @@ public static class EffectiveClassificationResolver
             Channel: line.Channel,
             Reference: line.Reference,
             CounterpartyName: line.CounterpartyName,
-            CounterpartyVpa: line.CounterpartyVpa);
+            CounterpartyVpa: line.CounterpartyVpa,
+            Amount: Money.FromDecimal(line.Amount));
 
     public static MatchableCounterpartyRule ToMatchableRule(
         CounterpartyRuleEntity rule,
@@ -98,7 +99,8 @@ public static class EffectiveClassificationResolver
             Priority: rule.Priority,
             EffectiveFrom: rule.EffectiveFrom,
             Retired: rule.RetiredAt is not null,
-            CounterpartyArchived: counterparty?.ArchivedAt is not null);
+            CounterpartyArchived: counterparty?.ArchivedAt is not null,
+            Amount: rule.Amount is decimal amt ? Money.FromDecimal(amt) : null);
 
     public static ResolvedClassification Resolve(
         StatementLineEntity line,

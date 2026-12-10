@@ -20,6 +20,7 @@ import {
   type UnknownPayeeGroup,
 } from "@/api/client";
 import {
+  normalizeQueryMoney,
   serializeSearchClauses,
   useLedgerFilters,
 } from "@/app/LedgerFilterContext";
@@ -29,9 +30,11 @@ import { TransfersPanel } from "@/features/transfers/TransfersPanel";
 import { formatDateOnly } from "@/lib/dates";
 import { formatInr, parsePaise } from "@/lib/money";
 import { Button } from "@/ui/button";
+import { SortableHeader, type SortDirection } from "@/ui/sortable-header";
 import { StatusBadge } from "@/ui/status-badge";
 
 type ReviewTab = "unknown" | "transfers" | "decide_later" | "rules" | "lines";
+type RuleSortField = "priority" | "counterparty" | "match" | "amount" | "effective" | "status";
 
 const STANDALONE_RULE_KEY = "__standalone__";
 
@@ -89,12 +92,16 @@ export function ReviewPage({ initialTab = "unknown" }: { initialTab?: ReviewTab 
     setAccountIds,
     setFrom,
     setTo,
+    setMinAmount,
+    setMaxAmount,
     setDirection,
     setSearchClauses,
     resetSharedFilters,
   } = useLedgerFilters();
 
   const [activeTab, setActiveTab] = useState<ReviewTab>(initialTab);
+  const [ruleSortBy, setRuleSortBy] = useState<RuleSortField>("priority");
+  const [ruleSortDir, setRuleSortDir] = useState<SortDirection>("asc");
 
   // Rule creator state (inline on an UnknownPayeeGroup or standalone in Rules tab)
   const [editingGroupKey, setEditingGroupKey] = useState<string | null>(null);
@@ -112,6 +119,7 @@ export function ReviewPage({ initialTab = "unknown" }: { initialTab?: ReviewTab 
   const [rulePattern, setRulePattern] = useState("");
   const [ruleAccountId, setRuleAccountId] = useState<number | "">("");
   const [ruleDirection, setRuleDirection] = useState<"" | "D" | "C">("");
+  const [ruleAmount, setRuleAmount] = useState("");
   const [rulePriority, setRulePriority] = useState("100");
   const [ruleAppliesAll, setRuleAppliesAll] = useState(true);
   const [ruleAppliesDate, setRuleAppliesDate] = useState("");
@@ -125,15 +133,34 @@ export function ReviewPage({ initialTab = "unknown" }: { initialTab?: ReviewTab 
     [filters.searchClauses],
   );
 
+  const normalizedMinAmount = useMemo(
+    () => normalizeQueryMoney(filters.minAmount),
+    [filters.minAmount],
+  );
+  const normalizedMaxAmount = useMemo(
+    () => normalizeQueryMoney(filters.maxAmount),
+    [filters.maxAmount],
+  );
+
   const unknownQueryParams = useMemo(
     () => ({
       accountIds: filters.accountIds.length > 0 ? filters.accountIds.join(",") : undefined,
       from: filters.from || undefined,
       to: filters.to || undefined,
+      minAmount: normalizedMinAmount,
+      maxAmount: normalizedMaxAmount,
       direction: filters.direction !== "any" ? filters.direction : undefined,
       searchClauses: serializedSearchClauses,
     }),
-    [filters.accountIds, filters.from, filters.to, filters.direction, serializedSearchClauses],
+    [
+      filters.accountIds,
+      filters.from,
+      filters.to,
+      normalizedMinAmount,
+      normalizedMaxAmount,
+      filters.direction,
+      serializedSearchClauses,
+    ],
   );
 
   const unknownQuery = useQuery({
@@ -225,6 +252,7 @@ export function ReviewPage({ initialTab = "unknown" }: { initialTab?: ReviewTab 
     setRulePattern("");
     setRuleAccountId("");
     setRuleDirection("");
+    setRuleAmount("");
     setRulePriority("100");
     setRuleAppliesAll(true);
     setRuleAppliesDate("");
@@ -259,6 +287,7 @@ export function ReviewPage({ initialTab = "unknown" }: { initialTab?: ReviewTab 
     setRulePattern(group.pattern);
     setRuleAccountId("");
     setRuleDirection("");
+    setRuleAmount("");
     setRulePriority("100");
     setRuleAppliesAll(true);
     setRuleAppliesDate(group.sample[0]?.postingDate ?? "");
@@ -344,12 +373,19 @@ export function ReviewPage({ initialTab = "unknown" }: { initialTab?: ReviewTab 
         throw new Error("Select an effective start date or choose All past data.");
       }
 
+      const trimmedAmount = ruleAmount.trim();
+      const normalizedAmount = trimmedAmount ? normalizeQueryMoney(trimmedAmount) : undefined;
+      if (trimmedAmount && (!normalizedAmount || parsePaise(normalizedAmount) <= 0n)) {
+        throw new Error("Exact amount must be a positive decimal amount (e.g. 499.00).");
+      }
+
       return createCounterpartyRule({
         counterpartyId: targetCpId,
         matchField: ruleMatchField,
         pattern: rulePattern.trim(),
         accountId: ruleAccountId === "" ? null : ruleAccountId,
         direction: ruleDirection || null,
+        amount: normalizedAmount ?? null,
         priority,
         appliesFrom: ruleAppliesAll ? null : ruleAppliesDate,
       });
@@ -385,6 +421,13 @@ export function ReviewPage({ initialTab = "unknown" }: { initialTab?: ReviewTab 
       return;
     }
 
+    const trimmedAmount = ruleAmount.trim();
+    const normalizedAmount = trimmedAmount ? normalizeQueryMoney(trimmedAmount) : undefined;
+    if (trimmedAmount && (!normalizedAmount || parsePaise(normalizedAmount) <= 0n)) {
+      setActionError("Exact amount must be a positive decimal amount (e.g. 499.00).");
+      return;
+    }
+
     const priority = Number(rulePriority.trim() || "100");
     previewMutation.mutate({
       counterpartyId: cpIdForPreview,
@@ -392,9 +435,58 @@ export function ReviewPage({ initialTab = "unknown" }: { initialTab?: ReviewTab 
       pattern: rulePattern.trim(),
       accountId: ruleAccountId === "" ? null : ruleAccountId,
       direction: ruleDirection || null,
+      amount: normalizedAmount ?? null,
       priority: Number.isInteger(priority) ? priority : 100,
       appliesFrom: ruleAppliesAll ? null : (ruleAppliesDate || null),
     });
+  }
+
+  const sortedRules = useMemo(() => {
+    const factor = ruleSortDir === "asc" ? 1 : -1;
+    return [...rules].sort((a, b) => {
+      let cmp = 0;
+      switch (ruleSortBy) {
+        case "priority":
+          cmp = a.priority - b.priority;
+          break;
+        case "counterparty": {
+          const nameA = cpMap.get(a.counterpartyId)?.displayName ?? `#${a.counterpartyId}`;
+          const nameB = cpMap.get(b.counterpartyId)?.displayName ?? `#${b.counterpartyId}`;
+          cmp = nameA.localeCompare(nameB, undefined, { sensitivity: "base" });
+          break;
+        }
+        case "match":
+          cmp = `${a.matchField}:${a.pattern}`.localeCompare(`${b.matchField}:${b.pattern}`, undefined, {
+            sensitivity: "base",
+          });
+          break;
+        case "amount": {
+          const amtA = a.amount ? parsePaise(a.amount) : -1n;
+          const amtB = b.amount ? parsePaise(b.amount) : -1n;
+          cmp = amtA < amtB ? -1 : amtA > amtB ? 1 : 0;
+          break;
+        }
+        case "effective":
+          cmp = (a.effectiveFrom ?? "").localeCompare(b.effectiveFrom ?? "");
+          break;
+        case "status": {
+          const stA = a.retired ? "retired" : a.isSystem ? "system" : "active";
+          const stB = b.retired ? "retired" : b.isSystem ? "system" : "active";
+          cmp = stA.localeCompare(stB);
+          break;
+        }
+      }
+      return cmp !== 0 ? cmp * factor : b.id - a.id;
+    });
+  }, [rules, ruleSortBy, ruleSortDir, cpMap]);
+
+  function toggleRuleSort(field: RuleSortField) {
+    if (ruleSortBy === field) {
+      setRuleSortDir((prev) => (prev === "asc" ? "desc" : "asc"));
+    } else {
+      setRuleSortBy(field);
+      setRuleSortDir("asc");
+    }
   }
 
   const unknownGroups = unknownQuery.data ?? [];
@@ -671,6 +763,20 @@ export function ReviewPage({ initialTab = "unknown" }: { initialTab?: ReviewTab 
               </select>
             </div>
             <div>
+              <label htmlFor="rule-amount" className="block text-xs font-medium text-secondary-foreground">
+                Exact amount (optional)
+              </label>
+              <input
+                id="rule-amount"
+                type="text"
+                inputMode="decimal"
+                placeholder="Any amount"
+                value={ruleAmount}
+                onChange={(e) => setRuleAmount(e.target.value)}
+                className="mt-1 h-nav-row w-full rounded-md border border-border bg-card px-3 text-sm text-foreground tabular-nums"
+              />
+            </div>
+            <div>
               <label htmlFor="rule-priority" className="block text-xs font-medium text-secondary-foreground">
                 Priority (lower wins)
               </label>
@@ -831,6 +937,10 @@ export function ReviewPage({ initialTab = "unknown" }: { initialTab?: ReviewTab 
             onFromChange={setFrom}
             to={filters.to}
             onToChange={setTo}
+            minAmount={filters.minAmount}
+            onMinAmountChange={setMinAmount}
+            maxAmount={filters.maxAmount}
+            onMaxAmountChange={setMaxAmount}
             direction={filters.direction}
             onDirectionChange={setDirection}
             searchClauses={filters.searchClauses}
@@ -968,16 +1078,60 @@ export function ReviewPage({ initialTab = "unknown" }: { initialTab?: ReviewTab 
               <table className="w-full border-collapse text-left text-sm">
                 <thead>
                   <tr className="border-b border-border text-xs text-muted-foreground">
-                    <th className="py-2 pr-3 font-medium">Priority</th>
-                    <th className="py-2 pr-3 font-medium">Counterparty</th>
-                    <th className="py-2 pr-3 font-medium">Match</th>
-                    <th className="py-2 pr-3 font-medium">Effective</th>
-                    <th className="py-2 pr-3 font-medium">Status</th>
+                    <th className="py-2 pr-3">
+                      <SortableHeader
+                        label="Priority"
+                        active={ruleSortBy === "priority"}
+                        direction={ruleSortDir}
+                        onToggle={() => toggleRuleSort("priority")}
+                      />
+                    </th>
+                    <th className="py-2 pr-3">
+                      <SortableHeader
+                        label="Counterparty"
+                        active={ruleSortBy === "counterparty"}
+                        direction={ruleSortDir}
+                        onToggle={() => toggleRuleSort("counterparty")}
+                      />
+                    </th>
+                    <th className="py-2 pr-3">
+                      <SortableHeader
+                        label="Match"
+                        active={ruleSortBy === "match"}
+                        direction={ruleSortDir}
+                        onToggle={() => toggleRuleSort("match")}
+                      />
+                    </th>
+                    <th className="py-2 pr-3 text-right">
+                      <SortableHeader
+                        label="Amount"
+                        align="right"
+                        active={ruleSortBy === "amount"}
+                        direction={ruleSortDir}
+                        onToggle={() => toggleRuleSort("amount")}
+                      />
+                    </th>
+                    <th className="py-2 pr-3">
+                      <SortableHeader
+                        label="Effective"
+                        active={ruleSortBy === "effective"}
+                        direction={ruleSortDir}
+                        onToggle={() => toggleRuleSort("effective")}
+                      />
+                    </th>
+                    <th className="py-2 pr-3">
+                      <SortableHeader
+                        label="Status"
+                        active={ruleSortBy === "status"}
+                        direction={ruleSortDir}
+                        onToggle={() => toggleRuleSort("status")}
+                      />
+                    </th>
                     <th className="py-2 text-right font-medium">Action</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {rules.map((rule) => {
+                  {sortedRules.map((rule) => {
                     const cp = cpMap.get(rule.counterpartyId);
                     return (
                       <tr key={rule.id} className="border-b border-border last:border-b-0">
@@ -987,6 +1141,9 @@ export function ReviewPage({ initialTab = "unknown" }: { initialTab?: ReviewTab 
                         </td>
                         <td className="py-2.5 pr-3 text-xs text-secondary-foreground">
                           {rule.matchField}: <code>{rule.pattern}</code>
+                        </td>
+                        <td className="py-2.5 pr-3 text-right text-xs text-foreground tabular-nums">
+                          {rule.amount ? formatInr(rule.amount) : "Any"}
                         </td>
                         <td className="py-2.5 pr-3 text-xs text-muted-foreground">
                           {rule.effectiveFrom ? formatDateOnly(rule.effectiveFrom) : "All past"}

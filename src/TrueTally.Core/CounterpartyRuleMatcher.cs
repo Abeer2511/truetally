@@ -11,7 +11,8 @@ public sealed record MatchableStatementLine(
     string Channel,
     string? Reference,
     string? CounterpartyName,
-    string? CounterpartyVpa);
+    string? CounterpartyVpa,
+    Money Amount = default);
 
 public sealed record MatchableCounterpartyRule(
     int Id,
@@ -23,7 +24,8 @@ public sealed record MatchableCounterpartyRule(
     int Priority,
     DateOnly? EffectiveFrom,
     bool Retired,
-    bool CounterpartyArchived);
+    bool CounterpartyArchived,
+    Money? Amount = null);
 
 /// <summary>
 /// Matches statement lines against active counterparty rules (architecture §4.4, schema.md).
@@ -86,6 +88,11 @@ public static class CounterpartyRuleMatcher
         }
 
         if (rule.EffectiveFrom is DateOnly effectiveFrom && line.PostingDate < effectiveFrom)
+        {
+            return false;
+        }
+
+        if (rule.Amount is Money requiredAmount && line.Amount != requiredAmount)
         {
             return false;
         }

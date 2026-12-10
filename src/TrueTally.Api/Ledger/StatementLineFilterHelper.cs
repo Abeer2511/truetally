@@ -12,6 +12,8 @@ public sealed record StatementLineFilter(
     IReadOnlyList<int> AccountIds,
     DateOnly? From,
     DateOnly? To,
+    Money? MinAmount,
+    Money? MaxAmount,
     string? Direction,
     IReadOnlyList<SearchClause> SearchClauses);
 
@@ -70,6 +72,33 @@ internal static class StatementLineFilterHelper
         }
 
         return ids;
+    }
+
+    public static (Money? MinAmount, Money? MaxAmount) ParseAmountRange(string? minRaw, string? maxRaw)
+    {
+        var min = ParseOptionalNonNegativeMoney(minRaw, "minAmount");
+        var max = ParseOptionalNonNegativeMoney(maxRaw, "maxAmount");
+        if (min is Money minVal && max is Money maxVal && minVal > maxVal)
+        {
+            throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "minAmount cannot exceed maxAmount.");
+        }
+
+        return (min, max);
+    }
+
+    private static Money? ParseOptionalNonNegativeMoney(string? raw, string paramName)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return null;
+        }
+
+        if (!Money.TryParse(raw.Trim(), out var parsed) || parsed.IsNegative)
+        {
+            throw new LineLabelProblemException(400, "validation_failed", "Validation failed", $"{paramName} must be a non-negative decimal string.");
+        }
+
+        return parsed;
     }
 
     public static string? ParseDirection(string? direction)
@@ -193,6 +222,18 @@ internal static class StatementLineFilterHelper
         if (filter.To is DateOnly toDate)
         {
             query = query.Where(l => l.PostingDate <= toDate);
+        }
+
+        if (filter.MinAmount is Money minAmount)
+        {
+            var minDecimal = minAmount.Amount;
+            query = query.Where(l => l.Amount >= minDecimal);
+        }
+
+        if (filter.MaxAmount is Money maxAmount)
+        {
+            var maxDecimal = maxAmount.Amount;
+            query = query.Where(l => l.Amount <= maxDecimal);
         }
 
         if (filter.Direction is { } direction)

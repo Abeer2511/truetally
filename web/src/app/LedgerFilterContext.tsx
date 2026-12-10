@@ -12,6 +12,8 @@ export interface LedgerFilterState {
   accountIds: number[];
   from: string;
   to: string;
+  minAmount: string;
+  maxAmount: string;
   direction: PolarityFilter;
   searchClauses: SearchClauseItem[];
 }
@@ -21,6 +23,8 @@ export interface LedgerFilterContextValue {
   setAccountIds: (accountIds: number[]) => void;
   setFrom: (from: string) => void;
   setTo: (to: string) => void;
+  setMinAmount: (minAmount: string) => void;
+  setMaxAmount: (maxAmount: string) => void;
   setDirection: (direction: PolarityFilter) => void;
   setSearchClauses: (clauses: SearchClauseItem[]) => void;
   resetSharedFilters: () => void;
@@ -35,9 +39,28 @@ export function createInitialLedgerFilters(): LedgerFilterState {
     accountIds: [],
     from: "",
     to: "",
+    minAmount: "",
+    maxAmount: "",
     direction: "any",
     searchClauses: createInitialSearchClauses(),
   };
+}
+
+export function normalizeQueryMoney(raw: string): string | undefined {
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    return undefined;
+  }
+  if (/^\d{1,16}$/.test(trimmed)) {
+    return `${trimmed}.00`;
+  }
+  if (/^\d{1,16}\.\d$/.test(trimmed)) {
+    return `${trimmed}0`;
+  }
+  if (/^\d{1,16}\.\d{2}$/.test(trimmed)) {
+    return trimmed;
+  }
+  return undefined;
 }
 
 export function serializeSearchClauses(clauses: SearchClauseItem[]): string | undefined {
@@ -72,6 +95,14 @@ export function useLedgerFilterStateValue(): LedgerFilterContextValue {
     setFilters((prev) => ({ ...prev, to }));
   }, []);
 
+  const setMinAmount = useCallback((minAmount: string) => {
+    setFilters((prev) => ({ ...prev, minAmount }));
+  }, []);
+
+  const setMaxAmount = useCallback((maxAmount: string) => {
+    setFilters((prev) => ({ ...prev, maxAmount }));
+  }, []);
+
   const setDirection = useCallback((direction: PolarityFilter) => {
     setFilters((prev) => ({ ...prev, direction }));
   }, []);
@@ -93,6 +124,8 @@ export function useLedgerFilterStateValue(): LedgerFilterContextValue {
     setAccountIds,
     setFrom,
     setTo,
+    setMinAmount,
+    setMaxAmount,
     setDirection,
     setSearchClauses,
     resetSharedFilters,

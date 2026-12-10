@@ -497,6 +497,7 @@ internal static class Stage1ModelConfiguration
             {
                 t.HasCheckConstraint("CK_counterparty_rules_match_field", CheckSql.InList("match_field", RuleMatchFields.All));
                 t.HasCheckConstraint("CK_counterparty_rules_direction", CheckSql.NullableInList("direction", LineDirections.All));
+                t.HasCheckConstraint("CK_counterparty_rules_amount", "[amount] IS NULL OR [amount] > 0");
             });
 
             b.HasKey(x => x.Id);
@@ -506,6 +507,7 @@ internal static class Stage1ModelConfiguration
             b.Property(x => x.Pattern).HasColumnName("pattern").HasColumnType("nvarchar(100)").IsRequired();
             b.Property(x => x.AccountId).HasColumnName("account_id");
             b.Property(x => x.Direction).HasColumnName("direction").HasColumnType("char(1)");
+            b.Property(x => x.Amount).HasColumnName("amount").HasColumnType("decimal(18,2)");
             b.Property(x => x.Priority).HasColumnName("priority").IsRequired();
             b.Property(x => x.EffectiveFrom).HasColumnName("effective_from").HasColumnType("date");
             b.Property(x => x.RetiredAt).HasColumnName("retired_at").HasColumnType("datetimeoffset(3)");

@@ -756,6 +756,10 @@ namespace TrueTally.Data.Migrations
                         .HasColumnType("int")
                         .HasColumnName("account_id");
 
+                    b.Property<decimal?>("Amount")
+                        .HasColumnType("decimal(18,2)")
+                        .HasColumnName("amount");
+
                     b.Property<int>("CounterpartyId")
                         .HasColumnType("int")
                         .HasColumnName("counterparty_id");
@@ -813,6 +817,8 @@ namespace TrueTally.Data.Migrations
 
                     b.ToTable("counterparty_rules", "tt", t =>
                         {
+                            t.HasCheckConstraint("CK_counterparty_rules_amount", "[amount] IS NULL OR [amount] > 0");
+
                             t.HasCheckConstraint("CK_counterparty_rules_direction", "[direction] IS NULL OR [direction] IN ('D', 'C')");
 
                             t.HasCheckConstraint("CK_counterparty_rules_match_field", "[match_field] IN ('vpa_prefix', 'vpa_exact', 'name_prefix', 'name_contains', 'descriptor_contains', 'reference_exact', 'channel')");
