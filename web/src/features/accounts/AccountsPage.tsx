@@ -17,6 +17,7 @@ import { toDisplayErrorMessage } from "@/lib/errors";
 import { formatMoney, isNegativeMoney, isValidMoneyString } from "@/lib/money";
 import { cn } from "@/lib/utils";
 import { Button } from "@/ui/button";
+import { PortfolioSections } from "./PortfolioSections";
 
 type CreatableAccountKind = Exclude<Account["kind"], "clearing">;
 type AccountInstitution = Account["institution"];
@@ -599,6 +600,8 @@ export function AccountsPage() {
           </div>
         )}
       </section>
+
+      <PortfolioSections accounts={accounts} />
     </div>
   );
 }

@@ -67,6 +67,17 @@ public static class LogEvents
     public const string ImportSessionEnded = "session.ended";
     public const string EntryManualCreated = "entry.manual_created";
 
+    public const string LlmCallCompleted = "llm.call_completed";
+    public const string LlmCallRefusedSize = "llm.call_refused_size";
+    public const string LlmCallFailed = "llm.call_failed";
+    public const string ExtractionReviewCreated = "review.extraction_created";
+    public const string ExtractionReviewFixed = "review.extraction_fixed";
+    public const string ExtractionReviewDiscarded = "review.extraction_discarded";
+    public const string FixedDepositChanged = "portfolio.fixed_deposit_changed";
+    public const string InsurancePolicyChanged = "portfolio.insurance_policy_changed";
+    public const string LoanChanged = "portfolio.loan_changed";
+    public const string ValuationRecorded = "portfolio.valuation_recorded";
+
     public static IReadOnlyList<string> All { get; } = typeof(LogEvents)
         .GetFields(BindingFlags.Public | BindingFlags.Static | BindingFlags.FlattenHierarchy)
         .Where(static f => f.IsLiteral && !f.IsInitOnly && f.FieldType == typeof(string))

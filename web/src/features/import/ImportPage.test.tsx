@@ -65,6 +65,10 @@ describe("ImportPage", () => {
         ]);
       }
 
+      if (url.includes("/api/extraction-reviews") && method === "GET") {
+        return jsonResponse([]);
+      }
+
       if (url.endsWith("/api/documents") && method === "GET") {
         return jsonResponse([
           {
@@ -374,6 +378,10 @@ describe("ImportPage", () => {
           ]);
         }
 
+        if (url.includes("/api/extraction-reviews") && method === "GET") {
+          return jsonResponse([]);
+        }
+
         if (url.endsWith("/api/documents") && method === "GET") {
           return jsonResponse([
             {
@@ -623,6 +631,10 @@ describe("ImportPage", () => {
         ]);
       }
 
+      if (url.includes("/api/extraction-reviews") && method === "GET") {
+        return jsonResponse([]);
+      }
+
       if (url.endsWith("/api/documents") && method === "GET") {
         return jsonResponse([
           {
@@ -714,6 +726,146 @@ describe("ImportPage", () => {
     ).toBeInTheDocument();
     expect(
       screen.getByText(/Running balance at page 8, row 1 \(01 Apr 2026\): expected ₹2,779\.61, printed ₹2,779\.62 \(\+₹0\.01\)/),
+    ).toBeInTheDocument();
+  });
+
+  it("displays open extraction review with source pages beside editable JSON and re-checks edits", async () => {
+    let reviewState: "open" | "fixed" = "open";
+    let reviewDetail = "closing_balance at document: expected 750.00, found 999.00";
+    let reviewCheck: string | null = "closing_balance";
+    let reviewJson = '{"openingBalance":"500.00","closingBalance":"999.00","lines":[]}';
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input instanceof Request ? input.url : String(input);
+      const method = (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase();
+
+      if (url.includes("/api/accounts") && method === "GET") {
+        return jsonResponse([]);
+      }
+
+      if (url.endsWith("/api/documents") && method === "GET") {
+        return jsonResponse([
+          {
+            id: 30,
+            docType: "axis_card",
+            accountId: null,
+            originalFilename: "axis-card.pdf",
+            pageCount: 1,
+            status: reviewState === "fixed" ? "parsed" : "rejected",
+            rejectCode: reviewState === "fixed" ? null : "extraction_review_required",
+            rejectDetail: reviewState === "fixed" ? null : reviewDetail,
+            parserName: null,
+            parserVersion: null,
+            receivedAt: "2026-12-11T07:00:00Z",
+            committedAt: null,
+            jobId: null,
+          },
+        ]);
+      }
+
+      if (url.includes("/api/extraction-reviews") && method === "GET") {
+        return jsonResponse(
+          reviewState === "open"
+            ? [
+                {
+                  id: 5,
+                  documentId: 30,
+                  docType: "axis_card",
+                  llmCallId: 9,
+                  state: "open",
+                  failedCheck: reviewCheck,
+                  failedDetail: reviewDetail,
+                  extractedJson: reviewJson,
+                  sourcePages: [
+                    {
+                      pageNumber: 1,
+                      lines: ["Card XXXX4455", "Total Amount Due: 750.00"],
+                    },
+                  ],
+                  createdAt: "2026-12-11T07:00:00Z",
+                  updatedAt: "2026-12-11T07:00:00Z",
+                },
+              ]
+            : [],
+        );
+      }
+
+      if (url.endsWith("/api/extraction-reviews/5") && method === "PUT") {
+        reviewState = "fixed";
+        reviewCheck = null;
+        reviewDetail = "";
+        const body = JSON.parse(String(init?.body ?? "{}")) as { extractedJson: string };
+        reviewJson = body.extractedJson;
+        return jsonResponse({
+          id: 5,
+          documentId: 30,
+          docType: "axis_card",
+          llmCallId: 9,
+          state: "fixed",
+          failedCheck: null,
+          failedDetail: null,
+          extractedJson: reviewJson,
+          sourcePages: [
+            {
+              pageNumber: 1,
+              lines: ["Card XXXX4455", "Total Amount Due: 750.00"],
+            },
+          ],
+          createdAt: "2026-12-11T07:00:00Z",
+          updatedAt: "2026-12-11T07:05:00Z",
+        });
+      }
+
+      if (url.includes("/api/documents/30/preview") && method === "GET") {
+        return jsonResponse({
+          documentId: 30,
+          sectionIndex: 0,
+          docType: "axis_card",
+          accountId: null,
+          candidateAccountIds: [],
+          periodStart: "2026-11-01",
+          periodEnd: "2026-11-30",
+          openingBalance: "500.00",
+          closingBalance: "750.00",
+          totalLines: 0,
+          newLines: 0,
+          existingLines: 0,
+          possibleDuplicates: [],
+          lines: [],
+          checks: [{ name: "closing_balance", passed: true }],
+          roundingAdjustments: [],
+          overlapsClosedMonth: null,
+          committed: false,
+          sections: [],
+        });
+      }
+
+      throw new Error(`Unexpected request: ${method} ${url}`);
+    });
+
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(
+      <QueryClientProvider client={createAppQueryClient()}>
+        <MemoryRouter>
+          <ImportPage />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    expect(
+      await screen.findByText(/Extraction reviews needing attention \(1\)/),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/Total Amount Due: 750\.00/)).toBeInTheDocument();
+
+    const textarea = screen.getByLabelText("Extracted JSON (editable)") as HTMLTextAreaElement;
+    fireEvent.change(textarea, {
+      target: { value: '{"openingBalance":"500.00","closingBalance":"750.00","lines":[]}' },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Re-check & stage" }));
+
+    expect(
+      await screen.findByText(/Document #30 passed checks and is now staged for Preview & Commit\./),
     ).toBeInTheDocument();
   });
 });

@@ -22,6 +22,7 @@ import { formatMoney, isNegativeMoney, sumMoneyStrings } from "@/lib/money";
 import { cn } from "@/lib/utils";
 import { Button } from "@/ui/button";
 import { StatusBadge } from "@/ui/status-badge";
+import { ExtractionReviewPanel } from "./ExtractionReviewPanel";
 
 interface ParsedRejectDetail {
   check: string;
@@ -1034,6 +1035,24 @@ export function ImportPage() {
           </div>
         </section>
       ) : null}
+
+      <ExtractionReviewPanel
+        onPromotedToStaged={(documentId) => {
+          setOpenTabs((prev) => {
+            const tabKey = `doc-${documentId}`;
+            const nextTab: ImportTab = {
+              key: tabKey,
+              fileName: `Document #${documentId}`,
+              outcome: "queued",
+              documentId,
+              jobId: null,
+            };
+            const exists = prev.some((t) => t.key === tabKey || t.documentId === documentId);
+            return exists ? prev : [...prev, nextTab];
+          });
+          setActiveTabKey(`doc-${documentId}`);
+        }}
+      />
 
       <section className="rounded-lg border border-border bg-card p-5">
         <h2 className="text-base font-medium text-foreground">Uploaded documents</h2>

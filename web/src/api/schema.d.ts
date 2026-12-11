@@ -794,6 +794,208 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/llm/usage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["getLlmUsage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/extraction-reviews": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["listExtractionReviews"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/extraction-reviews/{reviewId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                reviewId: components["parameters"]["ReviewId"];
+            };
+            cookie?: never;
+        };
+        get: operations["getExtractionReview"];
+        put: operations["updateExtractionReview"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/extraction-reviews/{reviewId}/discard": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                reviewId: components["parameters"]["ReviewId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["discardExtractionReview"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/fixed-deposits": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["listFixedDeposits"];
+        put?: never;
+        post: operations["createFixedDeposit"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/fixed-deposits/{fixedDepositId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                fixedDepositId: components["parameters"]["FixedDepositId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete: operations["deleteFixedDeposit"];
+        options?: never;
+        head?: never;
+        patch: operations["updateFixedDeposit"];
+        trace?: never;
+    };
+    "/api/insurance-policies": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["listInsurancePolicies"];
+        put?: never;
+        post: operations["createInsurancePolicy"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/insurance-policies/{policyId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                policyId: components["parameters"]["PolicyId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete: operations["deleteInsurancePolicy"];
+        options?: never;
+        head?: never;
+        patch: operations["updateInsurancePolicy"];
+        trace?: never;
+    };
+    "/api/loans": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["listLoans"];
+        put?: never;
+        post: operations["createLoan"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/loans/{loanId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                loanId: components["parameters"]["LoanId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete: operations["deleteLoan"];
+        options?: never;
+        head?: never;
+        patch: operations["updateLoan"];
+        trace?: never;
+    };
+    "/api/valuations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["listValuations"];
+        put?: never;
+        post: operations["createManualValuation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/net-worth": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["getNetWorth"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -849,6 +1051,7 @@ export interface components {
              *     validation_failed, not_found, conflict, password_protected, no_text_layer, unknown_layout,
              *     running_balance, opening_closing, account_not_matched, unbalanced_entry,
              *     splits_do_not_sum, month_not_covered, already_committed, not_parsed, payload_too_large,
+             *     refused_size, llm_quota_exceeded, cas_parse_failed, extraction_review_required,
              *     schema_behind (503 on every path except /api/session* and /api/health*).
              */
             code: string;
@@ -1438,6 +1641,249 @@ export interface components {
             sessionIdleMinutes?: number;
             /** @description Automatic secondary backup mirror directory containing truetally-backup.marker (e.g. D:\TrueTally-backup). */
             externalBackupPath?: string | null;
+            /** @description OpenAI model identifier configured for extraction (D-019). */
+            llmModel?: string;
+            llmSoftWarningUsd?: components["schemas"]["NullableMoney"];
+            llmMaxInputTokensPerDoc?: number;
+            casparserPythonPath?: string | null;
+        };
+        LlmCallSummary: {
+            /** Format: int64 */
+            id: number;
+            purpose: string;
+            documentId: number | null;
+            modelRequested: string | null;
+            modelReturned: string | null;
+            promptVersion: string | null;
+            schemaVersion: string | null;
+            inputTokens: number | null;
+            outputTokens: number | null;
+            costUsd: string;
+            latencyMs: number | null;
+            /** @enum {string} */
+            outcome: "ok" | "invalid_json" | "refused_size" | "http_error";
+            attempt: number;
+            /** Format: date-time */
+            at: string;
+        };
+        LlmUsage: {
+            month: components["schemas"]["YearMonth"];
+            model: string;
+            openAiKeyConfigured: boolean;
+            callCount: number;
+            inputTokens: number;
+            outputTokens: number;
+            totalCostUsd: string;
+            softWarningUsd: components["schemas"]["NullableMoney"];
+            softWarningTriggered: boolean;
+            recentCalls: components["schemas"]["LlmCallSummary"][];
+        };
+        /** @enum {string} */
+        ExtractionReviewState: "open" | "fixed" | "discarded";
+        ExtractionReviewPageText: {
+            pageNumber: number;
+            lines: string[];
+        };
+        ExtractionReview: {
+            id: number;
+            documentId: number;
+            docType: components["schemas"]["DocType"];
+            /** Format: int64 */
+            llmCallId: number | null;
+            state: components["schemas"]["ExtractionReviewState"];
+            failedCheck: string | null;
+            failedDetail: string | null;
+            extractedJson: string;
+            sourcePages: components["schemas"]["ExtractionReviewPageText"][];
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            updatedAt: string;
+        };
+        ExtractionReviewUpdateInput: {
+            extractedJson: string;
+        };
+        /** @enum {string} */
+        FixedDepositKind: "fd" | "rd";
+        /** @enum {string} */
+        CompoundingFrequency: "monthly" | "quarterly" | "half_yearly" | "yearly" | "at_maturity";
+        FixedDeposit: {
+            id: number;
+            accountId: number;
+            kind: components["schemas"]["FixedDepositKind"];
+            principalOrInstalment: components["schemas"]["Money"];
+            annualRatePercent: string;
+            compounding: components["schemas"]["CompoundingFrequency"];
+            /** Format: date */
+            startDate: string;
+            /** Format: date */
+            maturityDate: string;
+            maturityAmount: components["schemas"]["NullableMoney"];
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            updatedAt: string;
+        };
+        FixedDepositInput: {
+            accountId: number;
+            kind: components["schemas"]["FixedDepositKind"];
+            principalOrInstalment: components["schemas"]["Money"];
+            annualRatePercent: string;
+            compounding: components["schemas"]["CompoundingFrequency"];
+            /** Format: date */
+            startDate: string;
+            /** Format: date */
+            maturityDate: string;
+            maturityAmount?: components["schemas"]["NullableMoney"];
+        };
+        FixedDepositPatch: {
+            principalOrInstalment?: components["schemas"]["Money"];
+            annualRatePercent?: string;
+            compounding?: components["schemas"]["CompoundingFrequency"];
+            /** Format: date */
+            maturityDate?: string;
+            maturityAmount?: components["schemas"]["NullableMoney"];
+        };
+        /** @enum {string} */
+        InsurancePolicyKind: "term" | "health" | "vehicle" | "other";
+        /** @enum {string} */
+        PremiumFrequency: "monthly" | "quarterly" | "half_yearly" | "yearly" | "single";
+        InsurancePolicy: {
+            id: number;
+            name: string;
+            insurer: string;
+            kind: components["schemas"]["InsurancePolicyKind"];
+            sumAssured: components["schemas"]["Money"];
+            premium: components["schemas"]["Money"];
+            frequency: components["schemas"]["PremiumFrequency"];
+            /** Format: date */
+            renewalDate: string | null;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            updatedAt: string;
+        };
+        InsurancePolicyInput: {
+            name: string;
+            insurer: string;
+            kind: components["schemas"]["InsurancePolicyKind"];
+            sumAssured: components["schemas"]["Money"];
+            premium: components["schemas"]["Money"];
+            frequency: components["schemas"]["PremiumFrequency"];
+            /** Format: date */
+            renewalDate?: string | null;
+        };
+        InsurancePolicyPatch: {
+            name?: string;
+            insurer?: string;
+            kind?: components["schemas"]["InsurancePolicyKind"];
+            sumAssured?: components["schemas"]["Money"];
+            premium?: components["schemas"]["Money"];
+            frequency?: components["schemas"]["PremiumFrequency"];
+            /** Format: date */
+            renewalDate?: string | null;
+        };
+        Loan: {
+            id: number;
+            accountId: number;
+            counterpartyId: number | null;
+            principal: components["schemas"]["Money"];
+            annualRatePercent: string;
+            /** Format: date */
+            startDate: string;
+            emi: components["schemas"]["NullableMoney"];
+            tenureMonths: number | null;
+            purpose: string | null;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            updatedAt: string;
+        };
+        LoanInput: {
+            accountId: number;
+            counterpartyId?: number | null;
+            principal: components["schemas"]["Money"];
+            annualRatePercent: string;
+            /** Format: date */
+            startDate: string;
+            emi?: components["schemas"]["NullableMoney"];
+            tenureMonths?: number | null;
+            purpose?: string | null;
+        };
+        LoanPatch: {
+            counterpartyId?: number | null;
+            principal?: components["schemas"]["Money"];
+            annualRatePercent?: string;
+            emi?: components["schemas"]["NullableMoney"];
+            tenureMonths?: number | null;
+            purpose?: string | null;
+        };
+        /** @enum {string} */
+        ValuationOrigin: "statement" | "estimate" | "manual";
+        /** @enum {string} */
+        InstrumentKind: "stock_in" | "mf" | "etf" | "stock_us" | "bond" | "other";
+        ValuationSnapshot: {
+            id: number;
+            accountId: number;
+            instrumentId: number | null;
+            instrumentName: string | null;
+            instrumentKind: components["schemas"]["InstrumentKind"] | null;
+            isin: string | null;
+            symbol: string | null;
+            /** Format: date */
+            asOf: string;
+            units: string | null;
+            price: string | null;
+            value: string;
+            currency: components["schemas"]["Currency"];
+            valueInr: components["schemas"]["Money"];
+            fxRate: string | null;
+            /** @enum {string|null} */
+            fxSource: "statement" | "indmoney" | "manual" | "derived" | null;
+            costInr: components["schemas"]["NullableMoney"];
+            unrealisedGainInr: components["schemas"]["NullableMoney"];
+            origin: components["schemas"]["ValuationOrigin"];
+            documentId: number | null;
+            ageDays: number;
+        };
+        ManualValuationInput: {
+            accountId: number;
+            /** Format: date */
+            asOf: string;
+            valueInr: components["schemas"]["Money"];
+            costInr?: components["schemas"]["NullableMoney"];
+            instrumentName?: string | null;
+            symbol?: string | null;
+            isin?: string | null;
+            instrumentKind?: components["schemas"]["InstrumentKind"];
+        };
+        NetWorthAccountRow: {
+            accountId: number;
+            accountName: string;
+            accountKind: components["schemas"]["AccountKind"];
+            institution: components["schemas"]["Institution"];
+            valueInr: components["schemas"]["Money"];
+            costInr: components["schemas"]["NullableMoney"];
+            unrealisedGainInr: components["schemas"]["NullableMoney"];
+            /** Format: date */
+            asOf: string | null;
+            ageDays: number | null;
+            /** @description ledger | statement | estimate | manual */
+            source: string;
+        };
+        NetWorthSummary: {
+            /** Format: date */
+            asOf: string;
+            totalAssetsInr: components["schemas"]["Money"];
+            totalLiabilitiesInr: components["schemas"]["Money"];
+            netWorthInr: components["schemas"]["Money"];
+            totalCostInr: components["schemas"]["Money"];
+            unrealisedGainInr: components["schemas"]["Money"];
+            accounts: components["schemas"]["NetWorthAccountRow"][];
+            snapshots: components["schemas"]["ValuationSnapshot"][];
+            fixedDepositsCount: number;
+            insurancePoliciesCount: number;
+            loansCount: number;
         };
     };
     responses: {
@@ -1456,6 +1902,10 @@ export interface components {
         DocumentId: number;
         LineKey: components["schemas"]["LineKey"];
         YearMonth: components["schemas"]["YearMonth"];
+        ReviewId: number;
+        FixedDepositId: number;
+        PolicyId: number;
+        LoanId: number;
     };
     requestBodies: never;
     headers: never;
@@ -1974,6 +2424,8 @@ export interface operations {
                         /** @enum {string} */
                         decision: "keep" | "skip";
                     }[];
+                    /** @description Required when committing an INDmoney holdings snapshot (D-075). Positive decimal rate up to 6 decimal places. */
+                    usdInrRate?: string | null;
                 };
             };
         };
@@ -2973,6 +3425,500 @@ export interface operations {
             401: components["responses"]["Problem"];
             409: components["responses"]["Problem"];
             429: components["responses"]["Problem"];
+        };
+    };
+    getLlmUsage: {
+        parameters: {
+            query?: {
+                month?: components["schemas"]["YearMonth"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Monthly OpenAI gateway token usage, call counts, and cost summary (no prompt or response text) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LlmUsage"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+        };
+    };
+    listExtractionReviews: {
+        parameters: {
+            query?: {
+                state?: components["schemas"]["ExtractionReviewState"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Extraction reviews ordered newest first */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExtractionReview"][];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+        };
+    };
+    getExtractionReview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                reviewId: components["parameters"]["ReviewId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Extraction review with failed check details and source pages */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExtractionReview"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+        };
+    };
+    updateExtractionReview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                reviewId: components["parameters"]["ReviewId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ExtractionReviewUpdateInput"];
+            };
+        };
+        responses: {
+            /** @description Updated extraction review after deterministic re-checking */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExtractionReview"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+        };
+    };
+    discardExtractionReview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                reviewId: components["parameters"]["ReviewId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Extraction review marked discarded */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExtractionReview"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+        };
+    };
+    listFixedDeposits: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Fixed and recurring deposits */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FixedDeposit"][];
+                };
+            };
+            401: components["responses"]["Problem"];
+        };
+    };
+    createFixedDeposit: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FixedDepositInput"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FixedDeposit"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+        };
+    };
+    deleteFixedDeposit: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                fixedDepositId: components["parameters"]["FixedDepositId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+        };
+    };
+    updateFixedDeposit: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                fixedDepositId: components["parameters"]["FixedDepositId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FixedDepositPatch"];
+            };
+        };
+        responses: {
+            /** @description Updated */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FixedDeposit"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+        };
+    };
+    listInsurancePolicies: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Insurance policies */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InsurancePolicy"][];
+                };
+            };
+            401: components["responses"]["Problem"];
+        };
+    };
+    createInsurancePolicy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InsurancePolicyInput"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InsurancePolicy"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+        };
+    };
+    deleteInsurancePolicy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                policyId: components["parameters"]["PolicyId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+        };
+    };
+    updateInsurancePolicy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                policyId: components["parameters"]["PolicyId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InsurancePolicyPatch"];
+            };
+        };
+        responses: {
+            /** @description Updated */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InsurancePolicy"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+        };
+    };
+    listLoans: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Tracked loans */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Loan"][];
+                };
+            };
+            401: components["responses"]["Problem"];
+        };
+    };
+    createLoan: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LoanInput"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Loan"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+        };
+    };
+    deleteLoan: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                loanId: components["parameters"]["LoanId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+        };
+    };
+    updateLoan: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                loanId: components["parameters"]["LoanId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LoanPatch"];
+            };
+        };
+        responses: {
+            /** @description Updated */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Loan"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+        };
+    };
+    listValuations: {
+        parameters: {
+            query?: {
+                accountId?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Valuation snapshots ordered newest first */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ValuationSnapshot"][];
+                };
+            };
+            401: components["responses"]["Problem"];
+        };
+    };
+    createManualValuation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ManualValuationInput"];
+            };
+        };
+        responses: {
+            /** @description Created manual valuation snapshot */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ValuationSnapshot"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+        };
+    };
+    getNetWorth: {
+        parameters: {
+            query?: {
+                asOf?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Consolidated net worth using latest valuation snapshots and ledger balances (D-083) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NetWorthSummary"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
         };
     };
 }

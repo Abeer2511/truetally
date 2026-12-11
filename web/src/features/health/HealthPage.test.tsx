@@ -168,26 +168,31 @@ describe("HealthPage", () => {
   it("renders AccountsPage with Indian-grouped money", async () => {
     vi.stubGlobal(
       "fetch",
-      vi.fn(async () =>
-        jsonResponse([
-          {
-            id: 1,
-            kind: "savings",
-            name: "SBI Savings (Dev)",
-            institution: "sbi",
-            maskedIdentifier: "1234",
-            currency: "INR",
-            openingDate: "2026-01-01",
-            openingBalance: "141250.00",
-            balance: "141250.00",
-            balanceAsOf: "2026-01-01",
-            isSpendingAccount: true,
-            statementDueDay: null,
-            coveredTo: null,
-            archived: false,
-          },
-        ]),
-      ),
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = typeof input === "string" ? input : input instanceof Request ? input.url : String(input);
+        if (url.includes("/api/accounts")) {
+          return jsonResponse([
+            {
+              id: 1,
+              kind: "savings",
+              name: "SBI Savings (Dev)",
+              institution: "sbi",
+              maskedIdentifier: "1234",
+              currency: "INR",
+              openingDate: "2026-01-01",
+              openingBalance: "141250.00",
+              balance: "141250.00",
+              balanceAsOf: "2026-01-01",
+              isSpendingAccount: true,
+              statementDueDay: null,
+              coveredTo: null,
+              archived: false,
+            },
+          ]);
+        }
+
+        return jsonResponse([]);
+      }),
     );
 
     render(

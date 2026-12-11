@@ -241,17 +241,14 @@ public sealed partial class DocumentImportService(
 
             var effectiveType = doc.DocType != DocTypes.Unknown ? doc.DocType : detectedType;
             ParsedStatement parsed;
-            string targetInstitution;
 
             switch (effectiveType)
             {
                 case DocTypes.SbiStatement:
                     parsed = SbiStatementParser.Parse(wordDocument);
-                    targetInstitution = Institutions.Sbi;
                     break;
                 case DocTypes.AxisStatement:
                     parsed = AxisStatementParser.Parse(wordDocument);
-                    targetInstitution = Institutions.Axis;
                     break;
                 default:
                     await RejectDocumentAsync(db, doc, "unknown_layout", "unknown_layout at document", "document", cancellationToken)
@@ -259,141 +256,24 @@ public sealed partial class DocumentImportService(
                     throw new JobFailureException("unknown_layout", "unknown_layout at document");
             }
 
-            var activeAccounts = await db.Accounts
-                .AsNoTracking()
-                .Where(a => a.ArchivedAt == null && a.Institution == targetInstitution)
-                .ToListAsync(cancellationToken)
+            var stageSummary = await StageParsedStatementAsync(db, doc, parsed, now, cancellationToken)
                 .ConfigureAwait(false);
 
-            // Clear any prior staged rows in case of re-parse.
-            var oldSections = await db.StagedStatementSections
-                .Where(s => s.DocumentId == documentId)
-                .ToListAsync(cancellationToken)
-                .ConfigureAwait(false);
-            if (oldSections.Count > 0)
-            {
-                db.StagedStatementSections.RemoveRange(oldSections);
-                await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
-            }
-
-            var nonEmptySections = parsed.NonEmptySections;
-            if (nonEmptySections.Count == 0)
+            if (stageSummary is null)
             {
                 await RejectDocumentAsync(db, doc, "no_statement_table", "no_statement_table at document", "document", cancellationToken)
                     .ConfigureAwait(false);
                 throw new JobFailureException("no_statement_table", "no_statement_table at document");
             }
 
-            int? documentLevelAccountId = null;
-            var totalLines = 0;
-            var totalRoundingAdjustments = 0;
-
-            foreach (var section in nonEmptySections)
-            {
-                int? matchedAccountId = null;
-                if (!string.IsNullOrEmpty(section.MaskedLast4))
-                {
-                    var expectedKind = section.IsLiabilityAccount ? AccountKinds.Loan : AccountKinds.Savings;
-                    var matchingByDigits = activeAccounts
-                        .Where(a => string.Equals(a.MaskedIdentifier, section.MaskedLast4, StringComparison.Ordinal))
-                        .ToList();
-
-                    var kindPreferred = matchingByDigits.Where(a => a.Kind == expectedKind).ToList();
-                    if (kindPreferred.Count == 1)
-                    {
-                        matchedAccountId = kindPreferred[0].Id;
-                    }
-                    else if (matchingByDigits.Count == 1)
-                    {
-                        matchedAccountId = matchingByDigits[0].Id;
-                    }
-                }
-
-                if (documentLevelAccountId is null && matchedAccountId is int matched && !section.IsLiabilityAccount)
-                {
-                    documentLevelAccountId = matched;
-                }
-
-                var stagedSection = new StagedStatementSectionEntity
-                {
-                    DocumentId = documentId,
-                    SectionIndex = section.SectionIndex,
-                    AccountType = Truncate(section.AccountType, 40),
-                    IsLiability = section.IsLiabilityAccount,
-                    MaskedAccountNumber = section.MaskedAccountNumber is null ? null : Truncate(section.MaskedAccountNumber, 32),
-                    MaskedLast4 = section.MaskedLast4,
-                    MatchedAccountId = matchedAccountId,
-                    PeriodStart = section.PeriodStart,
-                    PeriodEnd = section.PeriodEnd,
-                    OpeningBalance = section.OpeningBalance.Amount,
-                    ClosingBalance = section.ClosingBalance.Amount,
-                    RoundingAdjustmentsJson = SerializeRoundingAdjustments(section.RoundingAdjustments),
-                    CreatedAt = now,
-                };
-                totalRoundingAdjustments += section.RoundingAdjustments.Count;
-
-                db.StagedStatementSections.Add(stagedSection);
-                await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
-
-                foreach (var line in section.Lines)
-                {
-                    db.StagedStatementLines.Add(new StagedStatementLineEntity
-                    {
-                        SectionId = stagedSection.Id,
-                        DocumentId = documentId,
-                        LineIndex = line.LineIndex,
-                        PostingDate = line.PostingDate,
-                        ValueDate = line.ValueDate,
-                        Amount = line.Amount.Amount,
-                        Direction = line.Direction,
-                        Reference = line.Reference,
-                        Occurrence = line.Occurrence,
-                        Description = line.Description,
-                        RunningBalance = line.RunningBalance.Amount,
-                        Channel = line.Channel,
-                        UpiKind = line.UpiKind,
-                        CounterpartyName = line.CounterpartyName,
-                        CounterpartyVpa = line.CounterpartyVpa,
-                        CounterpartyBank = line.CounterpartyBank,
-                        Page = line.Page,
-                        RowOnPage = line.RowOnPage,
-                        CreatedAt = now,
-                    });
-                    totalLines++;
-                }
-
-                await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
-            }
-
-            if (documentLevelAccountId is null)
-            {
-                documentLevelAccountId = await db.StagedStatementSections
-                    .AsNoTracking()
-                    .Where(s => s.DocumentId == documentId && s.MatchedAccountId != null)
-                    .OrderBy(static s => s.SectionIndex)
-                    .Select(static s => s.MatchedAccountId)
-                    .FirstOrDefaultAsync(cancellationToken)
-                    .ConfigureAwait(false);
-            }
-
-            doc.PageCount = (short)parsed.PageCount;
-            doc.ParserName = parsed.ParserName;
-            doc.ParserVersion = parsed.ParserVersion;
-            doc.AccountId = documentLevelAccountId;
-            doc.Status = DocumentStatuses.Parsed;
-            doc.RejectCode = null;
-            doc.RejectDetail = null;
-            doc.UpdatedAt = timeProvider.GetUtcNow();
-            await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
-
             logger.Information(
                 "Event {EventCode} document {DocumentId} pages {PageCount} sections {SectionCount} lines {LineCount} roundingAdjustments {RoundingAdjustmentCount}",
                 LogEvents.DocumentParsed,
                 doc.Id,
                 parsed.PageCount,
-                nonEmptySections.Count,
-                totalLines,
-                totalRoundingAdjustments);
+                stageSummary.Value.SectionCount,
+                stageSummary.Value.LineCount,
+                stageSummary.Value.RoundingAdjustmentCount);
         }
         catch (PdfWordReadException ex)
         {
@@ -1294,6 +1174,17 @@ public sealed partial class DocumentImportService(
         await db.StatementPeriods.ExecuteDeleteAsync(cancellationToken).ConfigureAwait(false);
         await db.StagedStatementLines.ExecuteDeleteAsync(cancellationToken).ConfigureAwait(false);
         await db.StagedStatementSections.ExecuteDeleteAsync(cancellationToken).ConfigureAwait(false);
+        await db.ExtractionReviews.ExecuteDeleteAsync(cancellationToken).ConfigureAwait(false);
+        await db.ValuationSnapshots
+            .Where(static v => v.DocumentId != null)
+            .ExecuteDeleteAsync(cancellationToken)
+            .ConfigureAwait(false);
+        await db.LlmCalls
+            .Where(static c => c.DocumentId != null)
+            .ExecuteUpdateAsync(
+                static setters => setters.SetProperty(static c => c.DocumentId, static _ => (int?)null),
+                cancellationToken)
+            .ConfigureAwait(false);
         await db.SourceDocumentContents.ExecuteDeleteAsync(cancellationToken).ConfigureAwait(false);
         var documentsDeleted = await db.SourceDocuments.ExecuteDeleteAsync(cancellationToken).ConfigureAwait(false);
         await db.LabelSplits.ExecuteDeleteAsync(cancellationToken).ConfigureAwait(false);
@@ -1725,6 +1616,178 @@ public sealed partial class DocumentImportService(
         decimal ExpectedBalance,
         decimal FoundBalance,
         decimal AccountDelta);
+
+    internal async Task RejectUnsupportedLlmDocumentAsync(int documentId, CancellationToken cancellationToken)
+    {
+        await using var db = await dbFactory.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
+        var doc = await db.SourceDocuments
+            .FirstOrDefaultAsync(d => d.Id == documentId, cancellationToken)
+            .ConfigureAwait(false);
+
+        if (doc is null)
+        {
+            throw new JobFailureException("document_not_found");
+        }
+
+        await RejectDocumentAsync(db, doc, "unknown_layout", "unknown_layout at document", "document", cancellationToken)
+            .ConfigureAwait(false);
+        throw new JobFailureException("unknown_layout", "unknown_layout at document");
+    }
+
+    internal static async Task<(int SectionCount, int LineCount, int RoundingAdjustmentCount)?> StageParsedStatementAsync(
+        TrueTallyDbContext db,
+        SourceDocumentEntity doc,
+        ParsedStatement parsed,
+        DateTimeOffset now,
+        CancellationToken cancellationToken)
+    {
+        var targetInstitution = parsed.DocType switch
+        {
+            DocTypes.SbiStatement => Institutions.Sbi,
+            DocTypes.AxisStatement or DocTypes.AxisCard => Institutions.Axis,
+            DocTypes.SbiCard => Institutions.SbiCard,
+            DocTypes.IciciCard => Institutions.Icici,
+            _ => null,
+        };
+
+        var activeAccountsQuery = db.Accounts
+            .AsNoTracking()
+            .Where(static a => a.ArchivedAt == null);
+        if (targetInstitution is not null)
+        {
+            activeAccountsQuery = activeAccountsQuery.Where(a => a.Institution == targetInstitution);
+        }
+
+        var activeAccounts = await activeAccountsQuery
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false);
+
+        var oldSections = await db.StagedStatementSections
+            .Where(s => s.DocumentId == doc.Id)
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false);
+        if (oldSections.Count > 0)
+        {
+            db.StagedStatementSections.RemoveRange(oldSections);
+            await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+        }
+
+        var nonEmptySections = parsed.NonEmptySections;
+        if (nonEmptySections.Count == 0)
+        {
+            return null;
+        }
+
+        int? documentLevelAccountId = null;
+        var totalLines = 0;
+        var totalRoundingAdjustments = 0;
+
+        foreach (var section in nonEmptySections)
+        {
+            int? matchedAccountId = null;
+            if (!string.IsNullOrEmpty(section.MaskedLast4))
+            {
+                var expectedKind = section.AccountType.Contains("CARD", StringComparison.OrdinalIgnoreCase)
+                    || parsed.DocType is DocTypes.AxisCard or DocTypes.SbiCard or DocTypes.IciciCard
+                        ? AccountKinds.CreditCard
+                        : section.IsLiabilityAccount
+                            ? AccountKinds.Loan
+                            : AccountKinds.Savings;
+
+                var matchingByDigits = activeAccounts
+                    .Where(a => string.Equals(a.MaskedIdentifier, section.MaskedLast4, StringComparison.Ordinal))
+                    .ToList();
+
+                var kindPreferred = matchingByDigits.Where(a => a.Kind == expectedKind).ToList();
+                if (kindPreferred.Count == 1)
+                {
+                    matchedAccountId = kindPreferred[0].Id;
+                }
+                else if (matchingByDigits.Count == 1)
+                {
+                    matchedAccountId = matchingByDigits[0].Id;
+                }
+            }
+
+            if (documentLevelAccountId is null && matchedAccountId is int matched && !section.IsLiabilityAccount)
+            {
+                documentLevelAccountId = matched;
+            }
+
+            var stagedSection = new StagedStatementSectionEntity
+            {
+                DocumentId = doc.Id,
+                SectionIndex = section.SectionIndex,
+                AccountType = Truncate(section.AccountType, 40),
+                IsLiability = section.IsLiabilityAccount,
+                MaskedAccountNumber = section.MaskedAccountNumber is null ? null : Truncate(section.MaskedAccountNumber, 32),
+                MaskedLast4 = section.MaskedLast4,
+                MatchedAccountId = matchedAccountId,
+                PeriodStart = section.PeriodStart,
+                PeriodEnd = section.PeriodEnd,
+                OpeningBalance = section.OpeningBalance.Amount,
+                ClosingBalance = section.ClosingBalance.Amount,
+                RoundingAdjustmentsJson = SerializeRoundingAdjustments(section.RoundingAdjustments),
+                CreatedAt = now,
+            };
+            totalRoundingAdjustments += section.RoundingAdjustments.Count;
+
+            db.StagedStatementSections.Add(stagedSection);
+            await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+
+            foreach (var line in section.Lines)
+            {
+                db.StagedStatementLines.Add(new StagedStatementLineEntity
+                {
+                    SectionId = stagedSection.Id,
+                    DocumentId = doc.Id,
+                    LineIndex = line.LineIndex,
+                    PostingDate = line.PostingDate,
+                    ValueDate = line.ValueDate,
+                    Amount = line.Amount.Amount,
+                    Direction = line.Direction,
+                    Reference = line.Reference,
+                    Occurrence = line.Occurrence,
+                    Description = line.Description,
+                    RunningBalance = line.RunningBalance.Amount,
+                    Channel = line.Channel,
+                    UpiKind = line.UpiKind,
+                    CounterpartyName = line.CounterpartyName,
+                    CounterpartyVpa = line.CounterpartyVpa,
+                    CounterpartyBank = line.CounterpartyBank,
+                    Page = line.Page,
+                    RowOnPage = line.RowOnPage,
+                    CreatedAt = now,
+                });
+                totalLines++;
+            }
+
+            await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+        }
+
+        if (documentLevelAccountId is null)
+        {
+            documentLevelAccountId = await db.StagedStatementSections
+                .AsNoTracking()
+                .Where(s => s.DocumentId == doc.Id && s.MatchedAccountId != null)
+                .OrderBy(static s => s.SectionIndex)
+                .Select(static s => s.MatchedAccountId)
+                .FirstOrDefaultAsync(cancellationToken)
+                .ConfigureAwait(false);
+        }
+
+        doc.PageCount = (short)parsed.PageCount;
+        doc.ParserName = parsed.ParserName;
+        doc.ParserVersion = parsed.ParserVersion;
+        doc.AccountId = documentLevelAccountId;
+        doc.Status = DocumentStatuses.Parsed;
+        doc.RejectCode = null;
+        doc.RejectDetail = null;
+        doc.UpdatedAt = now;
+        await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+
+        return (nonEmptySections.Count, totalLines, totalRoundingAdjustments);
+    }
 
     private static string Truncate(string value, int maxLength)
     {

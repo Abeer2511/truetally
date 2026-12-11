@@ -19,6 +19,7 @@ using TrueTally.Data;
 using TrueTally.Data.Backups;
 using TrueTally.Data.Jobs;
 using TrueTally.Jobs;
+using TrueTally.Llm;
 using TrueTally.Security;
 
 namespace TrueTally.Api.Hosting;
@@ -157,6 +158,9 @@ public static class TrueTallyApiHost
             keysDirectory,
             sp.GetRequiredService<IKeyProtector>(),
             sp.GetRequiredService<TimeProvider>()));
+        services.TryAddSingleton(sp => new OpenAiKeyStore(
+            keysDirectory,
+            sp.GetRequiredService<IKeyProtector>()));
 
         var connectionString = configuration.GetConnectionString("Default");
         if (!string.IsNullOrWhiteSpace(connectionString))
@@ -174,7 +178,9 @@ public static class TrueTallyApiHost
             services.TryAddSingleton<IJobStore, EfJobStore>();
             services.TryAddSingleton<ISqlBackupOperations, SqlBackupOperations>();
             services.TryAddSingleton<BackupService>();
+            services.TryAddSingleton<LlmGateway>();
             services.TryAddSingleton<DocumentImportService>();
+            services.TryAddSingleton<ExtractionReviewService>();
             services.TryAddSingleton<LineLabelService>();
             services.TryAddSingleton<CounterpartyService>();
             services.TryAddSingleton<UnknownPayeesService>();
@@ -187,6 +193,7 @@ public static class TrueTallyApiHost
             services.AddHostedService<SchemaGuardStartupHostedService>();
             services.TryAddEnumerable(ServiceDescriptor.Singleton<IJobHandler, BackupJobHandler>());
             services.TryAddEnumerable(ServiceDescriptor.Singleton<IJobHandler, ParseDocumentJobHandler>());
+            services.TryAddEnumerable(ServiceDescriptor.Singleton<IJobHandler, LlmExtractJobHandler>());
             services.TryAddEnumerable(ServiceDescriptor.Singleton<IJobHandler, RederiveJobHandler>());
             services.TryAddSingleton<JobRunner>();
             services.TryAddSingleton<BackupScheduler>();
@@ -208,6 +215,7 @@ public static class TrueTallyApiHost
         services.TryAddSingleton<SessionService>();
 
         services.TryAddEnumerable(ServiceDescriptor.Singleton<ITrueTallyTask, SetPassphraseTask>());
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<ITrueTallyTask, SetOpenAiKeyTask>());
         services.TryAddEnumerable(ServiceDescriptor.Singleton<ITrueTallyTask, CreateRecoveryKeyTask>());
         services.TryAddEnumerable(ServiceDescriptor.Singleton<ITrueTallyTask, RecoverKeyTask>());
         services.TryAddEnumerable(ServiceDescriptor.Singleton<ITrueTallyTask, RestoreTestTask>());
@@ -473,6 +481,9 @@ public static class TrueTallyApiHost
             app.MapAnalyticsEndpoints();
             app.MapJobEndpoints();
             app.MapBackupEndpoints();
+            app.MapLlmEndpoints();
+            app.MapExtractionReviewEndpoints();
+            app.MapPortfolioManualEndpoints();
         }
 
         hostOptions?.ConfigureAdditionalEndpoints?.Invoke(app);

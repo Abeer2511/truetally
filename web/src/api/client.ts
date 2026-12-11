@@ -45,6 +45,21 @@ export type ImportSession = components["schemas"]["ImportSession"];
 export type MonthlySpending = components["schemas"]["MonthlySpending"];
 export type PeriodSpending = components["schemas"]["PeriodSpending"];
 export type SpendingTrendPoint = components["schemas"]["SpendingTrendPoint"];
+export type ExtractionReview = components["schemas"]["ExtractionReview"];
+export type ExtractionReviewState = components["schemas"]["ExtractionReviewState"];
+export type ExtractionReviewUpdateInput = components["schemas"]["ExtractionReviewUpdateInput"];
+export type LlmUsage = components["schemas"]["LlmUsage"];
+export type FixedDeposit = components["schemas"]["FixedDeposit"];
+export type FixedDepositInput = components["schemas"]["FixedDepositInput"];
+export type FixedDepositPatch = components["schemas"]["FixedDepositPatch"];
+export type InsurancePolicy = components["schemas"]["InsurancePolicy"];
+export type InsurancePolicyInput = components["schemas"]["InsurancePolicyInput"];
+export type InsurancePolicyPatch = components["schemas"]["InsurancePolicyPatch"];
+export type Loan = components["schemas"]["Loan"];
+export type LoanInput = components["schemas"]["LoanInput"];
+export type LoanPatch = components["schemas"]["LoanPatch"];
+export type ValuationSnapshot = components["schemas"]["ValuationSnapshot"];
+export type ManualValuationInput = components["schemas"]["ManualValuationInput"];
 
 export type LinesPage = NonNullable<
   paths["/api/lines"]["get"]["responses"]["200"]["content"]["application/json"]
@@ -561,5 +576,94 @@ export async function fetchEntry(entryId: number): Promise<EntryItem> {
 
 export async function createManualEntry(body: ManualEntryInput): Promise<EntryItem> {
   const result = await api.POST("/api/entries", { body });
+  return unwrap(result);
+}
+
+export async function fetchExtractionReviews(state?: ExtractionReviewState): Promise<ExtractionReview[]> {
+  const result = await api.GET("/api/extraction-reviews", state ? { params: { query: { state } } } : undefined);
+  return unwrap(result);
+}
+
+export async function updateExtractionReview(
+  reviewId: number,
+  body: ExtractionReviewUpdateInput,
+): Promise<ExtractionReview> {
+  const result = await api.PUT("/api/extraction-reviews/{reviewId}", {
+    params: { path: { reviewId } },
+    body,
+  });
+  return unwrap(result);
+}
+
+export async function discardExtractionReview(reviewId: number): Promise<ExtractionReview> {
+  const result = await api.POST("/api/extraction-reviews/{reviewId}/discard", {
+    params: { path: { reviewId } },
+  });
+  return unwrap(result);
+}
+
+export async function fetchLlmUsage(month?: string): Promise<LlmUsage> {
+  const result = await api.GET("/api/llm/usage", month ? { params: { query: { month } } } : undefined);
+  return unwrap(result);
+}
+
+export async function fetchFixedDeposits(): Promise<FixedDeposit[]> {
+  const result = await api.GET("/api/fixed-deposits");
+  return unwrap(result);
+}
+
+export async function createFixedDeposit(body: FixedDepositInput): Promise<FixedDeposit> {
+  const result = await api.POST("/api/fixed-deposits", { body });
+  return unwrap(result);
+}
+
+export async function deleteFixedDeposit(fixedDepositId: number): Promise<void> {
+  const result = await api.DELETE("/api/fixed-deposits/{fixedDepositId}", {
+    params: { path: { fixedDepositId } },
+  });
+  unwrapEmpty(result);
+}
+
+export async function fetchInsurancePolicies(): Promise<InsurancePolicy[]> {
+  const result = await api.GET("/api/insurance-policies");
+  return unwrap(result);
+}
+
+export async function createInsurancePolicy(body: InsurancePolicyInput): Promise<InsurancePolicy> {
+  const result = await api.POST("/api/insurance-policies", { body });
+  return unwrap(result);
+}
+
+export async function deleteInsurancePolicy(policyId: number): Promise<void> {
+  const result = await api.DELETE("/api/insurance-policies/{policyId}", {
+    params: { path: { policyId } },
+  });
+  unwrapEmpty(result);
+}
+
+export async function fetchLoans(): Promise<Loan[]> {
+  const result = await api.GET("/api/loans");
+  return unwrap(result);
+}
+
+export async function createLoan(body: LoanInput): Promise<Loan> {
+  const result = await api.POST("/api/loans", { body });
+  return unwrap(result);
+}
+
+export async function deleteLoan(loanId: number): Promise<void> {
+  const result = await api.DELETE("/api/loans/{loanId}", {
+    params: { path: { loanId } },
+  });
+  unwrapEmpty(result);
+}
+
+export async function fetchValuations(accountId?: number): Promise<ValuationSnapshot[]> {
+  const result = await api.GET("/api/valuations", accountId ? { params: { query: { accountId } } } : undefined);
+  return unwrap(result);
+}
+
+export async function createManualValuation(body: ManualValuationInput): Promise<ValuationSnapshot> {
+  const result = await api.POST("/api/valuations", { body });
   return unwrap(result);
 }

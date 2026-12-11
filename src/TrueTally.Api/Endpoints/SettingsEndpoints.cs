@@ -3,8 +3,10 @@ using System.Text.Json.Serialization;
 using Microsoft.EntityFrameworkCore;
 using TrueTally.Api.Auth;
 using TrueTally.Api.Http;
+using TrueTally.Core;
 using TrueTally.Data;
 using TrueTally.Data.Entities;
+using TrueTally.Llm;
 
 namespace TrueTally.Api.Endpoints;
 
@@ -16,13 +18,18 @@ public sealed record Split503020Dto(
 public sealed record SettingsDto(
     [property: JsonPropertyName("split503020")] Split503020Dto Split503020,
     [property: JsonPropertyName("sessionIdleMinutes")] int SessionIdleMinutes,
-    [property: JsonPropertyName("externalBackupPath")] string? ExternalBackupPath);
+    [property: JsonPropertyName("externalBackupPath")] string? ExternalBackupPath,
+    [property: JsonPropertyName("llmModel")] string LlmModel = LlmGateway.DefaultModel,
+    [property: JsonPropertyName("llmSoftWarningUsd")] string? LlmSoftWarningUsd = null,
+    [property: JsonPropertyName("llmMaxInputTokensPerDoc")] int LlmMaxInputTokensPerDoc = LlmGateway.DefaultMaxInputTokensPerDoc,
+    [property: JsonPropertyName("casparserPythonPath")] string? CasparserPythonPath = null);
 
 public static class SettingsEndpoints
 {
     public const string SplitKey = "analytics.split_50_30_20";
     public const string IdleMinutesKey = "session.idle_minutes";
     public const string ExternalBackupPathKey = "backup.external_path";
+    public const string CasparserPythonPathKey = "casparser.python_path";
 
     public static IEndpointRouteBuilder MapSettingsEndpoints(this IEndpointRouteBuilder endpoints)
     {
@@ -125,6 +132,97 @@ public static class SettingsEndpoints
                         context.RequestAborted).ConfigureAwait(false);
                 }
 
+                if (root.TryGetProperty("llmModel", out var modelEl))
+                {
+                    if (modelEl.ValueKind != JsonValueKind.String)
+                    {
+                        return ApiMessages.ValidationProblem("Model identifier must be a non-empty string up to 60 characters.");
+                    }
+
+                    var llmModel = modelEl.GetString()?.Trim();
+                    if (string.IsNullOrEmpty(llmModel) || llmModel.Length > 60)
+                    {
+                        return ApiMessages.ValidationProblem("Model identifier must be between 1 and 60 characters.");
+                    }
+
+                    await UpsertSettingAsync(
+                        db,
+                        LlmGateway.ModelSettingKey,
+                        JsonSerializer.Serialize(llmModel),
+                        now,
+                        context.RequestAborted).ConfigureAwait(false);
+                }
+
+                if (root.TryGetProperty("llmSoftWarningUsd", out var warnEl))
+                {
+                    string? softWarn;
+                    if (warnEl.ValueKind == JsonValueKind.Null)
+                    {
+                        softWarn = null;
+                    }
+                    else if (warnEl.ValueKind == JsonValueKind.String
+                        && Money.TryParse(warnEl.GetString(), out var warnMoney)
+                        && !warnMoney.IsNegative)
+                    {
+                        softWarn = warnMoney.ToApiString();
+                    }
+                    else
+                    {
+                        return ApiMessages.ValidationProblem("Soft AI cost warning must be a non-negative two-decimal USD string (for example 2.00) or null.");
+                    }
+
+                    await UpsertSettingAsync(
+                        db,
+                        LlmGateway.SoftWarningUsdSettingKey,
+                        JsonSerializer.Serialize(softWarn),
+                        now,
+                        context.RequestAborted).ConfigureAwait(false);
+                }
+
+                if (root.TryGetProperty("llmMaxInputTokensPerDoc", out var maxTokensEl))
+                {
+                    if (!TryGetInt32Value(maxTokensEl, out var maxTokens)
+                        || maxTokens is < 1_000 or > 500_000)
+                    {
+                        return ApiMessages.ValidationProblem("Per-document input token limit must be a whole number between 1,000 and 500,000.");
+                    }
+
+                    await UpsertSettingAsync(
+                        db,
+                        LlmGateway.MaxInputTokensSettingKey,
+                        JsonSerializer.Serialize(maxTokens),
+                        now,
+                        context.RequestAborted).ConfigureAwait(false);
+                }
+
+                if (root.TryGetProperty("casparserPythonPath", out var pyEl))
+                {
+                    string? pythonPath;
+                    if (pyEl.ValueKind == JsonValueKind.Null)
+                    {
+                        pythonPath = null;
+                    }
+                    else if (pyEl.ValueKind == JsonValueKind.String)
+                    {
+                        pythonPath = pyEl.GetString()?.Trim();
+                        if (string.IsNullOrEmpty(pythonPath) || pythonPath.Length > 400)
+                        {
+                            return ApiMessages.ValidationProblem("Python executable path must be between 1 and 400 characters (or null).");
+                        }
+                    }
+                    else
+                    {
+                        return ApiMessages.ValidationProblem("Python executable path must be text or null.");
+                    }
+
+                    await UpsertSettingAsync(
+                        db,
+                        CasparserPythonPathKey,
+                        JsonSerializer.Serialize(pythonPath),
+                        now,
+                        context.RequestAborted).ConfigureAwait(false);
+                }
+
                 await db.SaveChangesAsync(context.RequestAborted).ConfigureAwait(false);
 
                 if (idleChanged)
@@ -146,7 +244,14 @@ public static class SettingsEndpoints
     {
         var rows = await db.Settings
             .AsNoTracking()
-            .Where(static s => s.Key == SplitKey || s.Key == IdleMinutesKey || s.Key == ExternalBackupPathKey)
+            .Where(static s =>
+                s.Key == SplitKey
+                || s.Key == IdleMinutesKey
+                || s.Key == ExternalBackupPathKey
+                || s.Key == LlmGateway.ModelSettingKey
+                || s.Key == LlmGateway.SoftWarningUsdSettingKey
+                || s.Key == LlmGateway.MaxInputTokensSettingKey
+                || s.Key == CasparserPythonPathKey)
             .ToDictionaryAsync(static s => s.Key, static s => s.ValueJson, cancellationToken)
             .ConfigureAwait(false);
 
@@ -162,7 +267,23 @@ public static class SettingsEndpoints
             ? JsonSerializer.Deserialize<string?>(extJson)
             : null;
 
-        return new SettingsDto(split, idleMinutes, externalPath);
+        var llmModel = rows.TryGetValue(LlmGateway.ModelSettingKey, out var modelJson)
+            ? JsonSerializer.Deserialize<string?>(modelJson) ?? LlmGateway.DefaultModel
+            : LlmGateway.DefaultModel;
+
+        string? softWarningUsd = rows.TryGetValue(LlmGateway.SoftWarningUsdSettingKey, out var warnJson)
+            ? JsonSerializer.Deserialize<string?>(warnJson)
+            : null;
+
+        var maxInputTokens = rows.TryGetValue(LlmGateway.MaxInputTokensSettingKey, out var maxTokJson)
+            ? JsonSerializer.Deserialize<int>(maxTokJson)
+            : LlmGateway.DefaultMaxInputTokensPerDoc;
+
+        string? pythonPath = rows.TryGetValue(CasparserPythonPathKey, out var pyJson)
+            ? JsonSerializer.Deserialize<string?>(pyJson)
+            : null;
+
+        return new SettingsDto(split, idleMinutes, externalPath, llmModel, softWarningUsd, maxInputTokens, pythonPath);
     }
 
     private static async Task UpsertSettingAsync(

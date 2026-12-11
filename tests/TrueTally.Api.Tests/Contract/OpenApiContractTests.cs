@@ -5,10 +5,13 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.OpenApi;
 using Shouldly;
+using TrueTally.Api.Documents;
 using TrueTally.Api.Tests.Documents;
 using TrueTally.Api.Tests.Logging;
 using TrueTally.Api.Tests.TestSupport;
 using TrueTally.Core;
+using TrueTally.Data;
+using TrueTally.Data.Entities;
 using TrueTally.Jobs;
 
 namespace TrueTally.Api.Tests.Contract;
@@ -127,6 +130,11 @@ public sealed class OpenApiContractTests
         int? createdTransferId = null;
         int? suggestedTransferId = null;
         int? startedSessionId = null;
+        int? extractionReviewId = null;
+        int? createdFixedDepositId = null;
+        int? createdPolicyId = null;
+        int? loanAccountId = null;
+        int? createdLoanId = null;
 
         return new(StringComparer.Ordinal)
         {
@@ -991,6 +999,308 @@ public sealed class OpenApiContractTests
             ["lock"] =
             [
                 () => harness.Client.PostAsync("/api/session/lock", content: null),
+            ],
+            ["getLlmUsage"] =
+            [
+                async () =>
+                {
+                    await harness.UnlockAsync();
+                    return await harness.Client.GetAsync("/api/llm/usage?month=2026-12");
+                },
+            ],
+            ["listExtractionReviews"] =
+            [
+                async () =>
+                {
+                    await harness.UnlockAsync();
+                    var dbFactory = harness.Services.GetRequiredService<IDbContextFactory<TrueTallyDbContext>>();
+                    int cardDocId;
+                    await using (var db = await dbFactory.CreateDbContextAsync())
+                    {
+                        var now = DateTimeOffset.UtcNow;
+                        var doc = new SourceDocumentEntity
+                        {
+                            Sha256 = System.Security.Cryptography.SHA256.HashData("contract-card-doc"u8),
+                            DocType = DocTypes.AxisCard,
+                            OriginalFilename = "axis-card-contract.pdf",
+                            SizeBytes = 128,
+                            Status = DocumentStatuses.Parsing,
+                            ReceivedAt = now,
+                            CreatedAt = now,
+                            UpdatedAt = now,
+                        };
+                        db.SourceDocuments.Add(doc);
+                        await db.SaveChangesAsync();
+                        cardDocId = doc.Id;
+                    }
+
+                    var reviewService = harness.Services.GetRequiredService<ExtractionReviewService>();
+                    var created = await reviewService.CreateOpenReviewAsync(
+                        cardDocId,
+                        llmCallId: null,
+                        extractedJson: """{"openingBalance":"0.00","closingBalance":"99.00","lines":[{"postingDate":"2026-11-05","amount":"100.00","direction":"D","description":"SHOP"}]}""",
+                        failedCheck: "closing_balance",
+                        failedDetail: "closing_balance at document: expected 100.00, found 99.00",
+                        CancellationToken.None);
+                    extractionReviewId = created.Id;
+
+                    return await harness.Client.GetAsync("/api/extraction-reviews?state=open");
+                },
+            ],
+            ["getExtractionReview"] =
+            [
+                async () =>
+                {
+                    await harness.UnlockAsync();
+                    return await harness.Client.GetAsync($"/api/extraction-reviews/{extractionReviewId}");
+                },
+            ],
+            ["updateExtractionReview"] =
+            [
+                async () =>
+                {
+                    await harness.UnlockAsync();
+                    return await harness.Client.PutAsJsonAsync(
+                        $"/api/extraction-reviews/{extractionReviewId}",
+                        new { extractedJson = "not-json" });
+                },
+                async () =>
+                {
+                    await harness.UnlockAsync();
+                    return await harness.Client.PutAsJsonAsync(
+                        $"/api/extraction-reviews/{extractionReviewId}",
+                        new
+                        {
+                            extractedJson = """{"openingBalance":"0.00","closingBalance":"100.00","lines":[{"postingDate":"2026-11-05","amount":"100.00","direction":"D","description":"SHOP"}]}""",
+                        });
+                },
+            ],
+            ["discardExtractionReview"] =
+            [
+                async () =>
+                {
+                    await harness.UnlockAsync();
+                    var dbFactory = harness.Services.GetRequiredService<IDbContextFactory<TrueTallyDbContext>>();
+                    int discardDocId;
+                    await using (var db = await dbFactory.CreateDbContextAsync())
+                    {
+                        var now = DateTimeOffset.UtcNow;
+                        var doc = new SourceDocumentEntity
+                        {
+                            Sha256 = System.Security.Cryptography.SHA256.HashData("contract-card-discard"u8),
+                            DocType = DocTypes.AxisCard,
+                            OriginalFilename = "axis-card-discard.pdf",
+                            SizeBytes = 128,
+                            Status = DocumentStatuses.Parsing,
+                            ReceivedAt = now,
+                            CreatedAt = now,
+                            UpdatedAt = now,
+                        };
+                        db.SourceDocuments.Add(doc);
+                        await db.SaveChangesAsync();
+                        discardDocId = doc.Id;
+                    }
+
+                    var reviewService = harness.Services.GetRequiredService<ExtractionReviewService>();
+                    var created = await reviewService.CreateOpenReviewAsync(
+                        discardDocId,
+                        llmCallId: null,
+                        extractedJson: """{"openingBalance":"0.00","closingBalance":"99.00","lines":[]}""",
+                        failedCheck: "closing_balance",
+                        failedDetail: "closing_balance at document: expected 0.00, found 99.00",
+                        CancellationToken.None);
+
+                    return await harness.Client.PostAsync($"/api/extraction-reviews/{created.Id}/discard", content: null);
+                },
+            ],
+            ["listFixedDeposits"] =
+            [
+                async () =>
+                {
+                    await harness.UnlockAsync();
+                    return await harness.Client.GetAsync("/api/fixed-deposits");
+                },
+            ],
+            ["createFixedDeposit"] =
+            [
+                async () =>
+                {
+                    await harness.UnlockAsync();
+                    var response = await harness.Client.PostAsJsonAsync("/api/fixed-deposits", new
+                    {
+                        accountId = createdAccountId,
+                        kind = "fd",
+                        principalOrInstalment = "100000.00",
+                        annualRatePercent = "7.25",
+                        compounding = "quarterly",
+                        startDate = "2026-01-01",
+                        maturityDate = "2027-01-01",
+                        maturityAmount = "107449.00",
+                    });
+                    if (response.IsSuccessStatusCode)
+                    {
+                        using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+                        createdFixedDepositId = doc.RootElement.GetProperty("id").GetInt32();
+                    }
+
+                    return response;
+                },
+            ],
+            ["updateFixedDeposit"] =
+            [
+                async () =>
+                {
+                    await harness.UnlockAsync();
+                    return await harness.Client.PatchAsJsonAsync(
+                        $"/api/fixed-deposits/{createdFixedDepositId}",
+                        new { annualRatePercent = "7.50" });
+                },
+            ],
+            ["deleteFixedDeposit"] =
+            [
+                async () =>
+                {
+                    await harness.UnlockAsync();
+                    return await harness.Client.DeleteAsync($"/api/fixed-deposits/{createdFixedDepositId}");
+                },
+            ],
+            ["listInsurancePolicies"] =
+            [
+                async () =>
+                {
+                    await harness.UnlockAsync();
+                    return await harness.Client.GetAsync("/api/insurance-policies");
+                },
+            ],
+            ["createInsurancePolicy"] =
+            [
+                async () =>
+                {
+                    await harness.UnlockAsync();
+                    var response = await harness.Client.PostAsJsonAsync("/api/insurance-policies", new
+                    {
+                        name = "Contract Term Shield",
+                        insurer = "HDFC Life",
+                        kind = "term",
+                        sumAssured = "10000000.00",
+                        premium = "22000.00",
+                        frequency = "yearly",
+                        renewalDate = "2027-06-01",
+                    });
+                    if (response.IsSuccessStatusCode)
+                    {
+                        using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+                        createdPolicyId = doc.RootElement.GetProperty("id").GetInt32();
+                    }
+
+                    return response;
+                },
+            ],
+            ["updateInsurancePolicy"] =
+            [
+                async () =>
+                {
+                    await harness.UnlockAsync();
+                    return await harness.Client.PatchAsJsonAsync(
+                        $"/api/insurance-policies/{createdPolicyId}",
+                        new { premium = "23000.00" });
+                },
+            ],
+            ["deleteInsurancePolicy"] =
+            [
+                async () =>
+                {
+                    await harness.UnlockAsync();
+                    return await harness.Client.DeleteAsync($"/api/insurance-policies/{createdPolicyId}");
+                },
+            ],
+            ["listLoans"] =
+            [
+                async () =>
+                {
+                    await harness.UnlockAsync();
+                    return await harness.Client.GetAsync("/api/loans");
+                },
+            ],
+            ["createLoan"] =
+            [
+                async () =>
+                {
+                    await harness.UnlockAsync();
+                    using (var loanAcctResp = await harness.Client.PostAsJsonAsync("/api/accounts", new
+                    {
+                        kind = AccountKinds.Loan,
+                        name = "Contract Car Loan",
+                        institution = Institutions.Sbi,
+                        openingDate = "2026-01-01",
+                        openingBalance = "-400000.00",
+                    }))
+                    {
+                        loanAcctResp.EnsureSuccessStatusCode();
+                        using var acctDoc = JsonDocument.Parse(await loanAcctResp.Content.ReadAsStringAsync());
+                        loanAccountId = acctDoc.RootElement.GetProperty("id").GetInt32();
+                    }
+
+                    var response = await harness.Client.PostAsJsonAsync("/api/loans", new
+                    {
+                        accountId = loanAccountId,
+                        principal = "400000.00",
+                        annualRatePercent = "8.75",
+                        startDate = "2026-01-01",
+                        emi = "12500.00",
+                        tenureMonths = 36,
+                        purpose = "Vehicle",
+                    });
+                    if (response.IsSuccessStatusCode)
+                    {
+                        using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+                        createdLoanId = doc.RootElement.GetProperty("id").GetInt32();
+                    }
+
+                    return response;
+                },
+            ],
+            ["updateLoan"] =
+            [
+                async () =>
+                {
+                    await harness.UnlockAsync();
+                    return await harness.Client.PatchAsJsonAsync(
+                        $"/api/loans/{createdLoanId}",
+                        new { emi = "13000.00" });
+                },
+            ],
+            ["deleteLoan"] =
+            [
+                async () =>
+                {
+                    await harness.UnlockAsync();
+                    return await harness.Client.DeleteAsync($"/api/loans/{createdLoanId}");
+                },
+            ],
+            ["listValuations"] =
+            [
+                async () =>
+                {
+                    await harness.UnlockAsync();
+                    return await harness.Client.GetAsync("/api/valuations");
+                },
+            ],
+            ["createManualValuation"] =
+            [
+                async () =>
+                {
+                    await harness.UnlockAsync();
+                    return await harness.Client.PostAsJsonAsync("/api/valuations", new
+                    {
+                        accountId = createdAccountId,
+                        asOf = "2026-12-01",
+                        valueInr = "150000.00",
+                        costInr = "120000.00",
+                        instrumentName = "Contract Equity Fund",
+                        instrumentKind = "mf",
+                    });
+                },
             ],
             ["resetImports"] =
             [

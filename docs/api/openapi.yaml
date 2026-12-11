@@ -3,8 +3,8 @@ info:
   title: TrueTally API
   version: 0.1.0
   description: |
-    Contract for stages 1-3 (Foundations, thin working path, ledger complete).
-    Stages 4, 7 and 8 add their endpoints in their own tasks (see docs/implementation-plan.md).
+    Contract for stages 1-4 (Foundations, thin working path, ledger complete, other documents and net worth).
+    Stages 5B, 7 and 8 add their endpoints in their own tasks (see docs/implementation-plan.md).
     Rules:
     - Every path except /api/session* and /api/health/live requires the tt_session cookie (D-031).
     - Money is a decimal string with two places, never a number.
@@ -364,6 +364,10 @@ paths:
                     properties:
                       lineIndex: { type: integer }
                       decision: { type: string, enum: [keep, skip] }
+                usdInrRate:
+                  type: [string, 'null']
+                  pattern: '^\d{1,12}(?:\.\d{1,6})?$'
+                  description: Required when committing an INDmoney holdings snapshot (D-075). Positive decimal rate up to 6 decimal places.
       responses:
         '200':
           description: Committed
@@ -1036,6 +1040,305 @@ paths:
         '409': { $ref: '#/components/responses/Problem' }
         '429': { $ref: '#/components/responses/Problem' }
 
+  /api/llm/usage:
+    get:
+      tags: [llm]
+      operationId: getLlmUsage
+      parameters:
+        - { name: month, in: query, schema: { $ref: '#/components/schemas/YearMonth' } }
+      responses:
+        '200':
+          description: Monthly OpenAI gateway token usage, call counts, and cost summary (no prompt or response text)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LlmUsage' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+
+  /api/extraction-reviews:
+    get:
+      tags: [documents]
+      operationId: listExtractionReviews
+      parameters:
+        - name: state
+          in: query
+          schema: { $ref: '#/components/schemas/ExtractionReviewState' }
+      responses:
+        '200':
+          description: Extraction reviews ordered newest first
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/ExtractionReview' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+  /api/extraction-reviews/{reviewId}:
+    parameters:
+      - $ref: '#/components/parameters/ReviewId'
+    get:
+      tags: [documents]
+      operationId: getExtractionReview
+      responses:
+        '200':
+          description: Extraction review with failed check details and source pages
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ExtractionReview' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+    put:
+      tags: [documents]
+      operationId: updateExtractionReview
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ExtractionReviewUpdateInput' }
+      responses:
+        '200':
+          description: Updated extraction review after deterministic re-checking
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ExtractionReview' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+  /api/extraction-reviews/{reviewId}/discard:
+    parameters:
+      - $ref: '#/components/parameters/ReviewId'
+    post:
+      tags: [documents]
+      operationId: discardExtractionReview
+      responses:
+        '200':
+          description: Extraction review marked discarded
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ExtractionReview' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+
+  /api/fixed-deposits:
+    get:
+      tags: [portfolio]
+      operationId: listFixedDeposits
+      responses:
+        '200':
+          description: Fixed and recurring deposits
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/FixedDeposit' }
+        '401': { $ref: '#/components/responses/Problem' }
+    post:
+      tags: [portfolio]
+      operationId: createFixedDeposit
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/FixedDepositInput' }
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FixedDeposit' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+  /api/fixed-deposits/{fixedDepositId}:
+    parameters:
+      - $ref: '#/components/parameters/FixedDepositId'
+    patch:
+      tags: [portfolio]
+      operationId: updateFixedDeposit
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/FixedDepositPatch' }
+      responses:
+        '200':
+          description: Updated
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FixedDeposit' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+    delete:
+      tags: [portfolio]
+      operationId: deleteFixedDeposit
+      responses:
+        '204': { description: Deleted }
+        '401': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+
+  /api/insurance-policies:
+    get:
+      tags: [portfolio]
+      operationId: listInsurancePolicies
+      responses:
+        '200':
+          description: Insurance policies
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/InsurancePolicy' }
+        '401': { $ref: '#/components/responses/Problem' }
+    post:
+      tags: [portfolio]
+      operationId: createInsurancePolicy
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/InsurancePolicyInput' }
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/InsurancePolicy' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+  /api/insurance-policies/{policyId}:
+    parameters:
+      - $ref: '#/components/parameters/PolicyId'
+    patch:
+      tags: [portfolio]
+      operationId: updateInsurancePolicy
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/InsurancePolicyPatch' }
+      responses:
+        '200':
+          description: Updated
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/InsurancePolicy' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+    delete:
+      tags: [portfolio]
+      operationId: deleteInsurancePolicy
+      responses:
+        '204': { description: Deleted }
+        '401': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+
+  /api/loans:
+    get:
+      tags: [portfolio]
+      operationId: listLoans
+      responses:
+        '200':
+          description: Tracked loans
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Loan' }
+        '401': { $ref: '#/components/responses/Problem' }
+    post:
+      tags: [portfolio]
+      operationId: createLoan
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/LoanInput' }
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Loan' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+  /api/loans/{loanId}:
+    parameters:
+      - $ref: '#/components/parameters/LoanId'
+    patch:
+      tags: [portfolio]
+      operationId: updateLoan
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/LoanPatch' }
+      responses:
+        '200':
+          description: Updated
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Loan' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+    delete:
+      tags: [portfolio]
+      operationId: deleteLoan
+      responses:
+        '204': { description: Deleted }
+        '401': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+
+  /api/valuations:
+    get:
+      tags: [portfolio]
+      operationId: listValuations
+      parameters:
+        - { name: accountId, in: query, schema: { type: integer } }
+      responses:
+        '200':
+          description: Valuation snapshots ordered newest first
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/ValuationSnapshot' }
+        '401': { $ref: '#/components/responses/Problem' }
+    post:
+      tags: [portfolio]
+      operationId: createManualValuation
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ManualValuationInput' }
+      responses:
+        '201':
+          description: Created manual valuation snapshot
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ValuationSnapshot' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+
+  /api/net-worth:
+    get:
+      tags: [portfolio]
+      operationId: getNetWorth
+      parameters:
+        - { name: asOf, in: query, schema: { type: string, format: date } }
+      responses:
+        '200':
+          description: Consolidated net worth using latest valuation snapshots and ledger balances (D-083)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/NetWorthSummary' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+
 components:
   securitySchemes:
     session:
@@ -1064,6 +1367,26 @@ components:
       in: path
       required: true
       schema: { $ref: '#/components/schemas/YearMonth' }
+    ReviewId:
+      name: reviewId
+      in: path
+      required: true
+      schema: { type: integer }
+    FixedDepositId:
+      name: fixedDepositId
+      in: path
+      required: true
+      schema: { type: integer }
+    PolicyId:
+      name: policyId
+      in: path
+      required: true
+      schema: { type: integer }
+    LoanId:
+      name: loanId
+      in: path
+      required: true
+      schema: { type: integer }
 
   responses:
     Problem:
@@ -1149,6 +1472,7 @@ components:
             validation_failed, not_found, conflict, password_protected, no_text_layer, unknown_layout,
             running_balance, opening_closing, account_not_matched, unbalanced_entry,
             splits_do_not_sum, month_not_covered, already_committed, not_parsed, payload_too_large,
+            refused_size, llm_quota_exceeded, cas_parse_failed, extraction_review_required,
             schema_behind (503 on every path except /api/session* and /api/health*).
         check: { type: string }
         location: { type: string, description: 'e.g. "page 3, row 14"' }
@@ -1845,3 +2169,287 @@ components:
         externalBackupPath:
           type: [string, 'null']
           description: Automatic secondary backup mirror directory containing truetally-backup.marker (e.g. D:\TrueTally-backup).
+        llmModel:
+          type: string
+          minLength: 1
+          maxLength: 60
+          description: OpenAI model identifier configured for extraction (D-019).
+        llmSoftWarningUsd:
+          $ref: '#/components/schemas/NullableMoney'
+        llmMaxInputTokensPerDoc:
+          type: integer
+          minimum: 1000
+          maximum: 500000
+        casparserPythonPath:
+          type: [string, 'null']
+          maxLength: 400
+
+    LlmCallSummary:
+      type: object
+      required: [id, purpose, documentId, modelRequested, modelReturned, promptVersion, schemaVersion, inputTokens, outputTokens, costUsd, latencyMs, outcome, attempt, at]
+      properties:
+        id: { type: integer, format: int64 }
+        purpose: { type: string }
+        documentId: { type: [integer, 'null'] }
+        modelRequested: { type: [string, 'null'] }
+        modelReturned: { type: [string, 'null'] }
+        promptVersion: { type: [string, 'null'] }
+        schemaVersion: { type: [string, 'null'] }
+        inputTokens: { type: [integer, 'null'] }
+        outputTokens: { type: [integer, 'null'] }
+        costUsd: { type: string, pattern: '^\d{1,8}\.\d{6}$' }
+        latencyMs: { type: [integer, 'null'] }
+        outcome: { type: string, enum: [ok, invalid_json, refused_size, http_error] }
+        attempt: { type: integer }
+        at: { type: string, format: date-time }
+    LlmUsage:
+      type: object
+      required: [month, model, openAiKeyConfigured, callCount, inputTokens, outputTokens, totalCostUsd, softWarningUsd, softWarningTriggered, recentCalls]
+      properties:
+        month: { $ref: '#/components/schemas/YearMonth' }
+        model: { type: string }
+        openAiKeyConfigured: { type: boolean }
+        callCount: { type: integer }
+        inputTokens: { type: integer }
+        outputTokens: { type: integer }
+        totalCostUsd: { type: string, pattern: '^\d{1,8}\.\d{6}$' }
+        softWarningUsd: { $ref: '#/components/schemas/NullableMoney' }
+        softWarningTriggered: { type: boolean }
+        recentCalls:
+          type: array
+          items: { $ref: '#/components/schemas/LlmCallSummary' }
+
+    ExtractionReviewState:
+      type: string
+      enum: [open, fixed, discarded]
+    ExtractionReviewPageText:
+      type: object
+      required: [pageNumber, lines]
+      properties:
+        pageNumber: { type: integer }
+        lines:
+          type: array
+          items: { type: string }
+    ExtractionReview:
+      type: object
+      required: [id, documentId, docType, llmCallId, state, failedCheck, failedDetail, extractedJson, sourcePages, createdAt, updatedAt]
+      properties:
+        id: { type: integer }
+        documentId: { type: integer }
+        docType: { $ref: '#/components/schemas/DocType' }
+        llmCallId: { type: [integer, 'null'], format: int64 }
+        state: { $ref: '#/components/schemas/ExtractionReviewState' }
+        failedCheck: { type: [string, 'null'] }
+        failedDetail: { type: [string, 'null'] }
+        extractedJson: { type: string }
+        sourcePages:
+          type: array
+          items: { $ref: '#/components/schemas/ExtractionReviewPageText' }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    ExtractionReviewUpdateInput:
+      type: object
+      required: [extractedJson]
+      properties:
+        extractedJson: { type: string, minLength: 2, maxLength: 500000 }
+
+    FixedDepositKind:
+      type: string
+      enum: [fd, rd]
+    CompoundingFrequency:
+      type: string
+      enum: [monthly, quarterly, half_yearly, yearly, at_maturity]
+    FixedDeposit:
+      type: object
+      required: [id, accountId, kind, principalOrInstalment, annualRatePercent, compounding, startDate, maturityDate, maturityAmount, createdAt, updatedAt]
+      properties:
+        id: { type: integer }
+        accountId: { type: integer }
+        kind: { $ref: '#/components/schemas/FixedDepositKind' }
+        principalOrInstalment: { $ref: '#/components/schemas/Money' }
+        annualRatePercent: { type: string, pattern: '^\d{1,4}(?:\.\d{1,4})?$' }
+        compounding: { $ref: '#/components/schemas/CompoundingFrequency' }
+        startDate: { type: string, format: date }
+        maturityDate: { type: string, format: date }
+        maturityAmount: { $ref: '#/components/schemas/NullableMoney' }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    FixedDepositInput:
+      type: object
+      required: [accountId, kind, principalOrInstalment, annualRatePercent, compounding, startDate, maturityDate]
+      properties:
+        accountId: { type: integer }
+        kind: { $ref: '#/components/schemas/FixedDepositKind' }
+        principalOrInstalment: { $ref: '#/components/schemas/Money' }
+        annualRatePercent: { type: string, pattern: '^\d{1,4}(?:\.\d{1,4})?$' }
+        compounding: { $ref: '#/components/schemas/CompoundingFrequency' }
+        startDate: { type: string, format: date }
+        maturityDate: { type: string, format: date }
+        maturityAmount: { $ref: '#/components/schemas/NullableMoney' }
+    FixedDepositPatch:
+      type: object
+      properties:
+        principalOrInstalment: { $ref: '#/components/schemas/Money' }
+        annualRatePercent: { type: string, pattern: '^\d{1,4}(?:\.\d{1,4})?$' }
+        compounding: { $ref: '#/components/schemas/CompoundingFrequency' }
+        maturityDate: { type: string, format: date }
+        maturityAmount: { $ref: '#/components/schemas/NullableMoney' }
+
+    InsurancePolicyKind:
+      type: string
+      enum: [term, health, vehicle, other]
+    PremiumFrequency:
+      type: string
+      enum: [monthly, quarterly, half_yearly, yearly, single]
+    InsurancePolicy:
+      type: object
+      required: [id, name, insurer, kind, sumAssured, premium, frequency, renewalDate, createdAt, updatedAt]
+      properties:
+        id: { type: integer }
+        name: { type: string }
+        insurer: { type: string }
+        kind: { $ref: '#/components/schemas/InsurancePolicyKind' }
+        sumAssured: { $ref: '#/components/schemas/Money' }
+        premium: { $ref: '#/components/schemas/Money' }
+        frequency: { $ref: '#/components/schemas/PremiumFrequency' }
+        renewalDate: { type: [string, 'null'], format: date }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    InsurancePolicyInput:
+      type: object
+      required: [name, insurer, kind, sumAssured, premium, frequency]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 120 }
+        insurer: { type: string, minLength: 1, maxLength: 100 }
+        kind: { $ref: '#/components/schemas/InsurancePolicyKind' }
+        sumAssured: { $ref: '#/components/schemas/Money' }
+        premium: { $ref: '#/components/schemas/Money' }
+        frequency: { $ref: '#/components/schemas/PremiumFrequency' }
+        renewalDate: { type: [string, 'null'], format: date }
+    InsurancePolicyPatch:
+      type: object
+      properties:
+        name: { type: string, minLength: 1, maxLength: 120 }
+        insurer: { type: string, minLength: 1, maxLength: 100 }
+        kind: { $ref: '#/components/schemas/InsurancePolicyKind' }
+        sumAssured: { $ref: '#/components/schemas/Money' }
+        premium: { $ref: '#/components/schemas/Money' }
+        frequency: { $ref: '#/components/schemas/PremiumFrequency' }
+        renewalDate: { type: [string, 'null'], format: date }
+
+    Loan:
+      type: object
+      required: [id, accountId, counterpartyId, principal, annualRatePercent, startDate, emi, tenureMonths, purpose, createdAt, updatedAt]
+      properties:
+        id: { type: integer }
+        accountId: { type: integer }
+        counterpartyId: { type: [integer, 'null'] }
+        principal: { $ref: '#/components/schemas/Money' }
+        annualRatePercent: { type: string, pattern: '^\d{1,4}(?:\.\d{1,4})?$' }
+        startDate: { type: string, format: date }
+        emi: { $ref: '#/components/schemas/NullableMoney' }
+        tenureMonths: { type: [integer, 'null'], minimum: 1, maximum: 600 }
+        purpose: { type: [string, 'null'] }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    LoanInput:
+      type: object
+      required: [accountId, principal, annualRatePercent, startDate]
+      properties:
+        accountId: { type: integer }
+        counterpartyId: { type: [integer, 'null'] }
+        principal: { $ref: '#/components/schemas/Money' }
+        annualRatePercent: { type: string, pattern: '^\d{1,4}(?:\.\d{1,4})?$' }
+        startDate: { type: string, format: date }
+        emi: { $ref: '#/components/schemas/NullableMoney' }
+        tenureMonths: { type: [integer, 'null'], minimum: 1, maximum: 600 }
+        purpose: { type: [string, 'null'], maxLength: 200 }
+    LoanPatch:
+      type: object
+      properties:
+        counterpartyId: { type: [integer, 'null'] }
+        principal: { $ref: '#/components/schemas/Money' }
+        annualRatePercent: { type: string, pattern: '^\d{1,4}(?:\.\d{1,4})?$' }
+        emi: { $ref: '#/components/schemas/NullableMoney' }
+        tenureMonths: { type: [integer, 'null'], minimum: 1, maximum: 600 }
+        purpose: { type: [string, 'null'], maxLength: 200 }
+
+    ValuationOrigin:
+      type: string
+      enum: [statement, estimate, manual]
+    InstrumentKind:
+      type: string
+      enum: [stock_in, mf, etf, stock_us, bond, other]
+    ValuationSnapshot:
+      type: object
+      required: [id, accountId, instrumentId, instrumentName, instrumentKind, isin, symbol, asOf, units, price, value, currency, valueInr, fxRate, fxSource, costInr, unrealisedGainInr, origin, documentId, ageDays]
+      properties:
+        id: { type: integer }
+        accountId: { type: integer }
+        instrumentId: { type: [integer, 'null'] }
+        instrumentName: { type: [string, 'null'] }
+        instrumentKind:
+          anyOf:
+            - $ref: '#/components/schemas/InstrumentKind'
+            - type: 'null'
+        isin: { type: [string, 'null'] }
+        symbol: { type: [string, 'null'] }
+        asOf: { type: string, format: date }
+        units: { type: [string, 'null'], pattern: '^-?\d{1,12}(?:\.\d{1,8})?$' }
+        price: { type: [string, 'null'], pattern: '^\d{1,14}(?:\.\d{1,6})?$' }
+        value: { type: string, pattern: '^-?\d{1,14}(?:\.\d{1,6})?$' }
+        currency: { $ref: '#/components/schemas/Currency' }
+        valueInr: { $ref: '#/components/schemas/Money' }
+        fxRate: { type: [string, 'null'], pattern: '^\d{1,12}(?:\.\d{1,6})?$' }
+        fxSource: { type: [string, 'null'], enum: [statement, indmoney, manual, derived, null] }
+        costInr: { $ref: '#/components/schemas/NullableMoney' }
+        unrealisedGainInr: { $ref: '#/components/schemas/NullableMoney' }
+        origin: { $ref: '#/components/schemas/ValuationOrigin' }
+        documentId: { type: [integer, 'null'] }
+        ageDays: { type: integer }
+    ManualValuationInput:
+      type: object
+      required: [accountId, asOf, valueInr]
+      properties:
+        accountId: { type: integer }
+        asOf: { type: string, format: date }
+        valueInr: { $ref: '#/components/schemas/Money' }
+        costInr: { $ref: '#/components/schemas/NullableMoney' }
+        instrumentName: { type: [string, 'null'], maxLength: 150 }
+        symbol: { type: [string, 'null'], maxLength: 20 }
+        isin: { type: [string, 'null'], pattern: '^[A-Z0-9]{12}$' }
+        instrumentKind: { $ref: '#/components/schemas/InstrumentKind' }
+
+    NetWorthAccountRow:
+      type: object
+      required: [accountId, accountName, accountKind, institution, valueInr, costInr, unrealisedGainInr, asOf, ageDays, source]
+      properties:
+        accountId: { type: integer }
+        accountName: { type: string }
+        accountKind: { $ref: '#/components/schemas/AccountKind' }
+        institution: { $ref: '#/components/schemas/Institution' }
+        valueInr: { $ref: '#/components/schemas/Money' }
+        costInr: { $ref: '#/components/schemas/NullableMoney' }
+        unrealisedGainInr: { $ref: '#/components/schemas/NullableMoney' }
+        asOf: { type: [string, 'null'], format: date }
+        ageDays: { type: [integer, 'null'] }
+        source: { type: string, description: 'ledger | statement | estimate | manual' }
+    NetWorthSummary:
+      type: object
+      required: [asOf, totalAssetsInr, totalLiabilitiesInr, netWorthInr, totalCostInr, unrealisedGainInr, accounts, snapshots, fixedDepositsCount, insurancePoliciesCount, loansCount]
+      properties:
+        asOf: { type: string, format: date }
+        totalAssetsInr: { $ref: '#/components/schemas/Money' }
+        totalLiabilitiesInr: { $ref: '#/components/schemas/Money' }
+        netWorthInr: { $ref: '#/components/schemas/Money' }
+        totalCostInr: { $ref: '#/components/schemas/Money' }
+        unrealisedGainInr: { $ref: '#/components/schemas/Money' }
+        accounts:
+          type: array
+          items: { $ref: '#/components/schemas/NetWorthAccountRow' }
+        snapshots:
+          type: array
+          items: { $ref: '#/components/schemas/ValuationSnapshot' }
+        fixedDepositsCount: { type: integer }
+        insurancePoliciesCount: { type: integer }
+        loansCount: { type: integer }

@@ -980,6 +980,142 @@ namespace TrueTally.Data.Migrations
                     b.HasAnnotation("SqlServer:UseSqlOutputClause", false);
                 });
 
+            modelBuilder.Entity("TrueTally.Data.Entities.ExtractionReviewEntity", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int")
+                        .HasColumnName("id");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("datetimeoffset(3)")
+                        .HasColumnName("created_at")
+                        .HasDefaultValueSql("sysutcdatetime()");
+
+                    b.Property<int>("DocumentId")
+                        .HasColumnType("int")
+                        .HasColumnName("document_id");
+
+                    b.Property<string>("ExtractedJson")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)")
+                        .HasColumnName("extracted_json");
+
+                    b.Property<string>("FailedCheck")
+                        .HasColumnType("varchar(60)")
+                        .HasColumnName("failed_check");
+
+                    b.Property<string>("FailedDetail")
+                        .HasColumnType("nvarchar(400)")
+                        .HasColumnName("failed_detail");
+
+                    b.Property<long?>("LlmCallId")
+                        .HasColumnType("bigint")
+                        .HasColumnName("llm_call_id");
+
+                    b.Property<string>("State")
+                        .IsRequired()
+                        .HasColumnType("varchar(10)")
+                        .HasColumnName("state");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("datetimeoffset(3)")
+                        .HasColumnName("updated_at")
+                        .HasDefaultValueSql("sysutcdatetime()");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("DocumentId");
+
+                    b.HasIndex("LlmCallId");
+
+                    b.HasIndex("State", "CreatedAt");
+
+                    b.ToTable("extraction_reviews", "tt", t =>
+                        {
+                            t.HasCheckConstraint("CK_extraction_reviews_state", "[state] IN ('open', 'fixed', 'discarded')");
+                        });
+                });
+
+            modelBuilder.Entity("TrueTally.Data.Entities.FixedDepositEntity", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int")
+                        .HasColumnName("id");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<int>("AccountId")
+                        .HasColumnType("int")
+                        .HasColumnName("account_id");
+
+                    b.Property<decimal>("AnnualRatePercent")
+                        .HasColumnType("decimal(7,4)")
+                        .HasColumnName("annual_rate_percent");
+
+                    b.Property<string>("Compounding")
+                        .IsRequired()
+                        .HasColumnType("varchar(16)")
+                        .HasColumnName("compounding");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("datetimeoffset(3)")
+                        .HasColumnName("created_at")
+                        .HasDefaultValueSql("sysutcdatetime()");
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasColumnType("varchar(4)")
+                        .HasColumnName("kind");
+
+                    b.Property<decimal?>("MaturityAmount")
+                        .HasColumnType("decimal(18,2)")
+                        .HasColumnName("maturity_amount");
+
+                    b.Property<DateOnly>("MaturityDate")
+                        .HasColumnType("date")
+                        .HasColumnName("maturity_date");
+
+                    b.Property<decimal>("PrincipalOrInstalment")
+                        .HasColumnType("decimal(18,2)")
+                        .HasColumnName("principal_or_instalment");
+
+                    b.Property<DateOnly>("StartDate")
+                        .HasColumnType("date")
+                        .HasColumnName("start_date");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("datetimeoffset(3)")
+                        .HasColumnName("updated_at")
+                        .HasDefaultValueSql("sysutcdatetime()");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("AccountId");
+
+                    b.ToTable("fixed_deposits", "tt", t =>
+                        {
+                            t.HasCheckConstraint("CK_fixed_deposits_compounding", "[compounding] IN ('monthly', 'quarterly', 'half_yearly', 'yearly', 'at_maturity')");
+
+                            t.HasCheckConstraint("CK_fixed_deposits_dates", "[maturity_date] >= [start_date]");
+
+                            t.HasCheckConstraint("CK_fixed_deposits_kind", "[kind] IN ('fd', 'rd')");
+
+                            t.HasCheckConstraint("CK_fixed_deposits_maturity_amount", "[maturity_amount] IS NULL OR [maturity_amount] > 0");
+
+                            t.HasCheckConstraint("CK_fixed_deposits_principal", "[principal_or_instalment] > 0");
+
+                            t.HasCheckConstraint("CK_fixed_deposits_rate", "[annual_rate_percent] >= 0");
+                        });
+                });
+
             modelBuilder.Entity("TrueTally.Data.Entities.ImportSessionEntity", b =>
                 {
                     b.Property<int>("Id")
@@ -1014,6 +1150,136 @@ namespace TrueTally.Data.Migrations
                             t.HasCheckConstraint("CK_import_sessions_documents_count", "[documents_count] >= 0");
 
                             t.HasCheckConstraint("CK_import_sessions_target_month", "[target_month] IS NULL OR (LEN([target_month]) = 7 AND [target_month] LIKE '[0-9][0-9][0-9][0-9]-[0-9][0-9]')");
+                        });
+                });
+
+            modelBuilder.Entity("TrueTally.Data.Entities.InstrumentEntity", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int")
+                        .HasColumnName("id");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("datetimeoffset(3)")
+                        .HasColumnName("created_at")
+                        .HasDefaultValueSql("sysutcdatetime()");
+
+                    b.Property<string>("Currency")
+                        .IsRequired()
+                        .HasColumnType("char(3)")
+                        .HasDefaultValue("INR")
+                        .HasColumnName("currency");
+
+                    b.Property<string>("Isin")
+                        .HasColumnType("char(12)")
+                        .HasColumnName("isin");
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasColumnType("varchar(10)")
+                        .HasColumnName("kind");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(150)")
+                        .HasColumnName("name");
+
+                    b.Property<string>("Symbol")
+                        .HasColumnType("varchar(20)")
+                        .HasColumnName("symbol");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("datetimeoffset(3)")
+                        .HasColumnName("updated_at")
+                        .HasDefaultValueSql("sysutcdatetime()");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Isin")
+                        .IsUnique()
+                        .HasFilter("[isin] IS NOT NULL");
+
+                    b.HasIndex("Symbol");
+
+                    b.ToTable("instruments", "tt", t =>
+                        {
+                            t.HasCheckConstraint("CK_instruments_currency", "LEN([currency]) = 3");
+
+                            t.HasCheckConstraint("CK_instruments_isin", "[isin] IS NULL OR LEN([isin]) = 12");
+
+                            t.HasCheckConstraint("CK_instruments_kind", "[kind] IN ('stock_in', 'mf', 'etf', 'stock_us', 'bond', 'other')");
+                        });
+                });
+
+            modelBuilder.Entity("TrueTally.Data.Entities.InsurancePolicyEntity", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int")
+                        .HasColumnName("id");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("datetimeoffset(3)")
+                        .HasColumnName("created_at")
+                        .HasDefaultValueSql("sysutcdatetime()");
+
+                    b.Property<string>("Frequency")
+                        .IsRequired()
+                        .HasColumnType("varchar(16)")
+                        .HasColumnName("frequency");
+
+                    b.Property<string>("Insurer")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(100)")
+                        .HasColumnName("insurer");
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasColumnType("varchar(12)")
+                        .HasColumnName("kind");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(120)")
+                        .HasColumnName("name");
+
+                    b.Property<decimal>("Premium")
+                        .HasColumnType("decimal(18,2)")
+                        .HasColumnName("premium");
+
+                    b.Property<DateOnly?>("RenewalDate")
+                        .HasColumnType("date")
+                        .HasColumnName("renewal_date");
+
+                    b.Property<decimal>("SumAssured")
+                        .HasColumnType("decimal(18,2)")
+                        .HasColumnName("sum_assured");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("datetimeoffset(3)")
+                        .HasColumnName("updated_at")
+                        .HasDefaultValueSql("sysutcdatetime()");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("insurance_policies", "tt", t =>
+                        {
+                            t.HasCheckConstraint("CK_insurance_policies_frequency", "[frequency] IN ('monthly', 'quarterly', 'half_yearly', 'yearly', 'single')");
+
+                            t.HasCheckConstraint("CK_insurance_policies_kind", "[kind] IN ('term', 'health', 'vehicle', 'other')");
+
+                            t.HasCheckConstraint("CK_insurance_policies_premium", "[premium] >= 0");
+
+                            t.HasCheckConstraint("CK_insurance_policies_sum_assured", "[sum_assured] >= 0");
                         });
                 });
 
@@ -1220,6 +1486,162 @@ namespace TrueTally.Data.Migrations
                             t.HasCheckConstraint("CK_label_splits_bucket", "[bucket] IS NULL OR [bucket] IN ('need', 'want', 'none')");
 
                             t.HasCheckConstraint("CK_label_splits_target", "([account_id] IS NOT NULL AND [category_id] IS NULL) OR ([account_id] IS NULL AND [category_id] IS NOT NULL)");
+                        });
+                });
+
+            modelBuilder.Entity("TrueTally.Data.Entities.LlmCallEntity", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint")
+                        .HasColumnName("id");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<long>("Id"));
+
+                    b.Property<DateTimeOffset>("At")
+                        .HasColumnType("datetimeoffset(3)")
+                        .HasColumnName("at");
+
+                    b.Property<byte>("Attempt")
+                        .HasColumnType("tinyint")
+                        .HasColumnName("attempt");
+
+                    b.Property<decimal>("CostUsd")
+                        .HasColumnType("decimal(10,6)")
+                        .HasColumnName("cost_usd");
+
+                    b.Property<int?>("DocumentId")
+                        .HasColumnType("int")
+                        .HasColumnName("document_id");
+
+                    b.Property<int?>("InputTokens")
+                        .HasColumnType("int")
+                        .HasColumnName("input_tokens");
+
+                    b.Property<int?>("LatencyMs")
+                        .HasColumnType("int")
+                        .HasColumnName("latency_ms");
+
+                    b.Property<string>("ModelRequested")
+                        .HasColumnType("varchar(40)")
+                        .HasColumnName("model_requested");
+
+                    b.Property<string>("ModelReturned")
+                        .HasColumnType("varchar(40)")
+                        .HasColumnName("model_returned");
+
+                    b.Property<string>("Outcome")
+                        .IsRequired()
+                        .HasColumnType("varchar(16)")
+                        .HasColumnName("outcome");
+
+                    b.Property<int?>("OutputTokens")
+                        .HasColumnType("int")
+                        .HasColumnName("output_tokens");
+
+                    b.Property<string>("PromptVersion")
+                        .HasColumnType("varchar(20)")
+                        .HasColumnName("prompt_version");
+
+                    b.Property<string>("Purpose")
+                        .IsRequired()
+                        .HasColumnType("varchar(30)")
+                        .HasColumnName("purpose");
+
+                    b.Property<string>("SchemaVersion")
+                        .HasColumnType("varchar(20)")
+                        .HasColumnName("schema_version");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("At");
+
+                    b.HasIndex("DocumentId");
+
+                    b.ToTable("llm_calls", "tt", t =>
+                        {
+                            t.HasCheckConstraint("CK_llm_calls_attempt", "[attempt] >= 1 AND [attempt] <= 2");
+
+                            t.HasCheckConstraint("CK_llm_calls_cost", "[cost_usd] >= 0");
+
+                            t.HasCheckConstraint("CK_llm_calls_latency", "[latency_ms] IS NULL OR [latency_ms] >= 0");
+
+                            t.HasCheckConstraint("CK_llm_calls_outcome", "[outcome] IN ('ok', 'invalid_json', 'refused_size', 'http_error')");
+
+                            t.HasCheckConstraint("CK_llm_calls_purpose", "[purpose] IN ('extract_card', 'extract_payslip', 'extract_form16', 'extract_epf', 'extract_ppf', 'onboard_bank', 'diff_bank', 'advise')");
+
+                            t.HasCheckConstraint("CK_llm_calls_tokens", "([input_tokens] IS NULL OR [input_tokens] >= 0) AND ([output_tokens] IS NULL OR [output_tokens] >= 0)");
+                        });
+                });
+
+            modelBuilder.Entity("TrueTally.Data.Entities.LoanEntity", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int")
+                        .HasColumnName("id");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<int>("AccountId")
+                        .HasColumnType("int")
+                        .HasColumnName("account_id");
+
+                    b.Property<decimal>("AnnualRatePercent")
+                        .HasColumnType("decimal(7,4)")
+                        .HasColumnName("annual_rate_percent");
+
+                    b.Property<int?>("CounterpartyId")
+                        .HasColumnType("int")
+                        .HasColumnName("counterparty_id");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("datetimeoffset(3)")
+                        .HasColumnName("created_at")
+                        .HasDefaultValueSql("sysutcdatetime()");
+
+                    b.Property<decimal?>("Emi")
+                        .HasColumnType("decimal(18,2)")
+                        .HasColumnName("emi");
+
+                    b.Property<decimal>("Principal")
+                        .HasColumnType("decimal(18,2)")
+                        .HasColumnName("principal");
+
+                    b.Property<string>("Purpose")
+                        .HasColumnType("nvarchar(200)")
+                        .HasColumnName("purpose");
+
+                    b.Property<DateOnly>("StartDate")
+                        .HasColumnType("date")
+                        .HasColumnName("start_date");
+
+                    b.Property<int?>("TenureMonths")
+                        .HasColumnType("int")
+                        .HasColumnName("tenure_months");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("datetimeoffset(3)")
+                        .HasColumnName("updated_at")
+                        .HasDefaultValueSql("sysutcdatetime()");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("AccountId");
+
+                    b.HasIndex("CounterpartyId");
+
+                    b.ToTable("loans", "tt", t =>
+                        {
+                            t.HasCheckConstraint("CK_loans_emi", "[emi] IS NULL OR [emi] > 0");
+
+                            t.HasCheckConstraint("CK_loans_principal", "[principal] > 0");
+
+                            t.HasCheckConstraint("CK_loans_rate", "[annual_rate_percent] >= 0");
+
+                            t.HasCheckConstraint("CK_loans_tenure", "[tenure_months] IS NULL OR [tenure_months] >= 1");
                         });
                 });
 
@@ -2023,6 +2445,110 @@ namespace TrueTally.Data.Migrations
                         });
                 });
 
+            modelBuilder.Entity("TrueTally.Data.Entities.ValuationSnapshotEntity", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int")
+                        .HasColumnName("id");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<int>("AccountId")
+                        .HasColumnType("int")
+                        .HasColumnName("account_id");
+
+                    b.Property<DateOnly>("AsOf")
+                        .HasColumnType("date")
+                        .HasColumnName("as_of");
+
+                    b.Property<decimal?>("CostInr")
+                        .HasColumnType("decimal(18,2)")
+                        .HasColumnName("cost_inr");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("datetimeoffset(3)")
+                        .HasColumnName("created_at")
+                        .HasDefaultValueSql("sysutcdatetime()");
+
+                    b.Property<string>("Currency")
+                        .IsRequired()
+                        .HasColumnType("char(3)")
+                        .HasDefaultValue("INR")
+                        .HasColumnName("currency");
+
+                    b.Property<int?>("DocumentId")
+                        .HasColumnType("int")
+                        .HasColumnName("document_id");
+
+                    b.Property<decimal?>("FxRate")
+                        .HasColumnType("decimal(18,6)")
+                        .HasColumnName("fx_rate");
+
+                    b.Property<string>("FxSource")
+                        .HasColumnType("varchar(12)")
+                        .HasColumnName("fx_source");
+
+                    b.Property<int?>("InstrumentId")
+                        .HasColumnType("int")
+                        .HasColumnName("instrument_id");
+
+                    b.Property<string>("Origin")
+                        .IsRequired()
+                        .HasColumnType("varchar(10)")
+                        .HasColumnName("origin");
+
+                    b.Property<decimal?>("Price")
+                        .HasColumnType("decimal(20,6)")
+                        .HasColumnName("price");
+
+                    b.Property<decimal?>("Units")
+                        .HasColumnType("decimal(18,8)")
+                        .HasColumnName("units");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("datetimeoffset(3)")
+                        .HasColumnName("updated_at")
+                        .HasDefaultValueSql("sysutcdatetime()");
+
+                    b.Property<decimal>("Value")
+                        .HasColumnType("decimal(18,6)")
+                        .HasColumnName("value");
+
+                    b.Property<decimal>("ValueInr")
+                        .HasColumnType("decimal(18,2)")
+                        .HasColumnName("value_inr");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("DocumentId");
+
+                    b.HasIndex("InstrumentId");
+
+                    b.HasIndex("AccountId", "AsOf", "Origin")
+                        .IsUnique()
+                        .HasDatabaseName("IX_valuation_snapshots_account_whole_asof_origin")
+                        .HasFilter("[instrument_id] IS NULL");
+
+                    b.HasIndex("AccountId", "InstrumentId", "AsOf", "Origin")
+                        .IsUnique()
+                        .HasDatabaseName("IX_valuation_snapshots_account_instrument_asof_origin")
+                        .HasFilter("[instrument_id] IS NOT NULL");
+
+                    b.ToTable("valuation_snapshots", "tt", t =>
+                        {
+                            t.HasCheckConstraint("CK_valuation_snapshots_currency", "LEN([currency]) = 3");
+
+                            t.HasCheckConstraint("CK_valuation_snapshots_fx_rate", "[fx_rate] IS NULL OR [fx_rate] > 0");
+
+                            t.HasCheckConstraint("CK_valuation_snapshots_fx_source", "[fx_source] IS NULL OR [fx_source] IN ('statement', 'indmoney', 'manual', 'derived')");
+
+                            t.HasCheckConstraint("CK_valuation_snapshots_origin", "[origin] IN ('statement', 'estimate', 'manual')");
+                        });
+                });
+
             modelBuilder.Entity("TrueTally.Data.Entities.CategoryEntity", b =>
                 {
                     b.HasOne("TrueTally.Data.Entities.CategoryEntity", null)
@@ -2085,6 +2611,29 @@ namespace TrueTally.Data.Migrations
                         .OnDelete(DeleteBehavior.Restrict);
                 });
 
+            modelBuilder.Entity("TrueTally.Data.Entities.ExtractionReviewEntity", b =>
+                {
+                    b.HasOne("TrueTally.Data.Entities.SourceDocumentEntity", null)
+                        .WithMany()
+                        .HasForeignKey("DocumentId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("TrueTally.Data.Entities.LlmCallEntity", null)
+                        .WithMany()
+                        .HasForeignKey("LlmCallId")
+                        .OnDelete(DeleteBehavior.Restrict);
+                });
+
+            modelBuilder.Entity("TrueTally.Data.Entities.FixedDepositEntity", b =>
+                {
+                    b.HasOne("TrueTally.Data.Entities.AccountEntity", null)
+                        .WithMany()
+                        .HasForeignKey("AccountId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("TrueTally.Data.Entities.LabelEntity", b =>
                 {
                     b.HasOne("TrueTally.Data.Entities.CategoryEntity", null)
@@ -2115,6 +2664,28 @@ namespace TrueTally.Data.Migrations
                         .HasForeignKey("LabelId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
+                });
+
+            modelBuilder.Entity("TrueTally.Data.Entities.LlmCallEntity", b =>
+                {
+                    b.HasOne("TrueTally.Data.Entities.SourceDocumentEntity", null)
+                        .WithMany()
+                        .HasForeignKey("DocumentId")
+                        .OnDelete(DeleteBehavior.Restrict);
+                });
+
+            modelBuilder.Entity("TrueTally.Data.Entities.LoanEntity", b =>
+                {
+                    b.HasOne("TrueTally.Data.Entities.AccountEntity", null)
+                        .WithMany()
+                        .HasForeignKey("AccountId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("TrueTally.Data.Entities.CounterpartyEntity", null)
+                        .WithMany()
+                        .HasForeignKey("CounterpartyId")
+                        .OnDelete(DeleteBehavior.Restrict);
                 });
 
             modelBuilder.Entity("TrueTally.Data.Entities.MonthCloseEntity", b =>
@@ -2233,6 +2804,25 @@ namespace TrueTally.Data.Migrations
                         .HasForeignKey("DocumentId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
+                });
+
+            modelBuilder.Entity("TrueTally.Data.Entities.ValuationSnapshotEntity", b =>
+                {
+                    b.HasOne("TrueTally.Data.Entities.AccountEntity", null)
+                        .WithMany()
+                        .HasForeignKey("AccountId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("TrueTally.Data.Entities.SourceDocumentEntity", null)
+                        .WithMany()
+                        .HasForeignKey("DocumentId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("TrueTally.Data.Entities.InstrumentEntity", null)
+                        .WithMany()
+                        .HasForeignKey("InstrumentId")
+                        .OnDelete(DeleteBehavior.Restrict);
                 });
 #pragma warning restore 612, 618
         }

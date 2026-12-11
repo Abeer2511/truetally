@@ -491,14 +491,14 @@ The manual review queue for LLM extraction (D-073).
 | origin | varchar(10) | `statement`, `estimate`, `manual` |
 | document_id | int null FK source_documents | |
 
-Unique: (`account_id`, `instrument_id`, `as_of`, `origin`).
+Unique: filtered unique on (`account_id`, `instrument_id`, `as_of`, `origin`) when `instrument_id` is not null, and (`account_id`, `as_of`, `origin`) when `instrument_id` is null.
 
 ### `fixed_deposits`, `insurance_policies`, `loans`
-Hand-entered (RFC stage 4). Each references an `accounts` row where it holds money.
+Hand-entered (RFC stage 4). Each FD/RD and loan references an `accounts` row where it holds money.
 
-- `fixed_deposits`: account_id, kind (`fd`/`rd`), principal or instalment, rate, compounding, start, maturity, maturity_amount.
-- `insurance_policies`: name, insurer, kind (`term`, `health`, `vehicle`, `other`), sum_assured, premium, frequency, renewal_date.
-- `loans`: account_id (`loan` or `money_lent`), counterparty_id, principal, rate, start, emi, tenure_months, purpose. A purchase converted to EMI is recorded once as spending; instalments are transfers to the loan account (RFC Major A, EMIs).
+- `fixed_deposits`: `id` (int PK), `account_id` (int FK accounts), `kind` (`fd`/`rd`), `principal_or_instalment` (`decimal(18,2)`), `annual_rate_percent` (`decimal(7,4)`), `compounding` (`monthly`/`quarterly`/`half_yearly`/`yearly`/`at_maturity`), `start_date`, `maturity_date`, `maturity_amount` (`decimal(18,2) null`).
+- `insurance_policies`: `id` (int PK), `name` (`nvarchar(120)`), `insurer` (`nvarchar(100)`), `kind` (`term`/`health`/`vehicle`/`other`), `sum_assured` (`decimal(18,2)`), `premium` (`decimal(18,2)`), `frequency` (`monthly`/`quarterly`/`half_yearly`/`yearly`/`single`), `renewal_date` (`date null`).
+- `loans`: `id` (int PK), `account_id` (`loan` or `money_lent`), `counterparty_id` (`int null FK counterparties`), `principal` (`decimal(18,2)`), `annual_rate_percent` (`decimal(7,4)`), `start_date`, `emi` (`decimal(18,2) null`), `tenure_months` (`int null`), `purpose` (`nvarchar(200) null`). A purchase converted to EMI is recorded once as spending; instalments are transfers to the loan account (RFC Major A, EMIs).
 
 ---
 

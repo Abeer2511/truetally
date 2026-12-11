@@ -29,6 +29,13 @@ public sealed class TrueTallyDbContext(DbContextOptions<TrueTallyDbContext> opti
     public DbSet<MonthCloseEntity> MonthCloses => Set<MonthCloseEntity>();
     public DbSet<CoverageExemptionEntity> CoverageExemptions => Set<CoverageExemptionEntity>();
     public DbSet<ImportSessionEntity> ImportSessions => Set<ImportSessionEntity>();
+    public DbSet<LlmCallEntity> LlmCalls => Set<LlmCallEntity>();
+    public DbSet<ExtractionReviewEntity> ExtractionReviews => Set<ExtractionReviewEntity>();
+    public DbSet<InstrumentEntity> Instruments => Set<InstrumentEntity>();
+    public DbSet<ValuationSnapshotEntity> ValuationSnapshots => Set<ValuationSnapshotEntity>();
+    public DbSet<FixedDepositEntity> FixedDeposits => Set<FixedDepositEntity>();
+    public DbSet<InsurancePolicyEntity> InsurancePolicies => Set<InsurancePolicyEntity>();
+    public DbSet<LoanEntity> Loans => Set<LoanEntity>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -36,5 +43,6 @@ public sealed class TrueTallyDbContext(DbContextOptions<TrueTallyDbContext> opti
         modelBuilder.HasDefaultSchema("tt");
         modelBuilder.ApplyStage1Configuration();
         modelBuilder.ApplyStage3Configuration();
+        modelBuilder.ApplyStage4Configuration();
     }
 }

@@ -46,6 +46,16 @@ describe("AccountsPage create and edit", () => {
         return jsonResponse(accounts);
       }
 
+      if (
+        (url.endsWith("/api/fixed-deposits")
+          || url.endsWith("/api/insurance-policies")
+          || url.endsWith("/api/loans")
+          || url.includes("/api/valuations"))
+        && method === "GET"
+      ) {
+        return jsonResponse([]);
+      }
+
       if (url.endsWith("/api/accounts") && method === "POST") {
         const bodyText = typeof init?.body === "string" ? init.body : await (input as Request).text();
         createdPayload = JSON.parse(bodyText) as Record<string, unknown>;
@@ -154,6 +164,16 @@ describe("AccountsPage create and edit", () => {
         return jsonResponse(accounts);
       }
 
+      if (
+        (url.endsWith("/api/fixed-deposits")
+          || url.endsWith("/api/insurance-policies")
+          || url.endsWith("/api/loans")
+          || url.includes("/api/valuations"))
+        && method === "GET"
+      ) {
+        return jsonResponse([]);
+      }
+
       if (url.includes("/api/categories") && method === "GET") {
         return jsonResponse([]);
       }
@@ -220,5 +240,126 @@ describe("AccountsPage create and edit", () => {
     expect(await screen.findByText("RD maturity leg")).toBeInTheDocument();
     expect((screen.getByLabelText("Account") as HTMLSelectElement).value).toBe("14");
     expect(entryQueries.some((u) => u.includes("accountId=14"))).toBe(true);
+  });
+
+  it("creates fixed deposit, insurance policy, and manual valuation on Accounts", async () => {
+    const accounts = [
+      {
+        id: 10,
+        kind: "fd",
+        name: "SBI FD",
+        institution: "sbi",
+        maskedIdentifier: null,
+        currency: "INR",
+        openingDate: "2026-04-01",
+        openingBalance: "100000.00",
+        balance: "100000.00",
+        balanceAsOf: "2026-04-01",
+        isSpendingAccount: false,
+        statementDueDay: null,
+        coveredTo: null,
+        archived: false,
+      },
+    ];
+    const fds: Array<Record<string, unknown>> = [];
+    const policies: Array<Record<string, unknown>> = [];
+    const valuations: Array<Record<string, unknown>> = [];
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input instanceof Request ? input.url : String(input);
+      const method = (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase();
+
+      if (url.includes("/api/accounts") && method === "GET") {
+        return jsonResponse(accounts);
+      }
+      if (url.endsWith("/api/fixed-deposits") && method === "GET") {
+        return jsonResponse(fds);
+      }
+      if (url.endsWith("/api/fixed-deposits") && method === "POST") {
+        const body = JSON.parse(typeof init?.body === "string" ? init.body : await (input as Request).text()) as Record<string, unknown>;
+        const item = { id: 1, ...body, createdAt: "2026-12-11T00:00:00Z", updatedAt: "2026-12-11T00:00:00Z" };
+        fds.push(item);
+        return jsonResponse(item, 201);
+      }
+      if (url.endsWith("/api/insurance-policies") && method === "GET") {
+        return jsonResponse(policies);
+      }
+      if (url.endsWith("/api/insurance-policies") && method === "POST") {
+        const body = JSON.parse(typeof init?.body === "string" ? init.body : await (input as Request).text()) as Record<string, unknown>;
+        const item = { id: 2, ...body, renewalDate: null, createdAt: "2026-12-11T00:00:00Z", updatedAt: "2026-12-11T00:00:00Z" };
+        policies.push(item);
+        return jsonResponse(item, 201);
+      }
+      if (url.endsWith("/api/loans") && method === "GET") {
+        return jsonResponse([]);
+      }
+      if (url.includes("/api/valuations") && method === "GET") {
+        return jsonResponse(valuations);
+      }
+      if (url.endsWith("/api/valuations") && method === "POST") {
+        const body = JSON.parse(typeof init?.body === "string" ? init.body : await (input as Request).text()) as Record<string, unknown>;
+        const item = {
+          id: 3,
+          accountId: body.accountId,
+          instrumentId: null,
+          instrumentName: body.instrumentName ?? null,
+          instrumentKind: null,
+          isin: null,
+          symbol: null,
+          asOf: body.asOf,
+          units: null,
+          price: null,
+          value: body.valueInr,
+          currency: "INR",
+          valueInr: body.valueInr,
+          fxRate: null,
+          fxSource: null,
+          costInr: body.costInr ?? null,
+          unrealisedGainInr: "5000.00",
+          origin: "manual",
+          documentId: null,
+          ageDays: 10,
+        };
+        valuations.push(item);
+        return jsonResponse(item, 201);
+      }
+
+      throw new Error(`Unexpected request: ${method} ${url}`);
+    });
+
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(
+      <QueryClientProvider client={createAppQueryClient()}>
+        <LedgerFilterProvider>
+          <MemoryRouter>
+            <AccountsPage />
+          </MemoryRouter>
+        </LedgerFilterProvider>
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByText("SBI FD")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Add FD / RD" }));
+    fireEvent.change(screen.getByLabelText("Account"), { target: { value: "10" } });
+    fireEvent.change(screen.getByLabelText(/Principal/), { target: { value: "100000" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save deposit" }));
+    expect(await screen.findByText("7.00%")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Add policy" }));
+    fireEvent.change(screen.getByLabelText("Policy name"), { target: { value: "Life Shield" } });
+    fireEvent.change(screen.getByLabelText("Insurer"), { target: { value: "HDFC Life" } });
+    fireEvent.change(screen.getByLabelText("Sum assured"), { target: { value: "10000000" } });
+    fireEvent.change(screen.getByLabelText("Premium"), { target: { value: "25000" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save policy" }));
+    expect(await screen.findByText("Life Shield")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Record valuation" }));
+    fireEvent.change(screen.getByLabelText("Account"), { target: { value: "10" } });
+    fireEvent.change(screen.getByLabelText(/Current value/), { target: { value: "105000" } });
+    fireEvent.change(screen.getByLabelText(/Cost basis/), { target: { value: "100000" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save valuation" }));
+    expect(await screen.findByText("₹1,05,000.00")).toBeInTheDocument();
   });
 });

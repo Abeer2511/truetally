@@ -32,10 +32,16 @@ public sealed class Stage1SchemaTests(LocalDbDatabaseFixture fixture)
             "counterparty_rules",
             "coverage_exemptions",
             "entries",
+            "extraction_reviews",
+            "fixed_deposits",
             "import_sessions",
+            "instruments",
+            "insurance_policies",
             "jobs",
             "label_splits",
             "labels",
+            "llm_calls",
+            "loans",
             "month_closes",
             "postings",
             "settings",
@@ -47,6 +53,7 @@ public sealed class Stage1SchemaTests(LocalDbDatabaseFixture fixture)
             "statement_lines",
             "statement_periods",
             "transfer_links",
+            "valuation_snapshots",
         ];
 
         tables.ShouldBe(expectedTables);

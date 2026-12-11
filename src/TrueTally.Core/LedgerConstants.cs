@@ -363,3 +363,125 @@ public static class SystemNames
     public const string CardPaymentsInTransitAccount = "Card payments in transit";
     public const string TransfersInTransitAccount = "Transfers in transit";
 }
+
+public static class LlmCallOutcomes
+{
+    public const string Ok = "ok";
+    public const string InvalidJson = "invalid_json";
+    public const string RefusedSize = "refused_size";
+    public const string HttpError = "http_error";
+
+    public static readonly IReadOnlyList<string> All =
+    [
+        Ok, InvalidJson, RefusedSize, HttpError,
+    ];
+}
+
+public static class LlmCallPurposes
+{
+    public const string ExtractCard = "extract_card";
+    public const string ExtractPayslip = "extract_payslip";
+    public const string ExtractForm16 = "extract_form16";
+    public const string ExtractEpf = "extract_epf";
+    public const string ExtractPpf = "extract_ppf";
+    public const string OnboardBank = "onboard_bank";
+    public const string DiffBank = "diff_bank";
+    public const string Advise = "advise";
+
+    public static readonly IReadOnlyList<string> All =
+    [
+        ExtractCard, ExtractPayslip, ExtractForm16, ExtractEpf, ExtractPpf,
+        OnboardBank, DiffBank, Advise,
+    ];
+}
+
+public static class ExtractionReviewStates
+{
+    public const string Open = "open";
+    public const string Fixed = "fixed";
+    public const string Discarded = "discarded";
+
+    public static readonly IReadOnlyList<string> All =
+    [
+        Open, Fixed, Discarded,
+    ];
+}
+
+public static class InstrumentKinds
+{
+    public const string StockIn = "stock_in";
+    public const string Mf = "mf";
+    public const string Etf = "etf";
+    public const string StockUs = "stock_us";
+    public const string Bond = "bond";
+    public const string Other = "other";
+
+    public static readonly IReadOnlyList<string> All =
+    [
+        StockIn, Mf, Etf, StockUs, Bond, Other,
+    ];
+}
+
+public static class ValuationOrigins
+{
+    public const string Statement = "statement";
+    public const string Estimate = "estimate";
+    public const string Manual = "manual";
+
+    public static readonly IReadOnlyList<string> All =
+    [
+        Statement, Estimate, Manual,
+    ];
+}
+
+public static class FixedDepositKinds
+{
+    public const string Fd = "fd";
+    public const string Rd = "rd";
+
+    public static readonly IReadOnlyList<string> All =
+    [
+        Fd, Rd,
+    ];
+}
+
+public static class CompoundingFrequencies
+{
+    public const string Monthly = "monthly";
+    public const string Quarterly = "quarterly";
+    public const string HalfYearly = "half_yearly";
+    public const string Yearly = "yearly";
+    public const string AtMaturity = "at_maturity";
+
+    public static readonly IReadOnlyList<string> All =
+    [
+        Monthly, Quarterly, HalfYearly, Yearly, AtMaturity,
+    ];
+}
+
+public static class InsurancePolicyKinds
+{
+    public const string Term = "term";
+    public const string Health = "health";
+    public const string Vehicle = "vehicle";
+    public const string Other = "other";
+
+    public static readonly IReadOnlyList<string> All =
+    [
+        Term, Health, Vehicle, Other,
+    ];
+}
+
+public static class PremiumFrequencies
+{
+    public const string Monthly = "monthly";
+    public const string Quarterly = "quarterly";
+    public const string HalfYearly = "half_yearly";
+    public const string Yearly = "yearly";
+    public const string Single = "single";
+
+    public static readonly IReadOnlyList<string> All =
+    [
+        Monthly, Quarterly, HalfYearly, Yearly, Single,
+    ];
+}

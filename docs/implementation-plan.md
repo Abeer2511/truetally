@@ -341,26 +341,120 @@ Goal: everything the monthly session needs, so stage 5's checkpoint can start on
 
 ---
 
-## Stage 4: Other documents and net worth (outline)
+## Stage 4: Other documents and net worth
 
-Before starting, the agent expands this outline into tasks: first the openapi.yaml additions, then the stage-4 migration from `docs/schema.md`.
+Goal: bring credit cards, payslips/tax, retirement (EPF/PPF), mutual funds/stocks (CDSL CAS + INDmoney), FDs/insurance/loans, and Net Worth into the ledger.
 
-1. **LLM gateway** (D-038, D-039, D-084, D-085):
-   - text-only payload preparation (private paid OpenAI org API, no mandatory pseudonymiser or pre-send blocking scanner);
-   - `store:false` checked at the HTTP level;
-   - token pre-check and the per-document limit;
-   - `llm_calls` cost tracking and optional soft warning (no hard monthly cap/refusal lock);
-   - no automatic retry on 429 `insufficient_quota`.
-2. **Card statements, one issuer at a time:** Axis (both cards), then SBI Card, then ICICI. Each uses LLM extraction plus code checks: totals, previous balance, payments, and the closing balance. He supplies fixtures the same way as for bank statements.
-3. **Payslip** as one compound entry that clears Salary clearing. Then **Form 16**, the **EPF passbook** and the **PPF statement**.
-4. **CDSL CAS** through the `casparser` bridge (architecture §4.7), from a password-free copy (D-042). First, he checks that casparser reads a browser-saved CAS. The casparser runner is the only class added to the egress-guard allowlist for `Process`, and the task text must say so (D-043).
-5. **INDmoney** `.xlsx` in code, from the layouts in RFC "Statement samples checked":
-   - LRS report: deposit/withdrawal pairing against the Axis debit;
-   - wallet statement: sign from Money Movement, cleaning of line breaks inside cells;
-   - holdings: prefix name match, $0.10 tolerance, As Of Date.
-6. **Manual forms** for FDs and RDs, insurance and loans.
-7. **Valuation snapshots and net worth** (D-083).
-8. **Use it** (him): import one of each document type and check net worth against the sources.
+- [x] **S4-01 Stage 4 OpenAPI contract additions.** Owner: agent. Depends: S3-10.
+  - Add Stage 4 schemas and endpoints to `docs/api/openapi.yaml` (keeping wire money as decimal strings per D-093):
+    - `Problem.code` additions (`refused_size`, `llm_quota_exceeded`, `cas_parse_failed`, `extraction_review_required`);
+    - Extraction review queue (`/api/extraction-reviews`, `/api/extraction-reviews/{reviewId}`, `/api/extraction-reviews/{reviewId}/discard`) for failed LLM or INDmoney holdings checks (D-073);
+    - LLM usage summary (`GET /api/llm/usage`) showing monthly call counts, tokens, cost, and optional soft warning state (no prompt/response text; no hard cap block per D-084);
+    - `usdInrRate` optional field on `CommitImportInput` for INDmoney holdings FX conversion (D-075);
+    - Valuation snapshots & Net Worth (`GET /api/net-worth`, `GET /api/valuations`, `POST /api/valuations`) per D-083;
+    - Manual forms CRUD (`/api/fixed-deposits`, `/api/insurance-policies`, `/api/loans`) + settings keys for soft LLM warning and Python `casparser` executable path.
+  - Regenerate `web/src/api/schema.d.ts` via `npm --prefix web run gen:api`.
+  - **Approved `ContractPending.cs` staging:** temporarily list unimplemented Stage 4 operation IDs in `tests/TrueTally.Api.Tests/Contract/ContractPending.cs` until their Stage 4 tasks implement them; `ContractPending.cs` must only shrink from `S4-03` onward and be empty again after `S4-18`.
+
+  Done when `docs/api/openapi.yaml` validates cleanly, `web/src/api/schema.d.ts` matches it, and `OpenApiContractTests` passes.
+
+- [x] **S4-02 Stage 4 schema migration.** Owner: agent. Depends: S4-01.
+  - New EF Core migration `Stage4Schema` matching `docs/schema.md` (`D-061`, `D-062`):
+    - `llm_calls` (no prompt/response text, D-038/D-063);
+    - `extraction_reviews`;
+    - `instruments` (`isin` unique when not null);
+    - `valuation_snapshots` (supporting nullable `instrument_id` uniqueness via filtered SQL indexes so `NULL` whole-account snapshots on the same date/origin still enforce uniqueness cleanly);
+    - `fixed_deposits`, `insurance_policies`, `loans`.
+  - Update `docs/schema.md` if any index/constraint detail is refined and extend `LocalDbMigrationRoundTripTests`.
+
+  Done when `LocalDbMigrationRoundTripTests` passes `0 -> latest` and constraint tests verify checks, precision columns, and unique indexes on LocalDB.
+
+- [x] **S4-03 OpenAI key store & LLM gateway.** Owner: agent. Depends: S4-02.
+  - Pin `Microsoft.Extensions.AI` (`11.1.0`), `Microsoft.Extensions.AI.OpenAI` (`11.1.0`), and `OpenAI` (`2.15.0`) in `Directory.Packages.props` and `src/TrueTally.Llm/TrueTally.Llm.csproj`.
+  - Add DPAPI-protected OpenAI API key storage (`OpenAiKeyStore` in `TrueTally.Security` + `--task set-openai-key` CLI command in `TrueTally.Api` per D-034).
+  - Build `LlmGateway` in `TrueTally.Llm` (`architecture §4.6`, D-019, D-038, D-039, D-084, D-085):
+    - PdfPig whole-document visual-row text extraction (text only, never images);
+    - Pre-check page count & estimated input tokens against `llm.max_input_tokens_per_doc` (`40000` default -> reject `refused_size` before any API call);
+    - Force `store: false` (`StoredOutputEnabled = false`) via `ChatOptions.RawRepresentationFactory` and keep OpenTelemetry sensitive data off (D-039);
+    - Record every call in `llm_calls` (`cost_usd`, latency, outcome, model/prompt/schema versions per D-078), enforce at most 1 retry on invalid JSON (D-073), and never retry HTTP 429 `insufficient_quota` automatically;
+    - Implement `GET /api/llm/usage` and soft monthly warning settings (no hard monthly block per D-084); expose OpenAI key status safely in Health.
+
+  Done when HTTP-capture tests in `TrueTally.Llm.Tests` prove `store: false` in the wire JSON body, token-limit refusal, single invalid-JSON retry, zero retry on `insufficient_quota`, cost tracking in LocalDB, `OpenApiContractTests`, `EgressGuardTests`, and `LogScan` pass.
+
+- [x] **S4-04 Extraction review queue & manual fix flow.** Owner: agent. Depends: S4-03.
+  - Add `llm_extract` job handling (`JobRunner` leaves failed/interrupted LLM jobs unretried per D-016) and deterministic re-check pipeline: valid extractions proceed to staging/preview; failed checks create an `open` `extraction_reviews` row and post nothing to the ledger (D-073).
+  - Implement `/api/extraction-reviews` endpoints (`listExtractionReviews`, `getExtractionReview`, `updateExtractionReview`, `discardExtractionReview`) and a functional Extraction Review UI (`Import` / `Review` screen) to inspect failed check details, edit extracted rows, re-run code checks, and promote fixed rows to preview/commit.
+
+  Done when tests cover failure -> `open` review, invalid edit rejection, passing edit -> `fixed` -> commit, discard flow, and Vitest UI review coverage.
+
+- [x] **S4-05 Manual asset/liability forms & manual valuations.** Owner: agent. Depends: S4-02.
+  - Implement CRUD endpoints for `/api/fixed-deposits`, `/api/insurance-policies`, `/api/loans`, and `/api/valuations` (manual valuation estimates per D-083), plus simple functional tabs/forms in `Accounts` (D-092).
+
+  Done when LocalDB tests verify validation, persistence, API contract compliance, and Vitest covers creating/editing FD, insurance, loan, and manual valuation entries.
+
+- [ ] **S4-06 Axis credit card fixtures (both cards).** Owner: him. Depends: S2-03.
+  - Run `TrueTally.Scrubber` (after `PdfProbe` if needed) on browser-saved statements for both Axis credit cards, review per runbooks §13.2, and commit under `tests/TrueTally.Importers.Tests/Fixtures/cards/axis/`.
+
+- [ ] **S4-07 Axis credit card extractor & code checks.** Owner: agent. Depends: S4-04, S4-06.
+  - Define prompt + JSON schema for Axis cards (`LlmGateway.ExtractCardStatement`) and deterministic code checks (`D-073`): previous balance + purchases/charges - payments/credits = closing balance and statement total reconciliation; failed checks enter `extraction_reviews`.
+  - Stage card lines with `credit_card` negative-liability sign conventions (`D-052`) so `TransferMatchingService` pairs bank/CRED repayments (`D-056`).
+
+  Done when replayed LLM fixture tests cover both Axis cards, commit reconciles statement balances, and tampered balances enter `extraction_reviews`.
+
+- [ ] **S4-08 SBI Card fixtures.** Owner: him. Depends: S2-03.
+  - Scrub a browser-saved SBI Card PDF with `TrueTally.Scrubber`, review per runbooks §13.2, and commit under `tests/TrueTally.Importers.Tests/Fixtures/cards/sbi/`.
+
+- [ ] **S4-09 SBI Card extractor & code checks.** Owner: agent. Depends: S4-04, S4-08.
+  - Implement SBI Card prompt, JSON schema, and deterministic balance/total checks via `LlmGateway.ExtractCardStatement`, routing failed checks to `extraction_reviews`.
+
+  Done when replayed LLM fixture tests pass for valid and balance-mismatched SBI Card statements.
+
+- [ ] **S4-10 ICICI Card fixtures.** Owner: him. Depends: S2-03.
+  - Scrub a browser-saved ICICI Card PDF with `TrueTally.Scrubber`, review per runbooks §13.2, and commit under `tests/TrueTally.Importers.Tests/Fixtures/cards/icici/`.
+
+- [ ] **S4-11 ICICI Card extractor & code checks.** Owner: agent. Depends: S4-04, S4-10.
+  - Implement ICICI Card prompt, JSON schema, and deterministic balance/total checks via `LlmGateway.ExtractCardStatement`, routing failed checks to `extraction_reviews`.
+
+  Done when replayed LLM fixture tests pass for valid and balance-mismatched ICICI Card statements.
+
+- [ ] **S4-12 Salary, tax & retirement fixtures (Payslip, Form 16, EPF, PPF).** Owner: him. Depends: S2-03.
+  - Scrub browser-saved samples (one Payslip, one Form 16 / Form No. 130 per D-073, one EPF passbook, one PPF statement) and commit under `tests/TrueTally.Importers.Tests/Fixtures/`.
+
+- [ ] **S4-13 Payslip, Form 16, EPF & PPF extractors & postings.** Owner: agent. Depends: S4-04, S4-12.
+  - Payslip (`D-056`, `D-057`): `LlmGateway.ExtractPayslip` + net-pay arithmetic check (`gross - EPF - TDS - PT - other = net`); commit posts one balanced derived compound entry (`DocumentId`) clearing `Salary clearing`.
+  - Form 16 (`D-073`): `LlmGateway.ExtractForm16` + cross-check gross/TDS totals against payslips/metadata; route mismatches to `extraction_reviews`.
+  - EPF passbook & PPF statement (`D-083`): extract contributions, interest, and closing balance into `valuation_snapshots` (`origin = statement`).
+
+  Done when replayed tests verify payslip compound entry postings sum to zero, `Salary clearing` nets to zero with bank salary credit, EPF/PPF create statement valuations, and failures enter `extraction_reviews`.
+
+- [ ] **S4-14 Verify `casparser` on a browser-saved CDSL CAS.** Owner: him. Depends: D-042.
+  - Check that local Python + `casparser` (D-018) reads a password-free browser-saved CDSL CAS, note the Python path to configure, and record the check result in `progress.md` (`Open checks`). Commit a synthetic/sanitized sample CAS payload if needed for fixtures.
+
+- [ ] **S4-15 CDSL CAS `casparser` bridge & importer.** Owner: agent. Depends: S4-02, S4-14.
+  - Add `tools/casparser-bridge/parse_cas.py` (`architecture §4.7`): reads `{ "path": ... }` on stdin, calls `casparser.read_cas_pdf` with empty password (D-042), writes JSON to stdout.
+  - Implement `CasparserRunner` (writes bytes to `data\tmp\` and deletes in `finally`, configured full Python path, 60s timeout, no automatic `casparser-isin --update`). **Egress-guard allowlist (D-043):** this task adds ONLY `CasparserRunner` for `System.Diagnostics.Process` in `EgressGuardTests` (still disallowing network types outside `TrueTally.Llm`).
+  - Wire `cas_parse` job + importer creating `instruments` (deduped by ISIN), `valuation_snapshots` (`origin = statement`), and CAS transaction lines where present.
+
+  Done when tests verify temp-file cleanup, timeout error handling, instrument/snapshot creation, `EgressGuardTests`, and `LogScan`.
+
+- [ ] **S4-16 INDmoney `.xlsx` fixtures (LRS, wallet, holdings).** Owner: him.
+  - Provide sanitized `.xlsx` fixtures (real header/sheet layouts with fake data/amounts) for INDmoney LRS report, wallet statement, and holdings export under `tests/TrueTally.Importers.Tests/Fixtures/indmoney/`.
+
+- [ ] **S4-17 INDmoney `.xlsx` importers & USD-INR rate prompt.** Owner: agent. Depends: S4-02, S4-16.
+  - Deterministic ClosedXML parsers (`architecture §4.8`, D-075): LRS (skip summary block, `Transaction Date`, summary check, `lrs` transfer + GST fee), Wallet (`Date`, `Money Movement` sign, clean line breaks, commissions as fees), Holdings (`As Of Date`, column prefix matching, `Qty * Price = Market Value` and P&L checks to 4 decimals, `$0.10`/ticker reconciliation with rebuilt wallet holdings -> review queue on larger gaps).
+  - Update Import Preview UI to ask for `usdInrRate` on INDmoney holdings commits (D-075) and record USD + INR `valuation_snapshots`.
+
+  Done when fixture tests cover LRS, wallet, holdings reconciliation (`<= $0.10` pass, `> $0.10` review), USD-INR commit, and UI rate entry.
+
+- [ ] **S4-18 Valuation snapshots & Net Worth endpoint + page.** Owner: agent. Depends: S4-05, S4-13, S4-15, S4-17.
+  - Implement `GET /api/net-worth` (`D-083`): latest valuation snapshot per account/instrument (statements beat estimates; market value minus `cost_inr` shown as unrealised gain, never income), combined with bank/card/loan/FD balances, showing source and age for every figure.
+  - Build functional Net Worth view in `web/` (using tokens from `tokens.css`, functional layout per D-092).
+  - Remove all remaining items from `ContractPending.cs` (`ContractPending.PendingOperationIds` must be empty).
+
+  Done when LocalDB tests verify snapshot precedence, unrealised gain math, empty `ContractPending.cs`, `OpenApiContractTests`, and Vitest Net Worth tests.
+
+- [ ] **S4-19 Stage 4 acceptance ("Use it").** Owner: him. Depends: S4-18.
+  - Configure OpenAI key (`--task set-openai-key`) and Python `casparser` path, deploy, import one of each document type (cards, payslip, Form 16, EPF, PPF, CDSL CAS, INDmoney), enter FD/insurance/loan details, and verify Net Worth against source statements in `progress.md`.
 
 ## Stage 5: Checkpoint (him)
 

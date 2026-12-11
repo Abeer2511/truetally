@@ -9,6 +9,9 @@ internal static class ApiMessages
     public static IResult ValidationProblem(string detail) =>
         TrueTallyProblem.Result(StatusCodes.Status400BadRequest, "validation_failed", "Validation failed", detail);
 
+    public static IResult NotFoundProblem(string detail) =>
+        TrueTallyProblem.Result(StatusCodes.Status404NotFound, "not_found", "Not found", detail);
+
     public static string FormatEntryKind(string? entryKind) => entryKind switch
     {
         EntryKinds.Spend => "Spend",
