@@ -218,6 +218,7 @@ export function ImportPage() {
     const status = activeJobQuery.data?.status;
     if (status === "done" || status === "failed") {
       void queryClient.invalidateQueries({ queryKey: ["documents"] });
+      void queryClient.invalidateQueries({ queryKey: ["extraction-reviews"] });
       if (activeTab?.documentId !== null && activeTab?.documentId !== undefined) {
         void queryClient.invalidateQueries({ queryKey: ["import-preview", activeTab.documentId] });
       }

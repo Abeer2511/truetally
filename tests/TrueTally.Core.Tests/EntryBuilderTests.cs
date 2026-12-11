@@ -161,4 +161,48 @@ public sealed class EntryBuilderTests
         manualAdjustment.ReversesEntryId.ShouldBe(10);
         manualAdjustment.Postings[0].Fx.ShouldBe(fx);
     }
+
+    [Fact]
+    public void Transfer_accepts_credit_split_with_negative_income_and_enforces_rules()
+    {
+        var maturityTransfer = EntryBuilder.Create(SampleDate, EntryKinds.Transfer, EntryOrigins.Derived, "RD maturity")
+            .AddAccountPosting(1, AccountKinds.Savings, Money.Parse("53000.00"))
+            .AddAccountPosting(2, AccountKinds.Rd, Money.Parse("-50000.00"))
+            .AddCategoryPosting(4, CategoryKinds.Income, "Interest", Money.Parse("-3000.00"))
+            .Build();
+
+        maturityTransfer.Kind.ShouldBe(EntryKinds.Transfer);
+        maturityTransfer.Postings.Count.ShouldBe(3);
+        Money.Sum(maturityTransfer.Postings.Select(static p => p.Amount)).ShouldBe(Money.Zero);
+
+        // Rejects expense category in Transfer
+        var transferWithExpense = EntryBuilder.Create(SampleDate, EntryKinds.Transfer, EntryOrigins.Derived, "Bad")
+            .AddAccountPosting(1, AccountKinds.Savings, Money.Parse("53000.00"))
+            .AddAccountPosting(2, AccountKinds.Rd, Money.Parse("-56000.00"))
+            .AddCategoryPosting(11, CategoryKinds.Expense, "Groceries", Money.Parse("3000.00"));
+        Should.Throw<InvalidOperationException>(() => transferWithExpense.Build());
+
+        // Rejects positive income posting in Transfer
+        var transferWithPositiveIncome = EntryBuilder.Create(SampleDate, EntryKinds.Transfer, EntryOrigins.Derived, "Bad")
+            .AddAccountPosting(1, AccountKinds.Savings, Money.Parse("-50000.00"))
+            .AddAccountPosting(2, AccountKinds.Rd, Money.Parse("47000.00"))
+            .AddCategoryPosting(4, CategoryKinds.Income, "Interest", Money.Parse("3000.00"));
+        Should.Throw<InvalidOperationException>(() => transferWithPositiveIncome.Build());
+
+        // Rejects Transfer with income row but only one account posting
+        var transferSingleAccount = EntryBuilder.Create(SampleDate, EntryKinds.Transfer, EntryOrigins.Derived, "Bad")
+            .AddAccountPosting(1, AccountKinds.Savings, Money.Parse("53000.00"))
+            .AddCategoryPosting(4, CategoryKinds.Income, "Interest", Money.Parse("-53000.00"));
+        Should.Throw<InvalidOperationException>(() => transferSingleAccount.Build());
+
+        // Rejects Investment and CardPayment with any category (including negative income)
+        foreach (var accountOnlyKind in new[] { EntryKinds.Investment, EntryKinds.CardPayment })
+        {
+            var bad = EntryBuilder.Create(SampleDate, accountOnlyKind, EntryOrigins.Derived, "Bad")
+                .AddAccountPosting(1, AccountKinds.Savings, Money.Parse("53000.00"))
+                .AddAccountPosting(2, AccountKinds.Rd, Money.Parse("-50000.00"))
+                .AddCategoryPosting(4, CategoryKinds.Income, "Interest", Money.Parse("-3000.00"));
+            Should.Throw<InvalidOperationException>(() => bad.Build());
+        }
+    }
 }

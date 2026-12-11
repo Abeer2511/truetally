@@ -11,6 +11,7 @@ using TrueTally.Data;
 using TrueTally.Data.Entities;
 using TrueTally.Data.Import;
 using TrueTally.Importers;
+using TrueTally.Llm;
 
 namespace TrueTally.Api.Documents;
 
@@ -57,6 +58,8 @@ public sealed partial class DocumentImportService(
     BackupService backupService,
     TransferMatchingService transferMatchingService,
     ImportSessionService importSessionService,
+    ILlmGateway llmGateway,
+    ExtractionReviewService extractionReviewService,
     TimeProvider timeProvider,
     Serilog.ILogger logger)
 {
@@ -93,9 +96,10 @@ public sealed partial class DocumentImportService(
                     existing.CommittedAt = null;
                     existing.UpdatedAt = now;
 
+                    var targetJobKind = ResolveIngestionJobKind(existing.DocType);
                     var reparseJob = new JobEntity
                     {
-                        Kind = JobKinds.ParseDocument,
+                        Kind = targetJobKind,
                         SubjectId = existing.Id,
                         Status = JobStatuses.Pending,
                         Attempts = 0,
@@ -118,7 +122,8 @@ public sealed partial class DocumentImportService(
 
                 var existingJobId = await db.Jobs
                     .AsNoTracking()
-                    .Where(j => j.Kind == JobKinds.ParseDocument && j.SubjectId == existing.Id)
+                    .Where(j => (j.Kind == JobKinds.ParseDocument || j.Kind == JobKinds.LlmExtract)
+                        && j.SubjectId == existing.Id)
                     .OrderByDescending(static j => j.Id)
                     .Select(static j => (int?)j.Id)
                     .FirstOrDefaultAsync(cancellationToken)
@@ -175,7 +180,8 @@ public sealed partial class DocumentImportService(
 
             await tx.CommitAsync(cancellationToken).ConfigureAwait(false);
 
-            var jobId = await jobStore.EnqueueAsync(JobKinds.ParseDocument, doc.Id, now, cancellationToken)
+            var jobKind = ResolveIngestionJobKind(doc.DocType);
+            var jobId = await jobStore.EnqueueAsync(jobKind, doc.Id, now, cancellationToken)
                 .ConfigureAwait(false);
 
             logger.Information(
@@ -318,7 +324,9 @@ public sealed partial class DocumentImportService(
         var docIds = docs.Select(static d => d.Id).ToList();
         var latestJobs = await db.Jobs
             .AsNoTracking()
-            .Where(j => j.Kind == JobKinds.ParseDocument && j.SubjectId != null && docIds.Contains(j.SubjectId.Value))
+            .Where(j => (j.Kind == JobKinds.ParseDocument || j.Kind == JobKinds.LlmExtract)
+                && j.SubjectId != null
+                && docIds.Contains(j.SubjectId.Value))
             .GroupBy(static j => j.SubjectId!.Value)
             .Select(static g => new { DocId = g.Key, JobId = g.Max(static x => x.Id) })
             .ToDictionaryAsync(static x => x.DocId, static x => (int?)x.JobId, cancellationToken)
@@ -345,7 +353,8 @@ public sealed partial class DocumentImportService(
 
         var jobId = await db.Jobs
             .AsNoTracking()
-            .Where(j => j.Kind == JobKinds.ParseDocument && j.SubjectId == documentId)
+            .Where(j => (j.Kind == JobKinds.ParseDocument || j.Kind == JobKinds.LlmExtract)
+                && j.SubjectId == documentId)
             .OrderByDescending(static j => j.Id)
             .Select(static j => (int?)j.Id)
             .FirstOrDefaultAsync(cancellationToken)
@@ -413,7 +422,7 @@ public sealed partial class DocumentImportService(
         var matchedPeriodForSelected = FindCommittedPeriod(section, committedPeriods, sections.Count);
         var effectiveSectionAccountId = section.MatchedAccountId ?? matchedPeriodForSelected?.AccountId;
 
-        var candidateAccountIds = await FindCandidateAccountIdsAsync(db, section, cancellationToken)
+        var candidateAccountIds = await FindCandidateAccountIdsAsync(db, section, doc.DocType, cancellationToken)
             .ConfigureAwait(false);
 
         var newLines = stagedLines.Count;
@@ -1399,6 +1408,7 @@ public sealed partial class DocumentImportService(
     private static async Task<IReadOnlyList<int>> FindCandidateAccountIdsAsync(
         TrueTallyDbContext db,
         StagedStatementSectionEntity section,
+        string docType,
         CancellationToken cancellationToken)
     {
         var accounts = await db.Accounts
@@ -1408,23 +1418,76 @@ public sealed partial class DocumentImportService(
             .ToListAsync(cancellationToken)
             .ConfigureAwait(false);
 
-        var preferredKind = section.IsLiability ? AccountKinds.Loan : AccountKinds.Savings;
-        var sbiCandidates = accounts
-            .Where(a => a.Institution == Institutions.Sbi && a.Kind == preferredKind)
+        var (preferredKind, preferredInstitutions) = ResolveExpectedAccountTargets(docType, section);
+        var exactCandidates = accounts
+            .Where(a => preferredInstitutions.Contains(a.Institution) && a.Kind == preferredKind)
             .Select(static a => a.Id)
             .ToList();
 
-        if (sbiCandidates.Count > 0)
+        if (exactCandidates.Count > 0)
         {
-            return sbiCandidates;
+            return exactCandidates;
         }
 
-        var allSbi = accounts
-            .Where(a => a.Institution == Institutions.Sbi)
+        var kindCandidates = accounts
+            .Where(a => a.Kind == preferredKind)
             .Select(static a => a.Id)
             .ToList();
 
-        return allSbi.Count > 0 ? allSbi : accounts.Select(static a => a.Id).ToList();
+        if (kindCandidates.Count > 0)
+        {
+            return kindCandidates;
+        }
+
+        var instCandidates = accounts
+            .Where(a => preferredInstitutions.Contains(a.Institution))
+            .Select(static a => a.Id)
+            .ToList();
+
+        return instCandidates.Count > 0 ? instCandidates : accounts.Select(static a => a.Id).ToList();
+    }
+
+    private static string ResolveIngestionJobKind(string docType) =>
+        docType is DocTypes.AxisCard
+            or DocTypes.SbiCard
+            or DocTypes.IciciCard
+            or DocTypes.Payslip
+            or DocTypes.Form16
+            or DocTypes.EpfPassbook
+            or DocTypes.PpfStatement
+                ? JobKinds.LlmExtract
+                : JobKinds.ParseDocument;
+
+    private static (string Kind, IReadOnlyList<string> InstitutionsList) ResolveExpectedAccountTargets(
+        string docType,
+        StagedStatementSectionEntity section)
+    {
+        if (docType == DocTypes.AxisCard)
+        {
+            return (AccountKinds.CreditCard, [Institutions.Axis]);
+        }
+
+        if (docType == DocTypes.SbiCard)
+        {
+            return (AccountKinds.CreditCard, [Institutions.SbiCard, Institutions.Sbi]);
+        }
+
+        if (docType == DocTypes.IciciCard)
+        {
+            return (AccountKinds.CreditCard, [Institutions.Icici]);
+        }
+
+        if (docType == DocTypes.AxisStatement)
+        {
+            return (section.IsLiability ? AccountKinds.Loan : AccountKinds.Savings, [Institutions.Axis]);
+        }
+
+        if (section.AccountType.Contains("CARD", StringComparison.OrdinalIgnoreCase))
+        {
+            return (AccountKinds.CreditCard, [Institutions.Axis, Institutions.SbiCard, Institutions.Icici]);
+        }
+
+        return (section.IsLiability ? AccountKinds.Loan : AccountKinds.Savings, [Institutions.Sbi]);
     }
 
     private static DocumentDto ToDocumentDto(SourceDocumentEntity d, int? latestJobId) =>
@@ -1617,6 +1680,114 @@ public sealed partial class DocumentImportService(
         decimal FoundBalance,
         decimal AccountDelta);
 
+    internal async Task ExtractLlmDocumentAsync(int documentId, CancellationToken cancellationToken)
+    {
+        await using var db = await dbFactory.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
+        var now = timeProvider.GetUtcNow();
+
+        var doc = await db.SourceDocuments
+            .FirstOrDefaultAsync(d => d.Id == documentId, cancellationToken)
+            .ConfigureAwait(false)
+            ?? throw new JobFailureException("document_not_found");
+
+        doc.Status = DocumentStatuses.Parsing;
+        doc.RejectCode = null;
+        doc.RejectDetail = null;
+        doc.UpdatedAt = now;
+        await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+
+        var content = await db.SourceDocumentContents
+            .AsNoTracking()
+            .FirstOrDefaultAsync(c => c.SourceDocumentId == documentId, cancellationToken)
+            .ConfigureAwait(false);
+
+        if (content is null)
+        {
+            await RejectDocumentAsync(db, doc, "missing_content", "missing_content", "document", cancellationToken)
+                .ConfigureAwait(false);
+            throw new JobFailureException("missing_content");
+        }
+
+        WordDocument wordDocument;
+        try
+        {
+            wordDocument = PdfWordReader.Read(content.Content, allowEmptyPages: true);
+        }
+        catch (PdfWordReadException ex)
+        {
+            var detail = Truncate(ex.Location is null ? ex.Code : $"{ex.Code} at {ex.Location}", MaxRejectDetailLength);
+            await RejectDocumentAsync(db, doc, ex.Code, detail, ex.Location ?? "document", cancellationToken)
+                .ConfigureAwait(false);
+            throw new JobFailureException(ex.Code, detail, ex);
+        }
+
+        var detectedType = DocumentTypeDetector.DetectPdfDocType(wordDocument);
+        if (doc.DocType == DocTypes.Unknown && detectedType != DocTypes.Unknown)
+        {
+            doc.DocType = detectedType;
+        }
+
+        var effectiveType = doc.DocType != DocTypes.Unknown ? doc.DocType : detectedType;
+        if (!CardStatementExtraction.IsSupportedCardDocType(effectiveType))
+        {
+            await RejectDocumentAsync(db, doc, "unknown_layout", "unknown_layout at document", "document", cancellationToken)
+                .ConfigureAwait(false);
+            throw new JobFailureException("unknown_layout", "unknown_layout at document");
+        }
+
+        var request = CardStatementExtraction.BuildCardRequest(effectiveType, doc.Id, wordDocument);
+        LlmStructuredResult llmResult;
+        try
+        {
+            llmResult = await llmGateway.ExtractCardStatementAsync(request, cancellationToken).ConfigureAwait(false);
+        }
+        catch (LlmGatewayException ex)
+        {
+            var safeDetail = Truncate(ex.Code, MaxRejectDetailLength);
+            await RejectDocumentAsync(db, doc, ex.Code, safeDetail, "document", cancellationToken)
+                .ConfigureAwait(false);
+            throw new JobFailureException(ex.Code, safeDetail, ex);
+        }
+
+        var parserVersion = CardStatementExtraction.FormatParserVersion(request.PromptVersion, request.SchemaVersion);
+        var verification = ExtractedStatementVerifier.Verify(
+            effectiveType,
+            llmResult.JsonPayload,
+            llmResult.ModelReturned,
+            parserVersion);
+
+        if (!verification.Passed || verification.StagedStatement is null)
+        {
+            await extractionReviewService.CreateOpenReviewAsync(
+                doc.Id,
+                llmResult.LlmCallId > 0 ? llmResult.LlmCallId : null,
+                llmResult.JsonPayload,
+                verification.FailedCheck ?? "extraction_review_required",
+                verification.FailedDetail ?? "extraction_review_required at document",
+                cancellationToken).ConfigureAwait(false);
+            return;
+        }
+
+        var stageSummary = await StageParsedStatementAsync(db, doc, verification.StagedStatement, now, cancellationToken)
+            .ConfigureAwait(false);
+
+        if (stageSummary is null)
+        {
+            await RejectDocumentAsync(db, doc, "no_statement_table", "no_statement_table at document", "document", cancellationToken)
+                .ConfigureAwait(false);
+            throw new JobFailureException("no_statement_table", "no_statement_table at document");
+        }
+
+        logger.Information(
+            "Event {EventCode} document {DocumentId} pages {PageCount} sections {SectionCount} lines {LineCount} roundingAdjustments {RoundingAdjustmentCount}",
+            LogEvents.DocumentParsed,
+            doc.Id,
+            verification.StagedStatement.PageCount,
+            stageSummary.Value.SectionCount,
+            stageSummary.Value.LineCount,
+            stageSummary.Value.RoundingAdjustmentCount);
+    }
+
     internal async Task RejectUnsupportedLlmDocumentAsync(int documentId, CancellationToken cancellationToken)
     {
         await using var db = await dbFactory.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
@@ -1641,21 +1812,21 @@ public sealed partial class DocumentImportService(
         DateTimeOffset now,
         CancellationToken cancellationToken)
     {
-        var targetInstitution = parsed.DocType switch
+        var preferredInstitutions = parsed.DocType switch
         {
-            DocTypes.SbiStatement => Institutions.Sbi,
-            DocTypes.AxisStatement or DocTypes.AxisCard => Institutions.Axis,
-            DocTypes.SbiCard => Institutions.SbiCard,
-            DocTypes.IciciCard => Institutions.Icici,
-            _ => null,
+            DocTypes.SbiStatement => new[] { Institutions.Sbi },
+            DocTypes.AxisStatement or DocTypes.AxisCard => new[] { Institutions.Axis },
+            DocTypes.SbiCard => new[] { Institutions.SbiCard, Institutions.Sbi },
+            DocTypes.IciciCard => new[] { Institutions.Icici },
+            _ => Array.Empty<string>(),
         };
 
         var activeAccountsQuery = db.Accounts
             .AsNoTracking()
             .Where(static a => a.ArchivedAt == null);
-        if (targetInstitution is not null)
+        if (preferredInstitutions.Length > 0)
         {
-            activeAccountsQuery = activeAccountsQuery.Where(a => a.Institution == targetInstitution);
+            activeAccountsQuery = activeAccountsQuery.Where(a => preferredInstitutions.Contains(a.Institution));
         }
 
         var activeAccounts = await activeAccountsQuery

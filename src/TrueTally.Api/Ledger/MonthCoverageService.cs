@@ -272,10 +272,12 @@ public sealed partial class MonthCoverageService(
             bool? balancesMatch = null;
             if (closingPeriod is not null)
             {
-                var isLiabilityAccount = account.Kind is AccountKinds.CreditCard or AccountKinds.Loan;
-                statementClosing = isLiabilityAccount
-                    ? -Math.Abs(closingPeriod.ClosingBalance)
-                    : closingPeriod.ClosingBalance;
+                statementClosing = account.Kind switch
+                {
+                    AccountKinds.CreditCard => -closingPeriod.ClosingBalance,
+                    AccountKinds.Loan => -Math.Abs(closingPeriod.ClosingBalance),
+                    _ => closingPeriod.ClosingBalance,
+                };
                 balancesMatch = ledgerBalance == statementClosing;
             }
 

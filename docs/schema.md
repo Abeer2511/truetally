@@ -34,10 +34,13 @@ Balance-sheet accounts: places money sits or is owed.
 | masked_identifier | varchar(8) null | last 4 digits only, e.g. `8957` |
 | currency | char(3) not null default 'INR' | `USD` for `us_broker` |
 | opening_date | date not null | start of tracking for this account |
+| maturity_date | date null | `fd`/`rd` only; must be after `opening_date`; required by the API when creating an FD/RD account (D-115) |
 | opening_balance | decimal(18,2) not null | in the account's currency; sign per D-052 |
 | is_spending_account | bit not null | true for `savings`, `credit_card`; gates month closing (D-081) |
 | statement_due_day | tinyint null | cards only; for later reminders (D-006) |
 | archived_at | datetimeoffset(3) null | |
+
+CHECK: `maturity_date IS NULL OR kind IN ('fd','rd')`. CHECK: `maturity_date IS NULL OR maturity_date > opening_date`.
 
 Seed rows (migration): `Salary clearing`, `Card payments in transit`, `Transfers in transit`, all `kind = 'clearing'`, `institution = 'self'`, opening balance 0.
 
@@ -497,6 +500,7 @@ Unique: filtered unique on (`account_id`, `instrument_id`, `as_of`, `origin`) wh
 Hand-entered (RFC stage 4). Each FD/RD and loan references an `accounts` row where it holds money.
 
 - `fixed_deposits`: `id` (int PK), `account_id` (int FK accounts), `kind` (`fd`/`rd`), `principal_or_instalment` (`decimal(18,2)`), `annual_rate_percent` (`decimal(7,4)`), `compounding` (`monthly`/`quarterly`/`half_yearly`/`yearly`/`at_maturity`), `start_date`, `maturity_date`, `maturity_amount` (`decimal(18,2) null`).
+  Unused since D-115 (deposits are accounts with `maturity_date`); kept until a later approved task removes it.
 - `insurance_policies`: `id` (int PK), `name` (`nvarchar(120)`), `insurer` (`nvarchar(100)`), `kind` (`term`/`health`/`vehicle`/`other`), `sum_assured` (`decimal(18,2)`), `premium` (`decimal(18,2)`), `frequency` (`monthly`/`quarterly`/`half_yearly`/`yearly`/`single`), `renewal_date` (`date null`).
 - `loans`: `id` (int PK), `account_id` (`loan` or `money_lent`), `counterparty_id` (`int null FK counterparties`), `principal` (`decimal(18,2)`), `annual_rate_percent` (`decimal(7,4)`), `start_date`, `emi` (`decimal(18,2) null`), `tenure_months` (`int null`), `purpose` (`nvarchar(200) null`). A purchase converted to EMI is recorded once as spending; instalments are transfers to the loan account (RFC Major A, EMIs).
 

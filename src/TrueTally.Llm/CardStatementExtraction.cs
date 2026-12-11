@@ -1,0 +1,192 @@
+using System.Text.Json;
+using TrueTally.Core;
+using TrueTally.Importers;
+
+namespace TrueTally.Llm;
+
+/// <summary>
+/// Builds structured OpenAI extraction prompts and JSON schemas for Stage 4 credit card statements (D-073, D-074).
+/// </summary>
+public static class CardStatementExtraction
+{
+    public const string PromptVersion = "card-v1";
+    public const string SchemaVersion = "1.0";
+
+    private sealed record IssuerExtractionSpec(
+        string DisplayName,
+        string SchemaName,
+        string SchemaDescription,
+        string SpecificGuidance);
+
+    private static readonly IReadOnlyDictionary<string, IssuerExtractionSpec> Specs =
+        new Dictionary<string, IssuerExtractionSpec>(StringComparer.Ordinal)
+        {
+            [DocTypes.AxisCard] = new(
+                DisplayName: "Axis Bank Credit Card Statement (My Zone / Flipkart / VISA / Mastercard)",
+                SchemaName: "axis_card_statement_v1",
+                SchemaDescription: "Structured credit card statement extracted from an Axis Bank credit card PDF.",
+                SpecificGuidance:
+                """
+                Issuer rules (Axis Bank Credit Card):
+                - Header summary line: `Previous Balance - Payments - Credits + Purchase + Cash Advance + Other Debit&Charges = Total Payment Due`.
+                - `openingBalance`: use `Previous Balance` as a decimal string. Positive if marked `Dr` (owed), negative if marked `Cr` (overpaid credit balance), `0.00` if zero.
+                - `closingBalance`: use `Total Payment Due` as a decimal string. Positive if marked `Dr` (owed), negative if marked `Cr` (credit balance), `0.00` if zero. Do NOT use `Minimum Payment Due` or `Credit Limit`.
+                - `totalDebits`: exact decimal sum of summary `Purchase` + `Cash Advance` + `Other Debit&Charges`.
+                - `totalCredits`: exact decimal sum of summary `Payments` + `Credits`.
+                - `periodStart` and `periodEnd`: parse `Statement Period` (`DD/MM/YYYY - DD/MM/YYYY`) into `YYYY-MM-DD`.
+                - `maskedAccountNumber`: extract the masked card number from `Credit Card Number` or `Card No:` (for example `623564******7161` or `824338******4511`).
+                - Table columns under `Account Summary`: `DATE`, `TRANSACTION DETAILS`, `MERCHANT CATEGORY`, `AMOUNT (Rs.)` (plus `CASHBACK EARNED` on Flipkart cards).
+                - CRITICAL for Flipkart cards: extract ONLY the `AMOUNT (Rs.)` column for each transaction row. COMPLETELY IGNORE values in the `CASHBACK EARNED` column (wait: do extract a real transaction row whose description is `CASHBACK CREDIT ...` under `AMOUNT (Rs.)`, just never use the right-hand `CASHBACK EARNED` bonus column).
+                - Polarity: in `AMOUNT (Rs.)`, `Dr` -> `direction = "D"`, `Cr` -> `direction = "C"`. Preserve positive `amount` strings without commas or `Dr`/`Cr`.
+                - Ignore page 2 `Schedule of charges`, `Important information`, fee schedule tables, interest illustrations, and `MAD Contribution` notes.
+                """),
+            [DocTypes.SbiCard] = new(
+                DisplayName: "SBI Card Statement (SBI Pulse / SimplySave / Cashback)",
+                SchemaName: "sbi_card_statement_v1",
+                SchemaDescription: "Structured credit card statement extracted from an SBI Card PDF.",
+                SpecificGuidance:
+                """
+                Issuer rules (SBI Card):
+                - Top `ACCOUNT SUMMARY` row columns: `Previous Balance`, `Payments, Credits & Adjustments` (or `Payments & Credits`), `Purchases & Other Debits`, `Fee, Tax & Interest Charges`, and `Total Outstanding` (alongside `*Total Amount Due` at top-left).
+                - `openingBalance`: use `Previous Balance` as a decimal string (`Dr` positive, `Cr` negative, `0.00` if zero).
+                - `closingBalance`: use `Total Outstanding` when it includes active statement + EMI/fee activity reconciling with `Previous Balance - Payments/Credits + Purchases/Debits + Fee/Tax/Interest Charges` (otherwise `*Total Amount Due` if equal/applicable). Do NOT use `Minimum Amount Due`, `Reward Points`, or `Credit Limit`.
+                - `totalDebits`: exact decimal sum of summary `Purchases & Other Debits` + `Fee, Tax & Interest Charges`.
+                - `totalCredits`: exact decimal value of summary `Payments, Credits & Adjustments`.
+                - `periodStart` and `periodEnd`: parse `for Statement Period: DD MMM YY to DD MMM YY` into `YYYY-MM-DD`.
+                - `maskedAccountNumber`: extract the masked `Credit Card Number` shown near top-left (even if only the last 2 digits are unmasked, e.g. `XXXX XXXX XXXX XX32`).
+                - Transaction rows have `Date` formatted like `25 Jul 26` -> convert to `YYYY-MM-DD`, `Transaction Details`, and `Amount` ending with `C` (payment/refund -> `direction = "C"`) or `D` (purchase/fee/GST/interest -> `direction = "D"`).
+                - Ignore Reward Points summary (`Earned`, `Points`), cash/fuel surcharge waiver summaries (`Savings and Earnings Summary`), Fee Schedule tables, and multi-page Terms & Conditions / MITC prose pages.
+                """),
+            [DocTypes.IciciCard] = new(
+                DisplayName: "ICICI Bank Credit Card Statement (Amazon Pay / VISA / Mastercard)",
+                SchemaName: "icici_card_statement_v1",
+                SchemaDescription: "Structured credit card statement extracted from an ICICI Bank credit card PDF.",
+                SpecificGuidance:
+                """
+                Issuer rules (ICICI Bank Credit Card):
+                - `STATEMENT SUMMARY` line shows `Total Amount due = Previous Balance + Purchases / Charges + Cash Advances - Payments / Credits` (note the currency symbol may render as `₹` or `Á` before numbers).
+                - `openingBalance`: use `Previous Balance` as a decimal string (`Dr`/positive if owed, `Cr`/negative if overpaid, `0.00` if zero).
+                - `closingBalance`: use `Total Amount due` as a decimal string (do NOT use `Minimum Amount due` or `Credit Limit`).
+                - `totalDebits`: exact decimal sum of `Purchases / Charges` + `Cash Advances`.
+                - `totalCredits`: exact decimal value of `Payments / Credits`.
+                - `maskedAccountNumber`: extract the masked card number directly above the transactions table (for example `6500XXXXXXXX4727` or `1749XXXXXXXX9272`).
+                - Transaction table columns: `Date` (`DD/MM/YYYY`), `SerNo.` (11-digit reference -> put into `reference`), `Transaction Details` (join wrapped trailing country lines like `IN`), `Reward Points` (IGNORE — never treat reward points integers as currency amounts), `Intl. amount`, and `Amount (in ₹)`.
+                - Polarity: rows marked `CR` after the amount are credits (`direction = "C"`); unmarked rows are debits (`direction = "D"`).
+                - Ignore pages 2 onward containing cashback promo offers, Minimum Amount Due calculation examples, and Late Payment Charge example tables (`DR. No | Transaction`).
+                """),
+        };
+
+    public static readonly JsonElement StatementJsonSchema = BuildStatementJsonSchema();
+
+    public static bool IsSupportedCardDocType(string docType) =>
+        Specs.ContainsKey(docType);
+
+    public static string FormatParserVersion(string promptVersion, string schemaVersion) =>
+        $"{promptVersion}+{schemaVersion}";
+
+    public static LlmStructuredRequest BuildCardRequest(
+        string docType,
+        int? documentId,
+        WordDocument document)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(docType);
+        ArgumentNullException.ThrowIfNull(document);
+
+        if (!Specs.TryGetValue(docType, out var spec))
+        {
+            throw new NotSupportedException($"Card extraction prompt is not configured for docType '{docType}'.");
+        }
+
+        var visualPages = PdfVisualTextExtractor.ExtractPages(document);
+        var documentText = PdfVisualTextExtractor.FormatDocumentPromptText(visualPages);
+        var systemPrompt = BuildSystemPrompt(spec);
+
+        return new LlmStructuredRequest(
+            Purpose: LlmCallPurposes.ExtractCard,
+            DocumentId: documentId,
+            SystemPrompt: systemPrompt,
+            DocumentText: documentText,
+            SchemaName: spec.SchemaName,
+            SchemaDescription: spec.SchemaDescription,
+            JsonSchema: StatementJsonSchema,
+            PromptVersion: PromptVersion,
+            SchemaVersion: SchemaVersion,
+            PageCount: visualPages.Count);
+    }
+
+    private static string BuildSystemPrompt(IssuerExtractionSpec spec) =>
+        $$"""
+        You extract structured transaction data from an Indian {{spec.DisplayName}} PDF whose visual rows are supplied as plain text with `=== PAGE N ===` markers.
+        Return strictly valid JSON matching the schema with zero markdown fences or extra commentary.
+
+        Common rules:
+        - `accountType`: always `"CREDIT CARD"`.
+        - All monetary strings (`openingBalance`, `closingBalance`, `totalDebits`, `totalCredits`, `lines[].amount`): plain decimal strings with 2 decimal places (`"1234.56"`, no currency symbols, no commas, no `Dr`/`Cr` suffixes).
+        - Every `lines[].amount` must be strictly positive (`> 0.00`). Put debit/credit sign into `direction` (`"D"` for purchases/charges/fees/interest/GST/cash advance, `"C"` for payments/refunds/reversals/cashback credits).
+        - `lines` must list every transaction row from the card statement table in document order, with `postingDate` formatted `YYYY-MM-DD`, 1-based `page` matching `=== PAGE N ===`, and 1-based `rowOnPage` per page.
+        - Copy `description` verbatim as printed (joining wrapped narration lines into a single line under 400 characters). Extract 12-digit UPI/ref tokens into `reference` when clearly shown, otherwise `null`.
+        - Verify internally before responding: `openingBalance + sum(D amounts) - sum(C amounts) == closingBalance`, `sum(D amounts) == totalDebits`, and `sum(C amounts) == totalCredits`.
+        - Never copy illustrative examples from Terms & Conditions, Minimum Amount Due calculation examples, or Late Payment Fee tables into `lines`.
+
+        {{spec.SpecificGuidance}}
+        """;
+
+    private static JsonElement BuildStatementJsonSchema()
+    {
+        const string schemaJson = """
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "accountType",
+                "maskedAccountNumber",
+                "periodStart",
+                "periodEnd",
+                "openingBalance",
+                "closingBalance",
+                "totalDebits",
+                "totalCredits",
+                "lines"
+              ],
+              "properties": {
+                "accountType": { "type": ["string", "null"] },
+                "maskedAccountNumber": { "type": ["string", "null"] },
+                "periodStart": { "type": ["string", "null"] },
+                "periodEnd": { "type": ["string", "null"] },
+                "openingBalance": { "type": "string" },
+                "closingBalance": { "type": "string" },
+                "totalDebits": { "type": ["string", "null"] },
+                "totalCredits": { "type": ["string", "null"] },
+                "lines": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "postingDate",
+                      "amount",
+                      "direction",
+                      "reference",
+                      "description",
+                      "page",
+                      "rowOnPage"
+                    ],
+                    "properties": {
+                      "postingDate": { "type": "string" },
+                      "amount": { "type": "string" },
+                      "direction": { "type": "string", "enum": ["D", "C"] },
+                      "reference": { "type": ["string", "null"] },
+                      "description": { "type": "string" },
+                      "page": { "type": "integer", "minimum": 1 },
+                      "rowOnPage": { "type": "integer", "minimum": 1 }
+                    }
+                  }
+                }
+              }
+            }
+            """;
+
+        using var doc = JsonDocument.Parse(schemaJson);
+        return doc.RootElement.Clone();
+    }
+}

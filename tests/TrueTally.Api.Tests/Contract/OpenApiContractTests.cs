@@ -256,6 +256,15 @@ public sealed class OpenApiContractTests
                         openingBalance = "1500.00",
                     });
                 },
+                async () =>
+                {
+                    await harness.UnlockAsync();
+                    createdAccountId.ShouldNotBeNull();
+                    return await harness.Client.PatchAsJsonAsync($"/api/accounts/{createdAccountId}", new
+                    {
+                        archived = true,
+                    });
+                },
             ],
             ["listCategories"] =
             [

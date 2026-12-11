@@ -36,6 +36,8 @@ public static class LogEvents
 
     public const string AccountCreated = "account.created";
     public const string AccountOpeningAdjusted = "account.opening_adjusted";
+    public const string AccountArchived = "account.archived";
+    public const string AccountUnarchived = "account.unarchived";
     public const string CategoryUpdated = "category.updated";
 
     public const string DocumentUploaded = "document.uploaded";

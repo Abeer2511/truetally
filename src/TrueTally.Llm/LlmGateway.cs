@@ -17,7 +17,7 @@ namespace TrueTally.Llm;
 /// <summary>
 /// Single gateway allowed to call OpenAI (D-019, D-038, D-039, D-043, D-073, D-084, D-085).
 /// </summary>
-public sealed class LlmGateway
+public sealed class LlmGateway : ILlmGateway
 {
     public const string DefaultModel = "gpt-6-luna";
     public const int DefaultMaxInputTokensPerDoc = 40_000;

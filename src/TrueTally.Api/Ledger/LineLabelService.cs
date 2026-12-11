@@ -301,13 +301,21 @@ public sealed partial class LineLabelService(
             .LoadDerivedSystemContextAsync(db, cancellationToken)
             .ConfigureAwait(false);
 
+        var preservedSplitAccountIds = await LoadPreservedSplitAccountIdsAsync(
+                db,
+                line.AccountId,
+                line.LineKey,
+                cancellationToken)
+            .ConfigureAwait(false);
+
         var resolved = ValidateAndResolveForLine(
             line,
             parsed,
             categoriesById,
             accountsById,
             counterpartiesById,
-            systemContext);
+            systemContext,
+            preservedSplitAccountIds);
 
         var now = timeProvider.GetUtcNow();
         await using var tx = await db.Database.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
@@ -527,6 +535,29 @@ public sealed partial class LineLabelService(
             .LoadDerivedSystemContextAsync(db, cancellationToken)
             .ConfigureAwait(false);
 
+        var targetAccountIds = targetLines.Select(static l => l.AccountId).Distinct().ToList();
+        var targetLineKeys = targetLines.Select(static l => l.LineKey).Distinct(StringComparer.Ordinal).ToList();
+        var existingLabels = await db.Labels
+            .AsNoTracking()
+            .Where(l => targetAccountIds.Contains(l.AccountId)
+                && targetLineKeys.Contains(l.LineKey)
+                && l.Source == LabelSources.Manual)
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false);
+        var existingLabelIds = existingLabels.Select(static l => l.Id).ToList();
+        var splitsByLabelId = existingLabelIds.Count == 0
+            ? new Dictionary<int, HashSet<int>>()
+            : (await db.LabelSplits
+                    .AsNoTracking()
+                    .Where(s => existingLabelIds.Contains(s.LabelId) && s.AccountId != null)
+                    .ToListAsync(cancellationToken)
+                    .ConfigureAwait(false))
+                .GroupBy(static s => s.LabelId)
+                .ToDictionary(static g => g.Key, static g => g.Select(static s => s.AccountId!.Value).ToHashSet());
+        var preservedByLine = existingLabels.ToDictionary(
+            static l => (l.AccountId, l.LineKey),
+            l => splitsByLabelId.GetValueOrDefault(l.Id) ?? []);
+
         var resolvedInputs = new List<StatementLineDeriveInput>(targetLines.Count);
         foreach (var line in targetLines)
         {
@@ -536,7 +567,8 @@ public sealed partial class LineLabelService(
                 categoriesById,
                 accountsById,
                 counterpartiesById,
-                systemContext));
+                systemContext,
+                preservedByLine.GetValueOrDefault((line.AccountId, line.LineKey))));
         }
 
         var now = timeProvider.GetUtcNow();
@@ -1261,13 +1293,41 @@ public sealed partial class LineLabelService(
         }
     }
 
+    private static async Task<HashSet<int>> LoadPreservedSplitAccountIdsAsync(
+        TrueTallyDbContext db,
+        int accountId,
+        string lineKey,
+        CancellationToken cancellationToken)
+    {
+        var existingLabelId = await db.Labels
+            .AsNoTracking()
+            .Where(l => l.AccountId == accountId && l.LineKey == lineKey && l.Source == LabelSources.Manual)
+            .Select(static l => (int?)l.Id)
+            .FirstOrDefaultAsync(cancellationToken)
+            .ConfigureAwait(false);
+
+        if (existingLabelId is null)
+        {
+            return [];
+        }
+
+        return (await db.LabelSplits
+                .AsNoTracking()
+                .Where(s => s.LabelId == existingLabelId.Value && s.AccountId != null)
+                .Select(static s => s.AccountId!.Value)
+                .ToListAsync(cancellationToken)
+                .ConfigureAwait(false))
+            .ToHashSet();
+    }
+
     private static StatementLineDeriveInput ValidateAndResolveForLine(
         StatementLineEntity line,
         ParsedLabelInput parsed,
         IReadOnlyDictionary<int, CategoryEntity> categoriesById,
         IReadOnlyDictionary<int, AccountEntity> accountsById,
         IReadOnlyDictionary<int, CounterpartyEntity> counterpartiesById,
-        DerivedSystemContext systemContext)
+        DerivedSystemContext systemContext,
+        IReadOnlySet<int>? preservedSplitAccountIds = null)
     {
         if (!accountsById.TryGetValue(line.AccountId, out var lineAccount))
         {
@@ -1319,20 +1379,35 @@ public sealed partial class LineLabelService(
         {
             if (parsed.Splits.Count > 0)
             {
-                var firstCategoryId = parsed.Splits.FirstOrDefault(static s => s.CategoryId is not null)?.CategoryId;
-                if (firstCategoryId is int firstCatId && categoriesById.TryGetValue(firstCatId, out var firstCat))
+                var hasAccountSplit = parsed.Splits.Any(static s => s.AccountId is not null);
+                var hasCategorySplit = parsed.Splits.Any(static s => s.CategoryId is not null);
+                var allCategoriesAreIncome = hasCategorySplit && parsed.Splits.All(s =>
+                    s.AccountId is not null
+                    || (s.CategoryId is int scId
+                        && categoriesById.TryGetValue(scId, out var sc)
+                        && sc.Kind == CategoryKinds.Income));
+
+                if (line.Direction == LineDirections.Credit && hasAccountSplit && allCategoriesAreIncome)
                 {
-                    effectiveEntryKind = (line.Direction, firstCat.Kind) switch
-                    {
-                        (LineDirections.Debit, CategoryKinds.Expense or CategoryKinds.Tax) => EntryKinds.Spend,
-                        (LineDirections.Credit, CategoryKinds.Income) => EntryKinds.Income,
-                        (LineDirections.Credit, CategoryKinds.Expense) => EntryKinds.Refund,
-                        _ => throw new LineLabelProblemException(400, "validation_failed", "Validation failed", ApiMessages.DescribeCategoryForDirectionMismatch(line.Direction, firstCat.Kind)),
-                    };
+                    effectiveEntryKind = EntryKinds.Transfer;
                 }
                 else
                 {
-                    effectiveEntryKind = EntryKinds.Transfer;
+                    var firstCategoryId = parsed.Splits.FirstOrDefault(static s => s.CategoryId is not null)?.CategoryId;
+                    if (firstCategoryId is int firstCatId && categoriesById.TryGetValue(firstCatId, out var firstCat))
+                    {
+                        effectiveEntryKind = (line.Direction, firstCat.Kind) switch
+                        {
+                            (LineDirections.Debit, CategoryKinds.Expense or CategoryKinds.Tax) => EntryKinds.Spend,
+                            (LineDirections.Credit, CategoryKinds.Income) => EntryKinds.Income,
+                            (LineDirections.Credit, CategoryKinds.Expense) => EntryKinds.Refund,
+                            _ => throw new LineLabelProblemException(400, "validation_failed", "Validation failed", ApiMessages.DescribeCategoryForDirectionMismatch(line.Direction, firstCat.Kind)),
+                        };
+                    }
+                    else
+                    {
+                        effectiveEntryKind = EntryKinds.Transfer;
+                    }
                 }
             }
             else if (topCategory is not null)
@@ -1373,7 +1448,22 @@ public sealed partial class LineLabelService(
                         throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "One of the split categories was not found or has been archived.");
                     }
 
-                    ValidateCategoryForEntryKindAndDirection(sc, effectiveEntryKind, line.Direction);
+                    if (effectiveEntryKind == EntryKinds.Transfer)
+                    {
+                        if (line.Direction != LineDirections.Credit || sc.Kind != CategoryKinds.Income)
+                        {
+                            throw new LineLabelProblemException(
+                                400,
+                                "validation_failed",
+                                "Validation failed",
+                                "In a Transfer, only money coming in can be split to an income category such as Interest.");
+                        }
+                    }
+                    else
+                    {
+                        ValidateCategoryForEntryKindAndDirection(sc, effectiveEntryKind, line.Direction);
+                    }
+
                     ValidateBucketForCategory(sc, split.Bucket);
 
                     derivedSplits.Add(new DerivedSplitInput(
@@ -1384,7 +1474,9 @@ public sealed partial class LineLabelService(
                 }
                 else if (split.AccountId is int splitAccId)
                 {
-                    if (!accountsById.TryGetValue(splitAccId, out var sa) || sa.ArchivedAt is not null || sa.Kind == AccountKinds.Clearing)
+                    if (!accountsById.TryGetValue(splitAccId, out var sa)
+                        || sa.Kind == AccountKinds.Clearing
+                        || (sa.ArchivedAt is not null && !(preservedSplitAccountIds?.Contains(splitAccId) ?? false)))
                     {
                         throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "One of the split accounts was not found, has been archived, or cannot be selected.");
                     }
@@ -1417,6 +1509,11 @@ public sealed partial class LineLabelService(
             if (effectiveEntryKind == EntryKinds.Spend && !derivedSplits.Any(static s => s.Category is not null))
             {
                 throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "A Spend split must include at least one expense or tax category row.");
+            }
+
+            if (effectiveEntryKind == EntryKinds.Transfer && !derivedSplits.Any(static s => s.Account is not null))
+            {
+                throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "A Transfer split needs at least one account row.");
             }
 
             return new StatementLineDeriveInput(

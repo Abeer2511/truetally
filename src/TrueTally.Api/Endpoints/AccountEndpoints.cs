@@ -19,6 +19,9 @@ public sealed record AccountDto(
     [property: JsonPropertyName("currency")] string Currency,
     [property: JsonPropertyName("openingDate")] string OpeningDate,
     [property: JsonPropertyName("openingBalance")] string OpeningBalance,
+    [property: JsonPropertyName("maturityDate")] string? MaturityDate,
+    [property: JsonPropertyName("matured")] bool Matured,
+    [property: JsonPropertyName("readyToArchive")] bool ReadyToArchive,
     [property: JsonPropertyName("balance")] string Balance,
     [property: JsonPropertyName("balanceAsOf")] string? BalanceAsOf,
     [property: JsonPropertyName("isSpendingAccount")] bool IsSpendingAccount,
@@ -28,11 +31,14 @@ public sealed record AccountDto(
 
 public static partial class AccountEndpoints
 {
+    private static readonly TimeSpan IndiaOffset = TimeSpan.FromHours(5.5);
+
     public static IEndpointRouteBuilder MapAccountEndpoints(this IEndpointRouteBuilder endpoints)
     {
         endpoints.MapGet("/api/accounts", async (
             bool? includeArchived,
             TrueTallyDbContext db,
+            TimeProvider timeProvider,
             CancellationToken cancellationToken) =>
         {
             var showArchived = includeArchived ?? false;
@@ -43,13 +49,14 @@ public static partial class AccountEndpoints
                 .ToListAsync(cancellationToken)
                 .ConfigureAwait(false);
 
-            var result = await BuildAccountDtosAsync(db, accounts, cancellationToken).ConfigureAwait(false);
+            var result = await BuildAccountDtosAsync(db, accounts, timeProvider, cancellationToken).ConfigureAwait(false);
             return Results.Ok(result);
         });
 
         endpoints.MapGet("/api/accounts/{accountId:int}", async (
             int accountId,
             TrueTallyDbContext db,
+            TimeProvider timeProvider,
             CancellationToken cancellationToken) =>
         {
             var account = await db.Accounts
@@ -62,7 +69,7 @@ public static partial class AccountEndpoints
                 return TrueTallyProblem.Result(StatusCodes.Status404NotFound, "not_found", "Account not found");
             }
 
-            var dtos = await BuildAccountDtosAsync(db, [account], cancellationToken).ConfigureAwait(false);
+            var dtos = await BuildAccountDtosAsync(db, [account], timeProvider, cancellationToken).ConfigureAwait(false);
             return Results.Ok(dtos[0]);
         });
 
@@ -122,6 +129,34 @@ public static partial class AccountEndpoints
                     || !Money.TryParse(openingBalStr, out var openingBalance))
                 {
                     return ApiMessages.ValidationProblem("Opening balance must be a valid amount (for example, 0.00 or 25000.00).");
+                }
+
+                DateOnly? maturityDate = null;
+                if (kind is AccountKinds.Fd or AccountKinds.Rd)
+                {
+                    if (!root.TryGetProperty("maturityDate", out var maturityEl)
+                        || maturityEl.ValueKind == JsonValueKind.Null
+                        || (maturityEl.ValueKind == JsonValueKind.String && string.IsNullOrWhiteSpace(maturityEl.GetString())))
+                    {
+                        return ApiMessages.ValidationProblem("Maturity date is required for FD and RD accounts.");
+                    }
+
+                    if (maturityEl.ValueKind != JsonValueKind.String
+                        || !DateOnly.TryParseExact(maturityEl.GetString(), "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var parsedMaturity))
+                    {
+                        return ApiMessages.ValidationProblem("Maturity date must be a valid date (YYYY-MM-DD).");
+                    }
+
+                    if (parsedMaturity <= openingDate)
+                    {
+                        return ApiMessages.ValidationProblem("Maturity date must be after the opening date.");
+                    }
+
+                    maturityDate = parsedMaturity;
+                }
+                else if (root.TryGetProperty("maturityDate", out var maturityEl) && maturityEl.ValueKind != JsonValueKind.Null)
+                {
+                    return ApiMessages.ValidationProblem("Maturity date can only be set for FD and RD accounts.");
                 }
 
                 string? maskedIdentifier = null;
@@ -188,6 +223,7 @@ public static partial class AccountEndpoints
                     MaskedIdentifier = maskedIdentifier,
                     Currency = currency,
                     OpeningDate = openingDate,
+                    MaturityDate = maturityDate,
                     OpeningBalance = openingBalance.Amount,
                     IsSpendingAccount = kind is AccountKinds.Savings or AccountKinds.CreditCard,
                     StatementDueDay = statementDueDay,
@@ -232,7 +268,7 @@ public static partial class AccountEndpoints
                     account.Id,
                     account.Kind);
 
-                var dtos = await BuildAccountDtosAsync(db, [account], context.RequestAborted).ConfigureAwait(false);
+                var dtos = await BuildAccountDtosAsync(db, [account], timeProvider, context.RequestAborted).ConfigureAwait(false);
                 return Results.Created($"/api/accounts/{account.Id}", dtos[0]);
             }
         });
@@ -277,8 +313,19 @@ public static partial class AccountEndpoints
                     return ApiMessages.ValidationProblem(ApiMessages.InvalidRequestFormat);
                 }
 
+                var hasArchived = root.TryGetProperty("archived", out var archivedEl);
+                var hasOpeningBalance = root.TryGetProperty("openingBalance", out var openingEl);
+                if (hasArchived && hasOpeningBalance)
+                {
+                    return ApiMessages.ValidationProblem("Change the opening balance and archive in two separate steps.");
+                }
+
                 var now = timeProvider.GetUtcNow();
                 var oldOpening = account.OpeningBalance;
+                var oldMaturityDate = account.MaturityDate;
+                var maturityChanged = false;
+                var wasArchived = account.ArchivedAt is not null;
+                var archiveChanged = false;
 
                 if (root.TryGetProperty("name", out var nameEl))
                 {
@@ -317,6 +364,36 @@ public static partial class AccountEndpoints
                     account.MaskedIdentifier = maskedVal;
                 }
 
+                if (root.TryGetProperty("maturityDate", out var maturityEl))
+                {
+                    if (account.Kind is not (AccountKinds.Fd or AccountKinds.Rd))
+                    {
+                        return ApiMessages.ValidationProblem("Maturity date can only be set for FD and RD accounts.");
+                    }
+
+                    if (maturityEl.ValueKind == JsonValueKind.Null)
+                    {
+                        return ApiMessages.ValidationProblem("Maturity date cannot be cleared.");
+                    }
+
+                    if (maturityEl.ValueKind != JsonValueKind.String
+                        || !DateOnly.TryParseExact(maturityEl.GetString(), "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var newMaturity))
+                    {
+                        return ApiMessages.ValidationProblem("Maturity date must be a valid date (YYYY-MM-DD).");
+                    }
+
+                    if (newMaturity <= account.OpeningDate)
+                    {
+                        return ApiMessages.ValidationProblem("Maturity date must be after the opening date.");
+                    }
+
+                    if (newMaturity != account.MaturityDate)
+                    {
+                        maturityChanged = true;
+                        account.MaturityDate = newMaturity;
+                    }
+                }
+
                 if (root.TryGetProperty("statementDueDay", out var dueEl))
                 {
                     if (dueEl.ValueKind == JsonValueKind.Null)
@@ -336,19 +413,39 @@ public static partial class AccountEndpoints
                     }
                 }
 
-                if (root.TryGetProperty("archived", out var archivedEl))
+                if (hasArchived)
                 {
                     if (archivedEl.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
                     {
                         return ApiMessages.ValidationProblem("Archived setting must be true or false.");
                     }
 
-                    var archive = archivedEl.GetBoolean();
-                    account.ArchivedAt = archive ? (account.ArchivedAt ?? now) : null;
+                    var wantArchive = archivedEl.GetBoolean();
+                    if (wantArchive && !wasArchived)
+                    {
+                        var balances = await ComputeAccountBalancesAsync(db, [account.Id], context.RequestAborted).ConfigureAwait(false);
+                        var currentBalance = balances.TryGetValue(account.Id, out var agg) ? agg.Balance : Money.Zero;
+                        if (!currentBalance.IsZero)
+                        {
+                            return TrueTallyProblem.Result(
+                                StatusCodes.Status409Conflict,
+                                "account_balance_not_zero",
+                                "Balance is not zero",
+                                "This account still has money in it. Label the transactions that empty it (for a matured deposit, split the maturity credit between this account and Interest), then archive it.");
+                        }
+
+                        account.ArchivedAt = now;
+                        archiveChanged = true;
+                    }
+                    else if (!wantArchive && wasArchived)
+                    {
+                        account.ArchivedAt = null;
+                        archiveChanged = true;
+                    }
                 }
 
                 Money? openingDelta = null;
-                if (root.TryGetProperty("openingBalance", out var openingEl))
+                if (hasOpeningBalance)
                 {
                     if (openingEl.ValueKind != JsonValueKind.String
                         || openingEl.GetString() is not { } openingStr
@@ -370,42 +467,84 @@ public static partial class AccountEndpoints
                     }
                 }
 
-                account.UpdatedAt = now;
-
-                await using var tx = await db.Database.BeginTransactionAsync(context.RequestAborted).ConfigureAwait(false);
-
-                if (openingDelta is { } delta && !delta.IsZero)
+                if (db.ChangeTracker.HasChanges() || (openingDelta is { } d && !d.IsZero))
                 {
-                    await AccountLedgerOperations.PostOpeningBalanceEntryAsync(
-                        db,
-                        account,
-                        delta,
-                        description: "Opening balance correction",
-                        now,
-                        context.RequestAborted).ConfigureAwait(false);
+                    account.UpdatedAt = now;
 
-                    db.AuditLog.Add(new AuditLogEntity
+                    await using var tx = await db.Database.BeginTransactionAsync(context.RequestAborted).ConfigureAwait(false);
+
+                    if (openingDelta is { } delta && !delta.IsZero)
                     {
-                        At = now,
-                        Actor = AuditActors.Owner,
-                        Action = "account.opening_adjusted",
-                        SubjectTable = "accounts",
-                        SubjectId = account.Id.ToString(CultureInfo.InvariantCulture),
-                        BeforeJson = JsonSerializer.Serialize(new { openingBalance = oldOpening }),
-                        AfterJson = JsonSerializer.Serialize(new { openingBalance = account.OpeningBalance }),
-                        CreatedAt = now,
-                    });
+                        await AccountLedgerOperations.PostOpeningBalanceEntryAsync(
+                            db,
+                            account,
+                            delta,
+                            description: "Opening balance correction",
+                            now,
+                            context.RequestAborted).ConfigureAwait(false);
 
-                    logger.Information(
-                        "Event {EventCode} account {AccountId}",
-                        LogEvents.AccountOpeningAdjusted,
-                        account.Id);
+                        db.AuditLog.Add(new AuditLogEntity
+                        {
+                            At = now,
+                            Actor = AuditActors.Owner,
+                            Action = "account.opening_adjusted",
+                            SubjectTable = "accounts",
+                            SubjectId = account.Id.ToString(CultureInfo.InvariantCulture),
+                            BeforeJson = JsonSerializer.Serialize(new { openingBalance = oldOpening }),
+                            AfterJson = JsonSerializer.Serialize(new { openingBalance = account.OpeningBalance }),
+                            CreatedAt = now,
+                        });
+
+                        logger.Information(
+                            "Event {EventCode} account {AccountId}",
+                            LogEvents.AccountOpeningAdjusted,
+                            account.Id);
+                    }
+
+                    if (maturityChanged)
+                    {
+                        db.AuditLog.Add(new AuditLogEntity
+                        {
+                            At = now,
+                            Actor = AuditActors.Owner,
+                            Action = "account.maturity_changed",
+                            SubjectTable = "accounts",
+                            SubjectId = account.Id.ToString(CultureInfo.InvariantCulture),
+                            BeforeJson = JsonSerializer.Serialize(new { maturityDate = oldMaturityDate?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) }),
+                            AfterJson = JsonSerializer.Serialize(new { maturityDate = account.MaturityDate?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) }),
+                            CreatedAt = now,
+                        });
+                    }
+
+                    if (archiveChanged)
+                    {
+                        var isArchivedNow = account.ArchivedAt is not null;
+                        db.AuditLog.Add(new AuditLogEntity
+                        {
+                            At = now,
+                            Actor = AuditActors.Owner,
+                            Action = isArchivedNow ? "account.archived" : "account.unarchived",
+                            SubjectTable = "accounts",
+                            SubjectId = account.Id.ToString(CultureInfo.InvariantCulture),
+                            BeforeJson = JsonSerializer.Serialize(new { archived = wasArchived }),
+                            AfterJson = JsonSerializer.Serialize(new { archived = isArchivedNow }),
+                            CreatedAt = now,
+                        });
+                    }
+
+                    await db.SaveChangesAsync(context.RequestAborted).ConfigureAwait(false);
+                    await tx.CommitAsync(context.RequestAborted).ConfigureAwait(false);
+
+                    if (archiveChanged)
+                    {
+                        logger.Information(
+                            "Event {EventCode} account {AccountId}",
+                            account.ArchivedAt is not null ? LogEvents.AccountArchived : LogEvents.AccountUnarchived,
+                            account.Id);
+                    }
                 }
 
-                await db.SaveChangesAsync(context.RequestAborted).ConfigureAwait(false);
-                await tx.CommitAsync(context.RequestAborted).ConfigureAwait(false);
-
-                var dtos = await BuildAccountDtosAsync(db, [account], context.RequestAborted).ConfigureAwait(false);
+                var dtos = await BuildAccountDtosAsync(db, [account], timeProvider, context.RequestAborted).ConfigureAwait(false);
                 return Results.Ok(dtos[0]);
             }
         });
@@ -413,22 +552,22 @@ public static partial class AccountEndpoints
         return endpoints;
     }
 
-    private static async Task<List<AccountDto>> BuildAccountDtosAsync(
+    private sealed record AccountBalanceAggregate(Money Balance, DateOnly? MaxEntryDate);
+
+    private static async Task<Dictionary<int, AccountBalanceAggregate>> ComputeAccountBalancesAsync(
         TrueTallyDbContext db,
-        IReadOnlyList<AccountEntity> accounts,
+        IReadOnlyList<int> accountIds,
         CancellationToken cancellationToken)
     {
-        if (accounts.Count == 0)
+        if (accountIds.Count == 0)
         {
             return [];
         }
 
-        var ids = accounts.Select(static a => a.Id).ToList();
-
-        var postingAggs = await (
+        var rawAggs = await (
             from p in db.Postings.AsNoTracking()
             join e in db.Entries.AsNoTracking() on p.EntryId equals e.Id
-            where e.Posted && p.AccountId != null && ids.Contains(p.AccountId.Value)
+            where e.Posted && p.AccountId != null && accountIds.Contains(p.AccountId.Value)
             select new
             {
                 AccountId = p.AccountId!.Value,
@@ -442,8 +581,29 @@ public static partial class AccountEndpoints
                 Balance = g.Sum(static x => x.NativeAmount),
                 MaxEntryDate = g.Max(static x => x.EntryDate),
             })
-            .ToDictionaryAsync(static x => x.AccountId, cancellationToken)
+            .ToListAsync(cancellationToken)
             .ConfigureAwait(false);
+
+        return rawAggs.ToDictionary(
+            static x => x.AccountId,
+            static x => new AccountBalanceAggregate(
+                Money.FromDecimal(decimal.Round(x.Balance, 2)),
+                x.MaxEntryDate));
+    }
+
+    private static async Task<List<AccountDto>> BuildAccountDtosAsync(
+        TrueTallyDbContext db,
+        IReadOnlyList<AccountEntity> accounts,
+        TimeProvider timeProvider,
+        CancellationToken cancellationToken)
+    {
+        if (accounts.Count == 0)
+        {
+            return [];
+        }
+
+        var ids = accounts.Select(static a => a.Id).ToList();
+        var postingAggs = await ComputeAccountBalancesAsync(db, ids, cancellationToken).ConfigureAwait(false);
 
         var coverageMap = await db.StatementPeriods
             .AsNoTracking()
@@ -457,15 +617,23 @@ public static partial class AccountEndpoints
             .ToDictionaryAsync(static x => x.AccountId, static x => x.MaxEnd, cancellationToken)
             .ConfigureAwait(false);
 
+        var todayIst = DateOnly.FromDateTime(timeProvider.GetUtcNow().ToOffset(IndiaOffset).DateTime);
         var result = new List<AccountDto>(accounts.Count);
         foreach (var a in accounts)
         {
             var hasAgg = postingAggs.TryGetValue(a.Id, out var agg);
-            var balance = hasAgg ? Money.FromDecimal(decimal.Round(agg!.Balance, 2)) : Money.Zero;
-            var balanceAsOf = hasAgg ? agg!.MaxEntryDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) : null;
+            var balance = hasAgg ? agg!.Balance : Money.Zero;
+            var balanceAsOf = hasAgg && agg!.MaxEntryDate is { } maxDate
+                ? maxDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)
+                : null;
             var coveredTo = coverageMap.TryGetValue(a.Id, out var maxEnd)
                 ? maxEnd.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)
                 : null;
+            var matured = a.Kind is AccountKinds.Fd or AccountKinds.Rd
+                && a.MaturityDate is { } maturityDate
+                && maturityDate <= todayIst
+                && a.ArchivedAt is null;
+            var readyToArchive = matured && balance.IsZero;
 
             result.Add(new AccountDto(
                 Id: a.Id,
@@ -476,6 +644,9 @@ public static partial class AccountEndpoints
                 Currency: a.Currency,
                 OpeningDate: a.OpeningDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
                 OpeningBalance: Money.FromDecimal(a.OpeningBalance).ToApiString(),
+                MaturityDate: a.MaturityDate?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+                Matured: matured,
+                ReadyToArchive: readyToArchive,
                 Balance: balance.ToApiString(),
                 BalanceAsOf: balanceAsOf,
                 IsSpendingAccount: a.IsSpendingAccount,

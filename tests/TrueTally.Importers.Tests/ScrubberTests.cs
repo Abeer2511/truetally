@@ -650,4 +650,342 @@ public sealed class ScrubberTests
         var parts = description.Split('/');
         return parts.Length >= 3 ? parts[2] : string.Empty;
     }
+
+    [Fact]
+    public async Task Scrubbing_axis_credit_card_reconciles_summary_preserves_cashback_column_separation_and_removes_originals()
+    {
+        var doc = new WordDocument(
+            FormatVersion: WordDocument.CurrentFormatVersion,
+            Pages:
+            [
+                new WordPage(
+                    PageNumber: 1,
+                    Width: 595,
+                    Height: 842,
+                    Words:
+                    [
+                        new WordBox("Previous", 40, 740, 35, 8, 8),
+                        new WordBox("Balance", 82, 740, 35, 8, 8),
+                        new WordBox("Payments", 160, 740, 40, 8, 8),
+                        new WordBox("Purchases", 260, 740, 44, 8, 8),
+                        new WordBox("Total", 406, 740, 22, 8, 8),
+                        new WordBox("Payment", 434, 740, 36, 8, 8),
+                        new WordBox("Due", 476, 740, 18, 8, 8),
+
+                        new WordBox("5,000.00", 52, 720, 36, 8, 8),
+                        new WordBox("5,000.00", 162, 720, 36, 8, 8),
+                        new WordBox("2,450.00", 264, 720, 36, 8, 8),
+                        new WordBox("2,450.00", 430, 720, 36, 8, 8),
+
+                        new WordBox("DATE", 47.5, 650, 18, 8, 8),
+                        new WordBox("TRANSACTION", 165, 650, 56, 8, 8),
+                        new WordBox("DETAILS", 230, 650, 32, 8, 8),
+                        new WordBox("MERCHANT", 335, 650, 45, 8, 8),
+                        new WordBox("CATEGORY", 390, 650, 42, 8, 8),
+                        new WordBox("AMOUNT", 448, 650, 36, 8, 8),
+                        new WordBox("(Rs.)", 490, 650, 18, 8, 8),
+                        new WordBox("CASHBACK", 516, 650, 44, 8, 8),
+                        new WordBox("EARNED", 564, 650, 30, 8, 8),
+
+                        new WordBox("05/07/2026", 47.5, 625, 38, 8, 8),
+                        new WordBox("BBPS", 172.5, 625, 22, 8, 8),
+                        new WordBox("PAYMENT", 202.0, 625, 38, 8, 8),
+                        new WordBox("RAHUL", 248.0, 625, 28, 8, 8),
+                        new WordBox("5,000.00", 452, 625, 32, 8, 8),
+                        new WordBox("Cr", 492, 625, 10, 8, 8),
+                        new WordBox("0.00", 545, 625, 16, 8, 8),
+
+                        new WordBox("12/07/2026", 47.5, 605, 38, 8, 8),
+                        new WordBox("ZOMATO", 172.5, 605, 34, 8, 8),
+                        new WordBox("BANGALORE", 214.0, 605, 50, 8, 8),
+                        new WordBox("DINING", 355.0, 605, 28, 8, 8),
+                        new WordBox("2,450.00", 452, 605, 32, 8, 8),
+                        new WordBox("Dr", 492, 605, 10, 8, 8),
+                        new WordBox("24.50", 545, 605, 20, 8, 8),
+                    ]),
+            ]);
+
+        var tempDir = Path.Combine(Path.GetTempPath(), $"tt-card-axis-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        var pdfBytes = RenderWordDocToPdf(doc);
+        var inPath = Path.Combine(tempDir, "axis-cc.pdf");
+        var outPath = Path.Combine(tempDir, "axis-cc.words.json");
+        await File.WriteAllBytesAsync(inPath, pdfBytes);
+
+        try
+        {
+            using var stdout = new StringWriter();
+            using var stderr = new StringWriter();
+            var exit = await ScrubberCli.RunAsync(
+                [inPath, "--card", "axis", "--out", outPath, "--seed", "19"],
+                stdout,
+                stderr);
+
+            exit.ShouldBe(0);
+            stderr.ToString().ShouldBeEmpty();
+            stdout.ToString().ShouldContain("2 reconciled row(s), 4 summary field(s) matched");
+
+            var json = await File.ReadAllTextAsync(outPath);
+            json.ShouldNotContain("ZOMATO");
+            json.ShouldNotContain("BANGALORE");
+            json.ShouldNotContain("RAHUL");
+            json.ShouldNotContain("5,000.00");
+            json.ShouldNotContain("2,450.00");
+            json.ShouldNotContain("24.50");
+
+            var scrubbed = WordDocumentJson.ReadFromFile(outPath);
+            var words = scrubbed.Pages[0].Words;
+            var openBal = ParseDecimal(words.Single(w => Math.Abs(w.Y - 720) < 1 && w.X < 100).Text);
+            var paySum = ParseDecimal(words.Single(w => Math.Abs(w.Y - 720) < 1 && w.X > 150 && w.X < 210).Text);
+            var purchSum = ParseDecimal(words.Single(w => Math.Abs(w.Y - 720) < 1 && w.X > 250 && w.X < 310).Text);
+            var closeDue = ParseDecimal(words.Single(w => Math.Abs(w.Y - 720) < 1 && w.X > 410).Text);
+
+            var row1Amt = ParseDecimal(words.Single(w => Math.Abs(w.Y - 625) < 1 && w.X > 440 && w.X < 488).Text);
+            var row2Amt = ParseDecimal(words.Single(w => Math.Abs(w.Y - 605) < 1 && w.X > 440 && w.X < 488).Text);
+
+            paySum.ShouldBe(row1Amt);
+            purchSum.ShouldBe(row2Amt);
+            closeDue.ShouldBe(openBal + purchSum - paySum);
+            words.ShouldContain(w => w.Text == "Cr");
+            words.ShouldContain(w => w.Text == "Dr");
+        }
+        finally
+        {
+            Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task Scrubbing_sbi_and_icici_credit_cards_handles_blank_pages_and_polarity_markers()
+    {
+        var sbiDoc = new WordDocument(
+            FormatVersion: WordDocument.CurrentFormatVersion,
+            Pages:
+            [
+                new WordPage(
+                    PageNumber: 1,
+                    Width: 595,
+                    Height: 842,
+                    Words:
+                    [
+                        new WordBox("Previous", 40, 760, 35, 8, 8),
+                        new WordBox("Balance", 82, 760, 32, 8, 8),
+                        new WordBox("1,000.00", 400, 760, 35, 8, 8),
+                        new WordBox("Total", 40, 740, 22, 8, 8),
+                        new WordBox("Amount", 68, 740, 30, 8, 8),
+                        new WordBox("Due", 104, 740, 16, 8, 8),
+                        new WordBox("1,350.00", 400, 740, 35, 8, 8),
+
+                        new WordBox("Date", 35.4, 680, 16, 8, 8),
+                        new WordBox("Transaction", 175, 680, 41, 8, 8),
+                        new WordBox("Details", 228, 680, 24, 8, 8),
+                        new WordBox("Amount", 371.3, 680, 28, 8, 8),
+                        new WordBox("C=Credit;", 22.8, 60, 30, 7, 7),
+                        new WordBox("D=Debit;", 62, 60, 25, 7, 7),
+
+                        new WordBox("02/08/2026", 35.4, 650, 40, 8, 8),
+                        new WordBox("NEFT", 179, 650, 20, 8, 8),
+                        new WordBox("PAYMENT", 206, 650, 34, 8, 8),
+                        new WordBox("MEERA", 252, 650, 26, 8, 8),
+                        new WordBox("1,000.00", 375, 650, 34, 8, 8),
+                        new WordBox("C", 415, 650, 7, 8, 8),
+                    ]),
+                new WordPage(PageNumber: 2, Width: 595, Height: 842, Words: []),
+                new WordPage(
+                    PageNumber: 3,
+                    Width: 595,
+                    Height: 842,
+                    Words:
+                    [
+                        new WordBox("14/08/2026", 35.4, 700, 40, 8, 8),
+                        new WordBox("APOLLO", 179, 700, 28, 8, 8),
+                        new WordBox("PHARMACY", 218, 700, 38, 8, 8),
+                        new WordBox("1,350.00", 375, 700, 34, 8, 8),
+                        new WordBox("D", 415, 700, 7, 8, 8),
+                    ]),
+            ]);
+
+        var iciciDoc = new WordDocument(
+            FormatVersion: WordDocument.CurrentFormatVersion,
+            Pages:
+            [
+                new WordPage(
+                    PageNumber: 1,
+                    Width: 595,
+                    Height: 842,
+                    Words:
+                    [
+                        new WordBox("Previous", 40, 760, 34, 8, 8),
+                        new WordBox("Balance", 82, 760, 32, 8, 8),
+                        new WordBox("Total", 140, 760, 20, 8, 8),
+                        new WordBox("Amount", 168, 760, 30, 8, 8),
+                        new WordBox("Due", 206, 760, 16, 8, 8),
+                        new WordBox("0.00", 52, 742, 18, 8, 8),
+                        new WordBox("950.00", 168, 742, 28, 8, 8),
+
+                        new WordBox("Date", 205, 680, 18, 8, 8),
+                        new WordBox("SerNo.", 258, 680, 25, 8, 8),
+                        new WordBox("Transaction", 300, 680, 45, 8, 8),
+                        new WordBox("Details", 354, 680, 28, 8, 8),
+                        new WordBox("Reward", 435, 680, 30, 8, 8),
+                        new WordBox("Intl.", 482, 680, 18, 8, 8),
+                        new WordBox("Amount", 520, 680, 32, 8, 8),
+
+                        new WordBox("18/08/2026", 205, 650, 40, 8, 8),
+                        new WordBox("1089123456", 258, 650, 40, 8, 8),
+                        new WordBox("AMAZON", 308, 650, 34, 8, 8),
+                        new WordBox("PAY", 352, 650, 18, 8, 8),
+                        new WordBox("950.00", 528, 650, 28, 8, 8),
+                    ]),
+            ]);
+
+        var tempDir = Path.Combine(Path.GetTempPath(), $"tt-cards-si-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+
+        try
+        {
+            var sbiPdf = Path.Combine(tempDir, "sbi-cc.pdf");
+            var sbiOut = Path.Combine(tempDir, "sbi-cc.words.json");
+            await File.WriteAllBytesAsync(sbiPdf, RenderWordDocToPdf(sbiDoc));
+
+            using var sbiStdout = new StringWriter();
+            using var sbiStderr = new StringWriter();
+            var sbiExit = await ScrubberCli.RunAsync(
+                [sbiPdf, "--card", "sbi", "--out", sbiOut, "--seed", "31"],
+                sbiStdout,
+                sbiStderr);
+
+            sbiExit.ShouldBe(0);
+            sbiStderr.ToString().ShouldBeEmpty();
+            sbiStdout.ToString().ShouldContain("2 reconciled row(s), 2 summary field(s) matched");
+
+            var sbiJson = await File.ReadAllTextAsync(sbiOut);
+            sbiJson.ShouldNotContain("APOLLO");
+            sbiJson.ShouldNotContain("PHARMACY");
+            sbiJson.ShouldNotContain("MEERA");
+            sbiJson.ShouldNotContain("1,000.00");
+            sbiJson.ShouldNotContain("1,350.00");
+            sbiJson.ShouldContain("C=Credit;");
+            sbiJson.ShouldContain("D=Debit;");
+
+            var scrubbedSbi = WordDocumentJson.ReadFromFile(sbiOut);
+            var sbiOpen = ParseDecimal(scrubbedSbi.Pages[0].Words.Single(w => Math.Abs(w.Y - 760) < 1 && w.X > 390).Text);
+            var sbiDue = ParseDecimal(scrubbedSbi.Pages[0].Words.Single(w => Math.Abs(w.Y - 740) < 1 && w.X > 390).Text);
+            var sbiPay = ParseDecimal(scrubbedSbi.Pages[0].Words.Single(w => Math.Abs(w.Y - 650) < 1 && w.X > 370 && w.X < 405).Text);
+            var sbiSpend = ParseDecimal(scrubbedSbi.Pages[2].Words.Single(w => Math.Abs(w.Y - 700) < 1 && w.X > 370 && w.X < 405).Text);
+            sbiDue.ShouldBe(sbiOpen + sbiSpend - sbiPay);
+
+            var iciciPdf = Path.Combine(tempDir, "icici-cc.pdf");
+            var iciciOut = Path.Combine(tempDir, "icici-cc.words.json");
+            await File.WriteAllBytesAsync(iciciPdf, RenderWordDocToPdf(iciciDoc));
+
+            using var iciciStdout = new StringWriter();
+            using var iciciStderr = new StringWriter();
+            var iciciExit = await ScrubberCli.RunAsync(
+                [iciciPdf, "--card", "icici", "--out", iciciOut, "--seed", "41"],
+                iciciStdout,
+                iciciStderr);
+
+            iciciExit.ShouldBe(0);
+            iciciStderr.ToString().ShouldBeEmpty();
+            iciciStdout.ToString().ShouldContain("1 reconciled row(s), 2 summary field(s) matched");
+
+            var iciciJson = await File.ReadAllTextAsync(iciciOut);
+            iciciJson.ShouldNotContain("AMAZON");
+            iciciJson.ShouldNotContain("1089123456");
+            iciciJson.ShouldNotContain("950.00");
+
+            var scrubbedIcici = WordDocumentJson.ReadFromFile(iciciOut);
+            var iciciDue = ParseDecimal(scrubbedIcici.Pages[0].Words.Single(w => Math.Abs(w.Y - 742) < 1 && w.X > 140).Text);
+            var iciciAmt = ParseDecimal(scrubbedIcici.Pages[0].Words.Single(w => Math.Abs(w.Y - 650) < 1 && w.X > 515).Text);
+            iciciDue.ShouldBe(iciciAmt);
+        }
+        finally
+        {
+            Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void Scrubbing_sbi_credit_card_with_space_separated_dates_and_wrapped_summary_preserves_dates_and_reconciles()
+    {
+        var doc = new WordDocument(
+            FormatVersion: WordDocument.CurrentFormatVersion,
+            Pages:
+            [
+                new WordPage(
+                    PageNumber: 1,
+                    Width: 595,
+                    Height: 842,
+                    Words:
+                    [
+                        new WordBox("Previous", 40, 760, 35, 8, 8),
+                        new WordBox("Payments", 130, 760, 40, 8, 8),
+                        new WordBox("Purchases", 230, 760, 44, 8, 8),
+                        new WordBox("Total", 340, 760, 22, 8, 8),
+
+                        new WordBox("Balance", 40, 748, 32, 8, 8),
+                        new WordBox("Credits", 132, 748, 32, 8, 8),
+                        new WordBox("Debits", 232, 748, 28, 8, 8),
+                        new WordBox("Amount", 336, 748, 30, 8, 8),
+                        new WordBox("Due", 370, 748, 16, 8, 8),
+
+                        new WordBox("2,000.00", 42, 730, 34, 8, 8),
+                        new WordBox("2,000.00", 132, 730, 34, 8, 8),
+                        new WordBox("750.00", 234, 730, 28, 8, 8),
+                        new WordBox("750.00", 342, 730, 28, 8, 8),
+
+                        new WordBox("Date", 35.4, 680, 16, 8, 8),
+                        new WordBox("Transaction", 179, 680, 41, 8, 8),
+                        new WordBox("Details", 228, 680, 24, 8, 8),
+                        new WordBox("Amount", 371.3, 680, 28, 8, 8),
+
+                        new WordBox("02", 35.4, 650, 9, 8, 8),
+                        new WordBox("Aug", 48.0, 650, 14, 8, 8),
+                        new WordBox("26", 65.0, 650, 9, 8, 8),
+                        new WordBox("PAYMENT", 179, 650, 34, 8, 8),
+                        new WordBox("RECEIVED", 218, 650, 38, 8, 8),
+                        new WordBox("2,000.00", 375, 650, 34, 8, 8),
+                        new WordBox("C", 415, 650, 7, 8, 8),
+
+                        new WordBox("19", 35.4, 630, 9, 8, 8),
+                        new WordBox("Aug", 48.0, 630, 14, 8, 8),
+                        new WordBox("26", 65.0, 630, 9, 8, 8),
+                        new WordBox("METRO", 179, 630, 26, 8, 8),
+                        new WordBox("PHARMA", 210, 630, 32, 8, 8),
+                        new WordBox("750.00", 375, 630, 28, 8, 8),
+                        new WordBox("D", 415, 630, 7, 8, 8),
+                    ]),
+            ]);
+
+        var result = StatementScrubber.Scrub(doc, ScrubBank.SbiCard, seed: 55);
+        result.TransactionRowsReconciled.ShouldBe(2);
+        result.CardSummaryFieldsMatched.ShouldBe(4);
+
+        var words = result.Document.Pages[0].Words;
+        var row1Date = words.Where(w => Math.Abs(w.Y - 650) < 1 && w.X < 100).Select(static w => w.Text).ToArray();
+        row1Date.ShouldBe(["02", "Aug", "26"]);
+
+        var openBal = ParseDecimal(words.Single(w => Math.Abs(w.Y - 730) < 1 && w.X < 100).Text);
+        var paySum = ParseDecimal(words.Single(w => Math.Abs(w.Y - 730) < 1 && w.X > 120 && w.X < 180).Text);
+        var debSum = ParseDecimal(words.Single(w => Math.Abs(w.Y - 730) < 1 && w.X > 220 && w.X < 280).Text);
+        var closeDue = ParseDecimal(words.Single(w => Math.Abs(w.Y - 730) < 1 && w.X > 330).Text);
+        closeDue.ShouldBe(openBal + debSum - paySum);
+    }
+
+    private static byte[] RenderWordDocToPdf(WordDocument doc)
+    {
+        using var builder = new PdfDocumentBuilder();
+        var font = builder.AddStandard14Font(Standard14Font.Helvetica);
+        foreach (var page in doc.Pages)
+        {
+            var pdfPage = builder.AddPage(PageSize.A4);
+            foreach (var word in page.Words)
+            {
+                pdfPage.AddText(word.Text, word.FontSize, new PdfPoint(word.X, word.Y), font);
+            }
+        }
+
+        return builder.Build();
+    }
 }

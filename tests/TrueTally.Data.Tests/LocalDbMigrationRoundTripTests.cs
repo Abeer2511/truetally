@@ -34,6 +34,7 @@ public sealed class LocalDbMigrationRoundTripTests(LocalDbDatabaseFixture fixtur
         applied.ShouldContain(m => m.EndsWith("_AddCounterpartyRuleAmount", StringComparison.Ordinal));
         applied.ShouldContain(m => m.EndsWith("_AddStatementRoundingAdjustments", StringComparison.Ordinal));
         applied.ShouldContain(m => m.EndsWith("_Stage4Schema", StringComparison.Ordinal));
+        applied.ShouldContain(m => m.EndsWith("_AccountMaturityDate", StringComparison.Ordinal));
         pending.ShouldBeEmpty();
     }
 
@@ -58,6 +59,7 @@ public sealed class LocalDbMigrationRoundTripTests(LocalDbDatabaseFixture fixtur
             var ruleAmount = allMigrations.Single(m => m.EndsWith("_AddCounterpartyRuleAmount", StringComparison.Ordinal));
             var roundingAdjustments = allMigrations.Single(m => m.EndsWith("_AddStatementRoundingAdjustments", StringComparison.Ordinal));
             var stage4 = allMigrations.Single(m => m.EndsWith("_Stage4Schema", StringComparison.Ordinal));
+            var accountMaturityDate = allMigrations.Single(m => m.EndsWith("_AccountMaturityDate", StringComparison.Ordinal));
 
             await migrator.MigrateAsync(initialEmpty);
             (await db.Database.GetAppliedMigrationsAsync()).ShouldBe([initialEmpty]);
@@ -94,11 +96,14 @@ public sealed class LocalDbMigrationRoundTripTests(LocalDbDatabaseFixture fixtur
             await migrator.MigrateAsync(stage4);
             (await db.Database.GetAppliedMigrationsAsync()).ShouldBe([initialEmpty, stage1, triggers, simplify, backupMirror, staging, stage3, refineCred, ruleAmount, roundingAdjustments, stage4]);
 
+            await migrator.MigrateAsync(accountMaturityDate);
+            (await db.Database.GetAppliedMigrationsAsync()).ShouldBe([initialEmpty, stage1, triggers, simplify, backupMirror, staging, stage3, refineCred, ruleAmount, roundingAdjustments, stage4, accountMaturityDate]);
+
             await migrator.MigrateAsync("0");
             (await db.Database.GetAppliedMigrationsAsync()).ShouldBeEmpty();
 
             await migrator.MigrateAsync();
-            (await db.Database.GetAppliedMigrationsAsync()).ShouldBe([initialEmpty, stage1, triggers, simplify, backupMirror, staging, stage3, refineCred, ruleAmount, roundingAdjustments, stage4]);
+            (await db.Database.GetAppliedMigrationsAsync()).ShouldBe([initialEmpty, stage1, triggers, simplify, backupMirror, staging, stage3, refineCred, ruleAmount, roundingAdjustments, stage4, accountMaturityDate]);
         }
         finally
         {
@@ -286,6 +291,7 @@ public sealed class LocalDbMigrationRoundTripTests(LocalDbDatabaseFixture fixtur
             var ruleAmount = allMigrations.Single(m => m.EndsWith("_AddCounterpartyRuleAmount", StringComparison.Ordinal));
             var roundingAdjustments = allMigrations.Single(m => m.EndsWith("_AddStatementRoundingAdjustments", StringComparison.Ordinal));
             var stage4 = allMigrations.Single(m => m.EndsWith("_Stage4Schema", StringComparison.Ordinal));
+            var accountMaturityDate = allMigrations.Single(m => m.EndsWith("_AccountMaturityDate", StringComparison.Ordinal));
 
             await migrator.MigrateAsync(backupMirror);
             await db.Database.ExecuteSqlRawAsync("""

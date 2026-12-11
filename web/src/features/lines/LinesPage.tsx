@@ -54,7 +54,11 @@ function lineRefId(line: Pick<LineItem, "accountId" | "lineKey">): string {
   return `${line.accountId}:${line.lineKey}`;
 }
 
-function compatibleCategories(categories: Category[], entryKind: EditorEntryKind): Category[] {
+function compatibleCategories(
+  categories: Category[],
+  entryKind: EditorEntryKind,
+  direction?: LineItem["direction"],
+): Category[] {
   const active = categories.filter((c) => !c.archived);
   switch (entryKind) {
     case "spend":
@@ -63,6 +67,8 @@ function compatibleCategories(categories: Category[], entryKind: EditorEntryKind
       return active.filter((c) => c.kind === "income");
     case "refund":
       return active.filter((c) => c.kind === "expense");
+    case "transfer":
+      return direction === "C" ? active.filter((c) => c.kind === "income") : [];
     default:
       return [];
   }
@@ -75,8 +81,12 @@ function defaultEntryKindForLine(line: LineItem): EditorEntryKind {
   return line.direction === "D" ? "spend" : "income";
 }
 
-function defaultCategoryIdForKind(categories: Category[], kind: EditorEntryKind): number | "" {
-  const options = compatibleCategories(categories, kind);
+function defaultCategoryIdForKind(
+  categories: Category[],
+  kind: EditorEntryKind,
+  direction?: LineItem["direction"],
+): number | "" {
+  const options = compatibleCategories(categories, kind, direction);
   return options[0]?.id ?? "";
 }
 
@@ -193,8 +203,8 @@ export function LinesPage({
   const [actionError, setActionError] = useState<string | null>(null);
 
   const accountsQuery = useQuery({
-    queryKey: ["accounts"],
-    queryFn: () => fetchAccounts(false),
+    queryKey: ["accounts", { includeArchived: true }],
+    queryFn: () => fetchAccounts(true),
     retry: false,
   });
 
@@ -280,9 +290,32 @@ export function LinesPage({
     [accounts],
   );
 
+  const selectedLineAccountIds = useMemo(() => {
+    const ids = new Set<number>();
+    if (editingLine) {
+      for (const split of editingLine.splits) {
+        if (typeof split.accountId === "number") {
+          ids.add(split.accountId);
+        }
+      }
+    }
+    if (typeof editTargetAccountId === "number") {
+      ids.add(editTargetAccountId);
+    }
+    for (const row of splitRows) {
+      if (typeof row.accountId === "number") {
+        ids.add(row.accountId);
+      }
+    }
+    return ids;
+  }, [editingLine, editTargetAccountId, splitRows]);
+
   const moneyLentAccounts = useMemo(
-    () => accounts.filter((a) => a.kind === "money_lent" && !a.archived),
-    [accounts],
+    () =>
+      accounts.filter(
+        (a) => a.kind === "money_lent" && (!a.archived || selectedLineAccountIds.has(a.id)),
+      ),
+    [accounts, selectedLineAccountIds],
   );
 
   const moneyLentAccountIds = useMemo(
@@ -291,8 +324,11 @@ export function LinesPage({
   );
 
   const transferTargetAccounts = useMemo(
-    () => accounts.filter((a) => a.kind !== "clearing" && !a.archived),
-    [accounts],
+    () =>
+      accounts.filter(
+        (a) => a.kind !== "clearing" && (!a.archived || selectedLineAccountIds.has(a.id)),
+      ),
+    [accounts, selectedLineAccountIds],
   );
 
   // Merge first page and any cursor-loaded pages without duplicating by ref key.
@@ -411,8 +447,8 @@ export function LinesPage({
   }, [bulkCategories, bulkCategoryId, defaultBulkCategoryId]);
 
   const editCategories = useMemo(
-    () => compatibleCategories(categories, editEntryKind),
-    [categories, editEntryKind],
+    () => compatibleCategories(categories, editEntryKind, editingLine?.direction),
+    [categories, editEntryKind, editingLine?.direction],
   );
 
   function openEditor(line: LineItem, initialMode?: "single" | "split") {
@@ -433,7 +469,7 @@ export function LinesPage({
     setEditingLine(line);
     setEditorMode(mode);
     setEditEntryKind(kind);
-    setEditCategoryId(line.categoryId ?? defaultCategoryIdForKind(categories, kind));
+    setEditCategoryId(line.categoryId ?? defaultCategoryIdForKind(categories, kind, line.direction));
     setEditTargetAccountId(
       hasSingleAccountTransferSplit ? (line.splits[0].accountId ?? "") : "",
     );
@@ -456,7 +492,7 @@ export function LinesPage({
         })),
       );
     } else {
-      const firstCatId = line.categoryId ?? defaultCategoryIdForKind(categories, kind);
+      const firstCatId = line.categoryId ?? defaultCategoryIdForKind(categories, kind, line.direction);
       setSplitRows([
         {
           key: "split-0",
@@ -749,7 +785,7 @@ export function LinesPage({
               onChange={(event) => {
                 const nextKind = event.target.value as EditorEntryKind;
                 setEditEntryKind(nextKind);
-                setEditCategoryId(defaultCategoryIdForKind(categories, nextKind));
+                setEditCategoryId(defaultCategoryIdForKind(categories, nextKind, editingLine.direction));
                 if (nextKind !== "transfer" && nextKind !== "investment") {
                   setEditTargetAccountId("");
                 }
@@ -764,7 +800,7 @@ export function LinesPage({
             </select>
           </div>
 
-          {editorMode === "single" && editCategories.length > 0 ? (
+          {editorMode === "single" && editEntryKind !== "transfer" && editCategories.length > 0 ? (
             <div className="flex flex-col gap-1">
               <label htmlFor="edit-category" className="text-xs font-medium text-secondary-foreground">
                 Category
@@ -806,7 +842,7 @@ export function LinesPage({
                   .filter((acc) => acc.id !== editingLine.accountId)
                   .map((acc) => (
                     <option key={acc.id} value={acc.id}>
-                      {acc.name} ({acc.kind})
+                      {acc.archived ? `${acc.name} (archived)` : `${acc.name} (${acc.kind})`}
                     </option>
                   ))}
               </select>
@@ -857,7 +893,11 @@ export function LinesPage({
                     {
                       key: `split-${Date.now()}-${prev.length}`,
                       targetType: "category",
-                      categoryId: defaultCategoryIdForKind(categories, editEntryKind),
+                      categoryId: defaultCategoryIdForKind(
+                        categories,
+                        editEntryKind,
+                        editingLine.direction,
+                      ),
                       accountId: "",
                       amount: nextAmount,
                       bucket: "",
@@ -885,7 +925,11 @@ export function LinesPage({
                               targetType,
                               categoryId:
                                 targetType === "category"
-                                  ? defaultCategoryIdForKind(categories, editEntryKind)
+                                  ? defaultCategoryIdForKind(
+                                      categories,
+                                      editEntryKind,
+                                      editingLine.direction,
+                                    )
                                   : "",
                               accountId:
                                 targetType === "account"
@@ -939,7 +983,7 @@ export function LinesPage({
                     {(editEntryKind === "spend" ? moneyLentAccounts : transferTargetAccounts).map(
                       (acc) => (
                         <option key={acc.id} value={acc.id}>
-                          {acc.name} ({acc.kind})
+                          {acc.archived ? `${acc.name} (archived)` : `${acc.name} (${acc.kind})`}
                         </option>
                       ),
                     )}

@@ -75,6 +75,9 @@ public static class StatementLineDeriver
                 break;
 
             case EntryKinds.Transfer:
+                AddTransferCounterPostings(builder, input, accountPosting, input.System.TransfersInTransitAccountId);
+                break;
+
             case EntryKinds.Investment:
                 AddAccountOnlyCounterPostings(builder, input, accountPosting, input.System.TransfersInTransitAccountId);
                 break;
@@ -210,6 +213,16 @@ public static class StatementLineDeriver
 
         if (input.Splits.Count > 0)
         {
+            var hasAccountSplit = input.Splits.Any(static s => s.Account is not null);
+            var hasCategorySplit = input.Splits.Any(static s => s.Category is not null);
+            if (input.Direction == LineDirections.Credit
+                && hasAccountSplit
+                && hasCategorySplit
+                && input.Splits.All(static s => s.Account is not null || s.Category?.Kind == CategoryKinds.Income))
+            {
+                return EntryKinds.Transfer;
+            }
+
             var firstCategory = input.Splits.FirstOrDefault(static s => s.Category is not null)?.Category;
             if (firstCategory is not null)
             {
@@ -252,6 +265,45 @@ public static class StatementLineDeriver
         }
 
         return EntryKinds.Unclassified;
+    }
+
+    private static void AddTransferCounterPostings(
+        EntryBuilder builder,
+        StatementLineDeriveInput input,
+        Money accountPosting,
+        int defaultClearingAccountId)
+    {
+        if (input.Splits.Count > 0)
+        {
+            foreach (var split in input.Splits)
+            {
+                if (split.Account is { } splitAccount)
+                {
+                    var signedSplit = input.Direction == LineDirections.Debit
+                        ? split.Amount
+                        : -split.Amount;
+                    builder.AddAccountPosting(splitAccount.Id, splitAccount.Kind, signedSplit);
+                }
+                else if (split.Category is { } splitCategory
+                    && input.Direction == LineDirections.Credit
+                    && splitCategory.Kind == CategoryKinds.Income)
+                {
+                    builder.AddCategoryPosting(
+                        splitCategory.Id,
+                        splitCategory.Kind,
+                        splitCategory.Name,
+                        -split.Amount);
+                }
+                else
+                {
+                    throw new InvalidOperationException("Transfer splits may only target an account, or an income category when money is coming in.");
+                }
+            }
+
+            return;
+        }
+
+        builder.AddAccountPosting(defaultClearingAccountId, AccountKinds.Clearing, -accountPosting);
     }
 
     private static void AddAccountOnlyCounterPostings(

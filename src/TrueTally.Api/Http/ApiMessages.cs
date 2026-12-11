@@ -111,6 +111,10 @@ internal static class ApiMessages
             "An Opening balance entry needs one account row and the Opening balance category.",
         "Unclassified entries require one account posting and the Unclassified suspense category." =>
             "An Unclassified entry needs one account row and the Unclassified category.",
+        "'transfer' entries require at least two account postings." =>
+            "A Transfer entry needs at least two account rows.",
+        "'transfer' entries only allow negative income category postings." =>
+            "A Transfer entry can only include negative income category rows (such as Interest on a deposit maturity).",
         _ when rawMessage.EndsWith("entries allow account postings only.", StringComparison.Ordinal) =>
             "Transfer, Card payment, and Investment entries can only move money between accounts (remove any category rows).",
         _ => "These posting rows cannot be saved together. Check that amounts add up to 0.00 and match the chosen entry kind.",

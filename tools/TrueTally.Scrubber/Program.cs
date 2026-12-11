@@ -13,7 +13,7 @@ public static class ScrubberCli
 
         if (!TryParseArgs(args, out var inputPath, out var bank, out var outPath, out var seed))
         {
-            stderr.WriteLine("Usage: TrueTally.Scrubber <input.pdf> --bank <sbi|axis> --out <output.words.json> [--seed <int>]");
+            stderr.WriteLine("Usage: TrueTally.Scrubber <input.pdf> (--bank <sbi|axis> | --card <axis|sbi|icici>) --out <output.words.json> [--seed <int>]");
             return Task.FromResult(1);
         }
 
@@ -25,13 +25,20 @@ public static class ScrubberCli
 
         try
         {
-            var document = PdfWordReader.ReadFile(inputPath);
+            var allowEmptyPages = bank is ScrubBank.AxisCard or ScrubBank.SbiCard or ScrubBank.IciciCard;
+            var document = PdfWordReader.ReadFile(inputPath, allowEmptyPages);
             var result = StatementScrubber.Scrub(document, bank, seed);
             WordDocumentJson.WriteToFile(outPath, result.Document, indented: true);
 
             var wordCount = result.Document.Pages.Sum(static p => p.Words.Count);
+            var cardSummarySuffix = bank is ScrubBank.AxisCard or ScrubBank.SbiCard or ScrubBank.IciciCard
+                ? $", {result.CardSummaryFieldsMatched} summary field(s) matched"
+                : string.Empty;
+            var diagSuffix = result.TransactionRowsReconciled == 0 && result.CardDiagnostics is { } d
+                ? $" [diag: headers={d.HeadersDetected}, datedRows={d.DatedRowsFound}, amountMatched={d.AmountMatchedRows}]"
+                : string.Empty;
             stdout.WriteLine(
-                $"Scrubbed {result.Document.Pages.Count} page(s), {wordCount} word(s), {result.TransactionRowsReconciled} reconciled row(s), {result.UpiReferencesMapped} UPI ref(s).");
+                $"Scrubbed {result.Document.Pages.Count} page(s), {wordCount} word(s), {result.TransactionRowsReconciled} reconciled row(s){cardSummarySuffix}, {result.UpiReferencesMapped} UPI ref(s).{diagSuffix}");
             return Task.FromResult(0);
         }
         catch (PdfWordReadException ex)
@@ -79,6 +86,49 @@ public static class ScrubberCli
                 else if (rawBank.Equals("axis", StringComparison.OrdinalIgnoreCase))
                 {
                     bank = ScrubBank.Axis;
+                    hasBank = true;
+                }
+                else if (rawBank.Equals("axis-card", StringComparison.OrdinalIgnoreCase))
+                {
+                    bank = ScrubBank.AxisCard;
+                    hasBank = true;
+                }
+                else if (rawBank.Equals("sbi-card", StringComparison.OrdinalIgnoreCase))
+                {
+                    bank = ScrubBank.SbiCard;
+                    hasBank = true;
+                }
+                else if (rawBank.Equals("icici-card", StringComparison.OrdinalIgnoreCase))
+                {
+                    bank = ScrubBank.IciciCard;
+                    hasBank = true;
+                }
+                else
+                {
+                    return false;
+                }
+            }
+            else if (arg.Equals("--card", StringComparison.OrdinalIgnoreCase))
+            {
+                if (i + 1 >= args.Length)
+                {
+                    return false;
+                }
+
+                var rawCard = args[++i];
+                if (rawCard.Equals("axis", StringComparison.OrdinalIgnoreCase))
+                {
+                    bank = ScrubBank.AxisCard;
+                    hasBank = true;
+                }
+                else if (rawCard.Equals("sbi", StringComparison.OrdinalIgnoreCase))
+                {
+                    bank = ScrubBank.SbiCard;
+                    hasBank = true;
+                }
+                else if (rawCard.Equals("icici", StringComparison.OrdinalIgnoreCase))
+                {
+                    bank = ScrubBank.IciciCard;
                     hasBank = true;
                 }
                 else

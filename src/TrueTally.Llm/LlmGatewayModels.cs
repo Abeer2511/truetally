@@ -2,6 +2,29 @@ using System.Text.Json;
 
 namespace TrueTally.Llm;
 
+public interface ILlmGateway
+{
+    Task<LlmStructuredResult> ExtractCardStatementAsync(
+        LlmStructuredRequest request,
+        CancellationToken cancellationToken);
+
+    Task<LlmStructuredResult> ExtractPayslipAsync(
+        LlmStructuredRequest request,
+        CancellationToken cancellationToken);
+
+    Task<LlmStructuredResult> ExtractForm16Async(
+        LlmStructuredRequest request,
+        CancellationToken cancellationToken);
+
+    Task<LlmStructuredResult> ExtractEpfPassbookAsync(
+        LlmStructuredRequest request,
+        CancellationToken cancellationToken);
+
+    Task<LlmStructuredResult> ExtractPpfStatementAsync(
+        LlmStructuredRequest request,
+        CancellationToken cancellationToken);
+}
+
 public sealed record LlmStructuredRequest(
     string Purpose,
     int? DocumentId,

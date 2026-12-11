@@ -370,7 +370,7 @@ public sealed class ExtractionReviewService(
 
         try
         {
-            var doc = PdfWordReader.Read(bytes);
+            var doc = PdfWordReader.Read(bytes, allowEmptyPages: true);
             return PdfVisualTextExtractor.ExtractPages(doc)
                 .Select(static p => new ExtractionReviewPageTextDto(p.PageNumber, p.Lines))
                 .ToList();

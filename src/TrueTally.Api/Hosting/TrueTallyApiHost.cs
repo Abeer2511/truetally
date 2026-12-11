@@ -179,6 +179,7 @@ public static class TrueTallyApiHost
             services.TryAddSingleton<ISqlBackupOperations, SqlBackupOperations>();
             services.TryAddSingleton<BackupService>();
             services.TryAddSingleton<LlmGateway>();
+            services.TryAddSingleton<ILlmGateway>(static sp => sp.GetRequiredService<LlmGateway>());
             services.TryAddSingleton<DocumentImportService>();
             services.TryAddSingleton<ExtractionReviewService>();
             services.TryAddSingleton<LineLabelService>();

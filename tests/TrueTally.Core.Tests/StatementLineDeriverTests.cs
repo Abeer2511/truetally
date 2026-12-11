@@ -102,4 +102,63 @@ public sealed class StatementLineDeriverTests
         Money.Sum(built.Postings.Select(static p => p.Amount)).ShouldBe(Money.Zero);
         built.Postings[1].Target.ShouldBe(new PostingTarget.Category(SystemCtx.UnclassifiedCategoryId, CategoryKinds.Suspense, SystemNames.UnclassifiedCategory));
     }
+
+    [Fact]
+    public void Credit_with_account_and_income_splits_resolves_and_derives_as_transfer()
+    {
+        var interest = new DerivedCategoryRef(4, CategoryKinds.Income, "Interest", Buckets.None);
+        var rdAccount = new DerivedAccountRef(15, AccountKinds.Rd);
+
+        var input = new StatementLineDeriveInput(
+            StatementLineId: 201,
+            AccountId: 10,
+            AccountKind: AccountKinds.Savings,
+            PostingDate: new DateOnly(2026, 10, 1),
+            LineAmount: Money.FromDecimal(53000.00m),
+            Direction: LineDirections.Credit,
+            LineDescription: "RD MATURITY CREDIT",
+            EffectiveEntryKind: null,
+            Category: null,
+            BucketOverride: null,
+            Splits:
+            [
+                new DerivedSplitInput(null, rdAccount, Money.FromDecimal(50000.00m), null),
+                new DerivedSplitInput(interest, null, Money.FromDecimal(3000.00m), null),
+            ],
+            System: SystemCtx);
+
+        StatementLineDeriver.ResolveEntryKind(input).ShouldBe(EntryKinds.Transfer);
+
+        var built = StatementLineDeriver.Derive(input);
+        built.Kind.ShouldBe(EntryKinds.Transfer);
+        built.Postings.Count.ShouldBe(3);
+        Money.Sum(built.Postings.Select(static p => p.Amount)).ShouldBe(Money.Zero);
+        built.Postings[0].Target.ShouldBe(new PostingTarget.Account(10, AccountKinds.Savings));
+        built.Postings[0].Amount.ShouldBe(Money.FromDecimal(53000.00m));
+        built.Postings[1].Target.ShouldBe(new PostingTarget.Account(15, AccountKinds.Rd));
+        built.Postings[1].Amount.ShouldBe(Money.FromDecimal(-50000.00m));
+        built.Postings[2].Target.ShouldBe(new PostingTarget.Category(4, CategoryKinds.Income, "Interest"));
+        built.Postings[2].Amount.ShouldBe(Money.FromDecimal(-3000.00m));
+
+        // Existing debit split [expense, money_lent] still resolves as Spend.
+        var debitMixedInput = new StatementLineDeriveInput(
+            StatementLineId: 202,
+            AccountId: 10,
+            AccountKind: AccountKinds.Savings,
+            PostingDate: new DateOnly(2026, 10, 2),
+            LineAmount: Money.FromDecimal(1000.00m),
+            Direction: LineDirections.Debit,
+            LineDescription: "Dinner split",
+            EffectiveEntryKind: null,
+            Category: null,
+            BucketOverride: null,
+            Splits:
+            [
+                new DerivedSplitInput(DiningOut, null, Money.FromDecimal(600.00m), null),
+                new DerivedSplitInput(null, new DerivedAccountRef(14, AccountKinds.MoneyLent), Money.FromDecimal(400.00m), null),
+            ],
+            System: SystemCtx);
+
+        StatementLineDeriver.ResolveEntryKind(debitMixedInput).ShouldBe(EntryKinds.Spend);
+    }
 }

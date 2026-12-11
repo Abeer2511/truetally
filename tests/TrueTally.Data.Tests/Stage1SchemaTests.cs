@@ -202,6 +202,9 @@ public sealed class Stage1SchemaTests(LocalDbDatabaseFixture fixture)
         await AssertInsertFailsAsync(db => db.Accounts.Add(NewAccount($"bad-curr-{graph.Tag}", currency: "IN")));
         await AssertInsertFailsAsync(db => db.Accounts.Add(NewAccount($"bad-due0-{graph.Tag}", dueDay: 0)));
         await AssertInsertFailsAsync(db => db.Accounts.Add(NewAccount($"bad-due32-{graph.Tag}", dueDay: 32)));
+        await AssertInsertFailsAsync(db => db.Accounts.Add(NewAccount($"bad-mat-savings-{graph.Tag}", kind: AccountKinds.Savings, maturityDate: SampleDate.AddDays(30))));
+        await AssertInsertFailsAsync(db => db.Accounts.Add(NewAccount($"bad-mat-eq-{graph.Tag}", kind: AccountKinds.Rd, maturityDate: SampleDate)));
+        await AssertInsertFailsAsync(db => db.Accounts.Add(NewAccount($"bad-mat-lt-{graph.Tag}", kind: AccountKinds.Fd, maturityDate: SampleDate.AddDays(-1))));
 
         // categories
         await AssertInsertFailsAsync(db => db.Categories.Add(new CategoryEntity
@@ -673,13 +676,15 @@ public sealed class Stage1SchemaTests(LocalDbDatabaseFixture fixture)
         string kind = AccountKinds.Savings,
         string institution = Institutions.Sbi,
         string currency = "INR",
-        byte? dueDay = null) => new()
+        byte? dueDay = null,
+        DateOnly? maturityDate = null) => new()
         {
             Kind = kind,
             Name = name,
             Institution = institution,
             Currency = currency,
             OpeningDate = SampleDate,
+            MaturityDate = maturityDate,
             OpeningBalance = 0m,
             IsSpendingAccount = kind is AccountKinds.Savings or AccountKinds.CreditCard,
             StatementDueDay = dueDay,

@@ -66,6 +66,10 @@ namespace TrueTally.Data.Migrations
                         .HasColumnType("varchar(8)")
                         .HasColumnName("masked_identifier");
 
+                    b.Property<DateOnly?>("MaturityDate")
+                        .HasColumnType("date")
+                        .HasColumnName("maturity_date");
+
                     b.Property<string>("Name")
                         .IsRequired()
                         .HasColumnType("nvarchar(100)")
@@ -101,6 +105,10 @@ namespace TrueTally.Data.Migrations
                             t.HasCheckConstraint("CK_accounts_institution", "[institution] IN ('sbi', 'axis', 'sbi_card', 'icici', 'indmoney', 'cdsl', 'epfo', 'ppf_bank', 'self')");
 
                             t.HasCheckConstraint("CK_accounts_kind", "[kind] IN ('savings', 'credit_card', 'cash', 'epf', 'ppf', 'fd', 'rd', 'investment', 'us_broker', 'loan', 'money_lent', 'clearing')");
+
+                            t.HasCheckConstraint("CK_accounts_maturity_date_after_opening", "[maturity_date] IS NULL OR [maturity_date] > [opening_date]");
+
+                            t.HasCheckConstraint("CK_accounts_maturity_date_kind", "[maturity_date] IS NULL OR [kind] IN ('fd', 'rd')");
 
                             t.HasCheckConstraint("CK_accounts_statement_due_day", "[statement_due_day] IS NULL OR ([statement_due_day] >= 1 AND [statement_due_day] <= 31)");
                         });

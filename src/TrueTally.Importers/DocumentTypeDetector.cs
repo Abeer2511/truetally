@@ -40,7 +40,7 @@ public static class DocumentTypeDetector
 
         try
         {
-            var wordDocument = PdfWordReader.Read(bytes);
+            var wordDocument = PdfWordReader.Read(bytes, allowEmptyPages: true);
             var docType = DetectPdfDocType(wordDocument);
             return new UploadInspectionResult(UploadInspectionOutcome.Queued, docType, wordDocument);
         }
@@ -68,8 +68,14 @@ public static class DocumentTypeDetector
         var hasDate = false;
         var hasRefChqHeader = false;
         var hasAxisBrand = false;
+        var hasAxisUrl = false;
+        var hasIciciBrand = false;
         var hasParticulars = false;
         var hasTran = false;
+        var hasCard = false;
+        var hasAmount = false;
+        var hasDetails = false;
+        var hasSerNo = false;
 
         foreach (var page in document.Pages)
         {
@@ -85,9 +91,37 @@ public static class DocumentTypeDetector
                 {
                     hasAxisBrand = true;
                 }
+                else if (token.Contains("axis.bank.in", StringComparison.OrdinalIgnoreCase)
+                    || token.Contains("axisbank", StringComparison.OrdinalIgnoreCase))
+                {
+                    hasAxisUrl = true;
+                }
+                else if (token.Equals("ICICI", StringComparison.OrdinalIgnoreCase)
+                    || token.Contains("icici.bank.in", StringComparison.OrdinalIgnoreCase)
+                    || token.Contains("icicibank", StringComparison.OrdinalIgnoreCase))
+                {
+                    hasIciciBrand = true;
+                }
+                else if (token.StartsWith("SerNo", StringComparison.OrdinalIgnoreCase))
+                {
+                    hasSerNo = true;
+                }
                 else if (token.Equals("Transaction", StringComparison.OrdinalIgnoreCase))
                 {
                     hasTransaction = true;
+                }
+                else if (token.Equals("Details", StringComparison.OrdinalIgnoreCase))
+                {
+                    hasDetails = true;
+                }
+                else if (token.Equals("Amount", StringComparison.OrdinalIgnoreCase))
+                {
+                    hasAmount = true;
+                }
+                else if (token.Equals("Card", StringComparison.OrdinalIgnoreCase)
+                    || token.Equals("Cardholder", StringComparison.OrdinalIgnoreCase))
+                {
+                    hasCard = true;
                 }
                 else if (token.Equals("Credit", StringComparison.OrdinalIgnoreCase))
                 {
@@ -120,13 +154,50 @@ public static class DocumentTypeDetector
             }
         }
 
-        if (hasParticulars && (hasAxisBrand || hasTran) && hasBalance && hasDebit && hasCredit && !hasRefChqHeader)
+        if (hasIciciBrand
+            && hasCard
+            && hasCredit
+            && hasDate
+            && hasTransaction
+            && hasDetails
+            && hasAmount
+            && (hasSerNo || !hasTran))
+        {
+            return DocTypes.IciciCard;
+        }
+
+        if ((hasAxisBrand || hasAxisUrl)
+            && hasCard
+            && hasCredit
+            && hasDate
+            && hasTransaction
+            && hasDetails
+            && hasAmount
+            && !(hasTran && hasParticulars))
+        {
+            return DocTypes.AxisCard;
+        }
+
+        if (hasSbiBrand
+            && hasCard
+            && hasCredit
+            && hasDate
+            && hasTransaction
+            && hasDetails
+            && hasAmount
+            && !hasRefChqHeader
+            && !hasParticulars)
+        {
+            return DocTypes.SbiCard;
+        }
+
+        if (hasParticulars && (hasAxisBrand || hasTran) && hasBalance && hasDebit && hasCredit && !hasRefChqHeader && !hasIciciBrand && !hasSerNo)
         {
             return DocTypes.AxisStatement;
         }
 
         if (hasRefChqHeader
-            || (hasSbiBrand && !hasParticulars && (hasBalance || hasTransaction))
+            || (hasSbiBrand && !hasParticulars && !hasCard && (hasBalance || hasTransaction))
             || (hasDate && hasTransaction && hasCredit && hasDebit && hasBalance && !hasParticulars))
         {
             return DocTypes.SbiStatement;

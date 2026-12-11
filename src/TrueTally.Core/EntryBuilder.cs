@@ -349,6 +349,20 @@ public sealed class EntryBuilder
                 break;
 
             case EntryKinds.Transfer:
+                if (accounts.Count < 2)
+                {
+                    throw new InvalidOperationException("'transfer' entries require at least two account postings.");
+                }
+
+                if (categories.Any(static c =>
+                    c.Category.CategoryKind != CategoryKinds.Income
+                    || !c.Posting.Amount.IsNegative))
+                {
+                    throw new InvalidOperationException("'transfer' entries only allow negative income category postings.");
+                }
+
+                break;
+
             case EntryKinds.CardPayment:
             case EntryKinds.Investment:
                 if (categories.Count != 0 || accounts.Count < 2)

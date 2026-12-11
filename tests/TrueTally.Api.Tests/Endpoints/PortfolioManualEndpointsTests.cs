@@ -33,6 +33,7 @@ public sealed class PortfolioManualEndpointsTests
             name = "SBI FD Pool",
             institution = Institutions.Sbi,
             openingDate = "2026-01-01",
+            maturityDate = "2027-01-01",
             openingBalance = "200000.00",
         }))
         {

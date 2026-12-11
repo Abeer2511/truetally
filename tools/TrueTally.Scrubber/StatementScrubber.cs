@@ -10,13 +10,23 @@ public enum ScrubBank
 {
     Sbi,
     Axis,
+    AxisCard,
+    SbiCard,
+    IciciCard,
 }
+
+public sealed record CardScrubDiagnostics(
+    int HeadersDetected,
+    int DatedRowsFound,
+    int AmountMatchedRows);
 
 public sealed record ScrubResult(
     WordDocument Document,
     decimal ScaleFactor,
     int TransactionRowsReconciled,
-    int UpiReferencesMapped);
+    int UpiReferencesMapped,
+    int CardSummaryFieldsMatched = 0,
+    CardScrubDiagnostics? CardDiagnostics = null);
 
 /// <summary>
 /// Scrubs a <see cref="WordDocument"/> for fixture creation (D-077, runbooks §13.2):
@@ -39,9 +49,16 @@ public static partial class StatementScrubber
         "summary", "term", "to", "total", "totals", "tran", "transaction", "transactions", "type",
         "value", "withdrawal", "withdrawals", "your",
         // Narration / channel markers & common bank codes
-        "ach", "achcr", "achdr", "atm", "barb", "cnrb", "direct", "fee", "gst", "hdfc", "icic",
-        "idfb", "imps", "kkbk", "nach", "neft", "p2a", "p2m", "punb", "pytm", "rd", "refund",
-        "rtgs", "salary", "sbin", "tax", "transfer", "upi", "utib", "wdl", "dep", "yesb",
+        "ach", "achcr", "achdr", "atm", "available", "barb", "billed", "billing", "card", "cardholder",
+        "cash", "cashback", "category", "cgst", "charges", "cnrb", "contribution", "cycle", "db",
+        "direct", "draft", "due", "earned", "easy", "emi", "encash", "fee", "fees", "finance", "flexipay",
+        "gst", "hdfc", "icic", "icici", "idfb", "igst", "imps", "installments", "international",
+        "intl", "kkbk", "limit", "mad", "mastercard", "merchant", "min", "minimum", "month",
+        "nach", "neft", "others", "outstation", "outstanding", "overlimit", "p2a", "p2m",
+        "payment", "payments", "points", "previous", "punb", "purchase", "purchases", "pytm",
+        "rd", "refund", "reversal", "reward", "rewards", "rtgs", "rupay", "salary", "sbin",
+        "serno", "sgst", "sr", "surcharge", "tad", "tax", "temporary", "transfer", "txn",
+        "unbilled", "upi", "utib", "visa", "waived", "waiver", "wdl", "dep", "year", "yesb",
         // Common month abbreviations inside dates like 01-Nov-2026
         "jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "sept", "oct", "nov", "dec",
     };
@@ -68,8 +85,11 @@ public static partial class StatementScrubber
             .Select(p => p.Words.Select(w => w.Text).ToArray())
             .ToArray();
 
-        // 1. Scale transaction amounts and recompute running balances cleanly in decimal(18,2).
-        var reconciledRows = ReconcileTableAndSummaryAmounts(document, pageWords, bank, context);
+        // 1. Scale transaction amounts and recompute running balances (bank) or summary totals (card).
+        var cardDiag = default(CardScrubDiagnostics);
+        var (reconciledRows, cardSummaryFieldsMatched) = IsCardKind(bank)
+            ? ReconcileCardTransactionsAndSummary(document, pageWords, bank, context, out cardDiag)
+            : (ReconcileTableAndSummaryAmounts(document, pageWords, bank, context), 0);
 
         // 2. Scrub any remaining non-table monetary values so zero original rupee amounts remain.
         ScrubRemainingAmounts(document, pageWords, context);
@@ -96,7 +116,9 @@ public static partial class StatementScrubber
             Document: document with { Pages = scrubbedPages },
             ScaleFactor: context.ScaleFactor,
             TransactionRowsReconciled: reconciledRows,
-            UpiReferencesMapped: context.UpiRefCount);
+            UpiReferencesMapped: context.UpiRefCount,
+            CardSummaryFieldsMatched: cardSummaryFieldsMatched,
+            CardDiagnostics: cardDiag);
     }
 
     private static HashSet<string> CollectOriginalAlphaRuns(WordDocument document)
@@ -139,6 +161,7 @@ public static partial class StatementScrubber
         private readonly Dictionary<string, string> _digitTokenMap = new(StringComparer.Ordinal);
         private readonly Dictionary<string, string> _alphaWordMap = new(StringComparer.Ordinal);
         private readonly HashSet<(int PageIndex, int WordIndex)> _protectedAmountPositions = [];
+        private readonly HashSet<(int PageIndex, int WordIndex)> _protectedDatePositions = [];
 
         public decimal ScaleFactor { get; }
         public int UpiRefCount => _upiRefMap.Count;
@@ -160,6 +183,12 @@ public static partial class StatementScrubber
 
         public bool IsProtectedAmount(int pageIndex, int wordIndex) =>
             _protectedAmountPositions.Contains((pageIndex, wordIndex));
+
+        public void MarkProtectedDate(int pageIndex, int wordIndex) =>
+            _protectedDatePositions.Add((pageIndex, wordIndex));
+
+        public bool IsProtectedDate(int pageIndex, int wordIndex) =>
+            _protectedDatePositions.Contains((pageIndex, wordIndex));
 
         public decimal ScaleNonZeroAmount(decimal original)
         {
@@ -972,10 +1001,10 @@ public static partial class StatementScrubber
                 }
 
                 var raw = words[w].Text;
-                if (IsMoneyWithDecimal(raw) && TryParseMoney(raw, out var val))
+                if (TryParseMoneyWithAffixes(raw, out var val, out var prefix, out var suffix))
                 {
                     var scaled = context.ScaleNonZeroAmount(val);
-                    pageWords[pageIdx][w] = FormatMoneyLikeOriginal(scaled, raw);
+                    pageWords[pageIdx][w] = FormatMoneyWithAffixes(scaled, raw, prefix, suffix);
                     context.MarkProtectedAmount(pageIdx, w);
                 }
             }
@@ -1009,7 +1038,8 @@ public static partial class StatementScrubber
                 for (var rIdx = 0; rIdx < row.Count; rIdx++)
                 {
                     var wRef = row[rIdx];
-                    if (context.IsProtectedAmount(wRef.PageIndex, wRef.WordIndex))
+                    if (context.IsProtectedAmount(wRef.PageIndex, wRef.WordIndex)
+                        || context.IsProtectedDate(wRef.PageIndex, wRef.WordIndex))
                     {
                         continue;
                     }
@@ -1020,6 +1050,11 @@ public static partial class StatementScrubber
                     }
 
                     var original = wRef.Box.Text;
+                    if (IsAdjacentPolarityToken(row, rIdx, context))
+                    {
+                        continue;
+                    }
+
                     pageWords[wRef.PageIndex][wRef.WordIndex] = ScrubWordToken(original, isPageNumberLine, context);
                 }
             }
@@ -1043,7 +1078,8 @@ public static partial class StatementScrubber
             return token;
         }
 
-        if (token.Equals("DL/TL", StringComparison.OrdinalIgnoreCase))
+        if (token.Equals("DL/TL", StringComparison.OrdinalIgnoreCase)
+            || IsKnownLegendToken(token))
         {
             return token;
         }

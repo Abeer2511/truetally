@@ -189,7 +189,9 @@ paths:
     patch:
       tags: [accounts]
       operationId: updateAccount
-      description: Changing the opening balance posts a correcting entry; it never edits the old one.
+      description: |
+        Changing the opening balance posts a correcting entry; it never edits the old one.
+        Archiving needs a balance of exactly 0.00 (409 account_balance_not_zero).
       requestBody:
         required: true
         content:
@@ -204,6 +206,7 @@ paths:
         '400': { $ref: '#/components/responses/Problem' }
         '401': { $ref: '#/components/responses/Problem' }
         '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
 
   /api/categories:
     get:
@@ -1471,7 +1474,7 @@ components:
             Stable snake_case code. Known codes: locked, wrong_passphrase, too_many_attempts,
             validation_failed, not_found, conflict, password_protected, no_text_layer, unknown_layout,
             running_balance, opening_closing, account_not_matched, unbalanced_entry,
-            splits_do_not_sum, month_not_covered, already_committed, not_parsed, payload_too_large,
+            splits_do_not_sum, account_balance_not_zero, month_not_covered, already_committed, not_parsed, payload_too_large,
             refused_size, llm_quota_exceeded, cas_parse_failed, extraction_review_required,
             schema_behind (503 on every path except /api/session* and /api/health*).
         check: { type: string }
@@ -1566,7 +1569,7 @@ components:
 
     Account:
       type: object
-      required: [id, kind, name, institution, maskedIdentifier, currency, openingDate, openingBalance, balance, balanceAsOf, isSpendingAccount, statementDueDay, coveredTo, archived]
+      required: [id, kind, name, institution, maskedIdentifier, currency, openingDate, openingBalance, maturityDate, matured, readyToArchive, balance, balanceAsOf, isSpendingAccount, statementDueDay, coveredTo, archived]
       properties:
         id: { type: integer }
         kind: { $ref: '#/components/schemas/AccountKind' }
@@ -1576,6 +1579,16 @@ components:
         currency: { $ref: '#/components/schemas/Currency' }
         openingDate: { type: string, format: date }
         openingBalance: { $ref: '#/components/schemas/Money' }
+        maturityDate:
+          type: [string, 'null']
+          format: date
+          description: FD/RD only; null for other kinds and for FD/RD accounts created before D-115.
+        matured:
+          type: boolean
+          description: True when kind is fd or rd, maturityDate is on or before today (Asia/Kolkata), and the account is not archived.
+        readyToArchive:
+          type: boolean
+          description: True when matured is true and balance is exactly 0.00.
         balance: { $ref: '#/components/schemas/Money' }
         balanceAsOf: { type: [string, 'null'], format: date }
         isSpendingAccount: { type: boolean }
@@ -1593,6 +1606,10 @@ components:
         currency: { $ref: '#/components/schemas/Currency' }
         openingDate: { type: string, format: date }
         openingBalance: { $ref: '#/components/schemas/Money' }
+        maturityDate:
+          type: string
+          format: date
+          description: Required when kind is fd or rd; not allowed for other kinds. Must be after openingDate.
         statementDueDay: { type: integer, minimum: 1, maximum: 31 }
     AccountPatch:
       type: object
@@ -1600,8 +1617,14 @@ components:
         name: { type: string, minLength: 1, maxLength: 100 }
         maskedIdentifier: { type: string, pattern: '^\d{4}$' }
         openingBalance: { $ref: '#/components/schemas/Money' }
+        maturityDate:
+          type: string
+          format: date
+          description: FD/RD only. Must be after the opening date. Cannot be cleared.
         statementDueDay: { type: [integer, 'null'], minimum: 1, maximum: 31 }
-        archived: { type: boolean }
+        archived:
+          type: boolean
+          description: true archives (balance must be exactly 0.00, else 409 account_balance_not_zero); false unarchives (always allowed). Cannot be combined with openingBalance in one request.
 
     Category:
       type: object
@@ -1832,6 +1855,10 @@ components:
           enum: [unmatched, suggested, confirmed, rejected, null]
     Split:
       type: object
+      description: |
+        Targets exactly one of categoryId or accountId. On a credit line labelled transfer,
+        a split may target an income category (for example, an RD maturity: principal to the
+        RD account, interest to Interest); at least one split must then target an account.
       required: [amount]
       properties:
         categoryId: { type: [integer, 'null'] }

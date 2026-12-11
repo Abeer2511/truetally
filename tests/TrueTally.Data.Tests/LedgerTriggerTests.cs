@@ -307,18 +307,23 @@ public sealed class LedgerTriggerTests(LocalDbDatabaseFixture fixture)
                 var stage1 = db.Database.GetMigrations().Single(m => m.EndsWith("_Stage1Schema", StringComparison.Ordinal));
                 await migrator.MigrateAsync(stage1);
 
-                var account = new AccountEntity
-                {
-                    Kind = AccountKinds.Savings,
-                    Name = "Mig-Test-SBI",
-                    Institution = Institutions.Sbi,
-                    Currency = "INR",
-                    OpeningDate = SampleDate,
-                    OpeningBalance = 0m,
-                    IsSpendingAccount = true,
-                };
-                db.Accounts.Add(account);
-                await db.SaveChangesAsync();
+                await db.Database.ExecuteSqlRawAsync("""
+                    INSERT INTO [tt].[accounts]
+                        ([kind], [name], [institution], [currency], [opening_date], [opening_balance], [is_spending_account])
+                    VALUES
+                        ({0}, {1}, {2}, {3}, {4}, {5}, {6});
+                    """,
+                    AccountKinds.Savings,
+                    "Mig-Test-SBI",
+                    Institutions.Sbi,
+                    "INR",
+                    SampleDate,
+                    0m,
+                    true);
+
+                var accountId = await db.Database
+                    .SqlQueryRaw<int>("SELECT TOP 1 [id] AS [Value] FROM [tt].[accounts] WHERE [name] = N'Mig-Test-SBI'")
+                    .SingleAsync();
 
                 await db.Database.ExecuteSqlRawAsync("""
                     INSERT INTO [tt].[source_documents]
@@ -328,7 +333,7 @@ public sealed class LedgerTriggerTests(LocalDbDatabaseFixture fixture)
                     """,
                     Enumerable.Repeat((byte)0xAB, 32).ToArray(),
                     DocTypes.SbiStatement,
-                    account.Id,
+                    accountId,
                     "sbi.pdf",
                     "documents/sbi.enc",
                     512,
@@ -344,7 +349,7 @@ public sealed class LedgerTriggerTests(LocalDbDatabaseFixture fixture)
 
                 var line = new StatementLineEntity
                 {
-                    AccountId = account.Id,
+                    AccountId = accountId,
                     LineKey = new string('a', 64),
                     PostingDate = SampleDate,
                     Amount = 1234.50m,
@@ -378,7 +383,7 @@ public sealed class LedgerTriggerTests(LocalDbDatabaseFixture fixture)
                     .FirstAsync();
 
                 db.Postings.AddRange(
-                    new PostingEntity { EntryId = entryId, AccountId = account.Id, Amount = -1234.50m },
+                    new PostingEntity { EntryId = entryId, AccountId = accountId, Amount = -1234.50m },
                     new PostingEntity { EntryId = entryId, CategoryId = 11, Amount = 1234.50m });
                 await db.SaveChangesAsync();
 

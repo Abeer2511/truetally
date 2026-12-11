@@ -392,27 +392,36 @@ Goal: bring credit cards, payslips/tax, retirement (EPF/PPF), mutual funds/stock
 
   Done when LocalDB tests verify validation, persistence, API contract compliance, and Vitest covers creating/editing FD, insurance, loan, and manual valuation entries.
 
-- [ ] **S4-06 Axis credit card fixtures (both cards).** Owner: him. Depends: S2-03.
+- [x] **S4-05a Deposit accounts: maturity date, archive toggle, maturity interest split.** Owner: agent. Depends: S4-05. Follow `docs/modifications-deposit-accounts.md` Turn 2 and D-115.
+  - Contract first: `Account.maturityDate`/`matured`/`readyToArchive`, `AccountInput.maturityDate`, `AccountPatch.maturityDate`, archive rule and 409 on `updateAccount`, `account_balance_not_zero` problem code, and transfer split description. Regenerate `web/src/api/schema.d.ts`.
+  - Additive migration `AccountMaturityDate`: `tt.accounts.maturity_date date null`, check constraints (FD/RD only; after `opening_date`). Update `docs/schema.md`.
+  - API: validate maturity date on create/patch; compute `matured` and `readyToArchive` with `TimeProvider` in Asia/Kolkata; block archiving unless balance is 0.00; audit and log archive/unarchive (IDs only).
+  - Core/labels: a credit Transfer may split into account rows plus income-category rows; previously saved labels that point at an archived account keep working.
+  - UI: maturity date field for FD/RD; "Ready to archive" and "Matured, balance left" badges; Archived toggle with confirmation; "Show archived"; remove the FD/RD section from `PortfolioSections`; Lines split editor offers income categories on credit transfers.
+
+  Done when Core, LocalDB API (fake clock) and Vitest tests in Turn 2 §8 pass, together with the global definition of done.
+
+- [x] **S4-06 Axis credit card fixtures (both cards).** Owner: him. Depends: S2-03.
   - Run `TrueTally.Scrubber` (after `PdfProbe` if needed) on browser-saved statements for both Axis credit cards, review per runbooks §13.2, and commit under `tests/TrueTally.Importers.Tests/Fixtures/cards/axis/`.
 
-- [ ] **S4-07 Axis credit card extractor & code checks.** Owner: agent. Depends: S4-04, S4-06.
+- [x] **S4-07 Axis credit card extractor & code checks.** Owner: agent. Depends: S4-04, S4-06.
   - Define prompt + JSON schema for Axis cards (`LlmGateway.ExtractCardStatement`) and deterministic code checks (`D-073`): previous balance + purchases/charges - payments/credits = closing balance and statement total reconciliation; failed checks enter `extraction_reviews`.
   - Stage card lines with `credit_card` negative-liability sign conventions (`D-052`) so `TransferMatchingService` pairs bank/CRED repayments (`D-056`).
 
   Done when replayed LLM fixture tests cover both Axis cards, commit reconciles statement balances, and tampered balances enter `extraction_reviews`.
 
-- [ ] **S4-08 SBI Card fixtures.** Owner: him. Depends: S2-03.
+- [x] **S4-08 SBI Card fixtures.** Owner: him. Depends: S2-03.
   - Scrub a browser-saved SBI Card PDF with `TrueTally.Scrubber`, review per runbooks §13.2, and commit under `tests/TrueTally.Importers.Tests/Fixtures/cards/sbi/`.
 
-- [ ] **S4-09 SBI Card extractor & code checks.** Owner: agent. Depends: S4-04, S4-08.
+- [x] **S4-09 SBI Card extractor & code checks.** Owner: agent. Depends: S4-04, S4-08.
   - Implement SBI Card prompt, JSON schema, and deterministic balance/total checks via `LlmGateway.ExtractCardStatement`, routing failed checks to `extraction_reviews`.
 
   Done when replayed LLM fixture tests pass for valid and balance-mismatched SBI Card statements.
 
-- [ ] **S4-10 ICICI Card fixtures.** Owner: him. Depends: S2-03.
+- [x] **S4-10 ICICI Card fixtures.** Owner: him. Depends: S2-03.
   - Scrub a browser-saved ICICI Card PDF with `TrueTally.Scrubber`, review per runbooks §13.2, and commit under `tests/TrueTally.Importers.Tests/Fixtures/cards/icici/`.
 
-- [ ] **S4-11 ICICI Card extractor & code checks.** Owner: agent. Depends: S4-04, S4-10.
+- [x] **S4-11 ICICI Card extractor & code checks.** Owner: agent. Depends: S4-04, S4-10.
   - Implement ICICI Card prompt, JSON schema, and deterministic balance/total checks via `LlmGateway.ExtractCardStatement`, routing failed checks to `extraction_reviews`.
 
   Done when replayed LLM fixture tests pass for valid and balance-mismatched ICICI Card statements.

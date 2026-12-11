@@ -9,6 +9,7 @@ public sealed class AccountEntity
     public string? MaskedIdentifier { get; set; }
     public string Currency { get; set; } = "INR";
     public DateOnly OpeningDate { get; set; }
+    public DateOnly? MaturityDate { get; set; }
     public decimal OpeningBalance { get; set; }
     public bool IsSpendingAccount { get; set; }
     public byte? StatementDueDay { get; set; }

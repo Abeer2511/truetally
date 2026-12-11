@@ -167,7 +167,10 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        /** @description Changing the opening balance posts a correcting entry; it never edits the old one. */
+        /**
+         * @description Changing the opening balance posts a correcting entry; it never edits the old one.
+         *     Archiving needs a balance of exactly 0.00 (409 account_balance_not_zero).
+         */
         patch: operations["updateAccount"];
         trace?: never;
     };
@@ -1050,7 +1053,7 @@ export interface components {
              * @description Stable snake_case code. Known codes: locked, wrong_passphrase, too_many_attempts,
              *     validation_failed, not_found, conflict, password_protected, no_text_layer, unknown_layout,
              *     running_balance, opening_closing, account_not_matched, unbalanced_entry,
-             *     splits_do_not_sum, month_not_covered, already_committed, not_parsed, payload_too_large,
+             *     splits_do_not_sum, account_balance_not_zero, month_not_covered, already_committed, not_parsed, payload_too_large,
              *     refused_size, llm_quota_exceeded, cas_parse_failed, extraction_review_required,
              *     schema_behind (503 on every path except /api/session* and /api/health*).
              */
@@ -1145,6 +1148,15 @@ export interface components {
             /** Format: date */
             openingDate: string;
             openingBalance: components["schemas"]["Money"];
+            /**
+             * Format: date
+             * @description FD/RD only; null for other kinds and for FD/RD accounts created before D-115.
+             */
+            maturityDate: string | null;
+            /** @description True when kind is fd or rd, maturityDate is on or before today (Asia/Kolkata), and the account is not archived. */
+            matured: boolean;
+            /** @description True when matured is true and balance is exactly 0.00. */
+            readyToArchive: boolean;
             balance: components["schemas"]["Money"];
             /** Format: date */
             balanceAsOf: string | null;
@@ -1163,13 +1175,24 @@ export interface components {
             /** Format: date */
             openingDate: string;
             openingBalance: components["schemas"]["Money"];
+            /**
+             * Format: date
+             * @description Required when kind is fd or rd; not allowed for other kinds. Must be after openingDate.
+             */
+            maturityDate?: string;
             statementDueDay?: number;
         };
         AccountPatch: {
             name?: string;
             maskedIdentifier?: string;
             openingBalance?: components["schemas"]["Money"];
+            /**
+             * Format: date
+             * @description FD/RD only. Must be after the opening date. Cannot be cleared.
+             */
+            maturityDate?: string;
             statementDueDay?: number | null;
+            /** @description true archives (balance must be exactly 0.00, else 409 account_balance_not_zero); false unarchives (always allowed). Cannot be combined with openingBalance in one request. */
             archived?: boolean;
         };
         Category: {
@@ -1361,6 +1384,11 @@ export interface components {
             /** @enum {string|null} */
             transferState: "unmatched" | "suggested" | "confirmed" | "rejected" | null;
         };
+        /**
+         * @description Targets exactly one of categoryId or accountId. On a credit line labelled transfer,
+         *     a split may target an income category (for example, an RD maturity: principal to the
+         *     RD account, interest to Interest); at least one split must then target an account.
+         */
         Split: {
             categoryId?: number | null;
             /** @description e.g. a money_lent account for a friend's share */
@@ -2215,6 +2243,7 @@ export interface operations {
             400: components["responses"]["Problem"];
             401: components["responses"]["Problem"];
             404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
         };
     };
     listCategories: {

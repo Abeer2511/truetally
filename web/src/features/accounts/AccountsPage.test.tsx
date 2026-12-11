@@ -1,5 +1,5 @@
 import { QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { describe, expect, it, vi } from "vitest";
 import { createAppQueryClient } from "@/app/App";
@@ -242,7 +242,7 @@ describe("AccountsPage create and edit", () => {
     expect(entryQueries.some((u) => u.includes("accountId=14"))).toBe(true);
   });
 
-  it("creates fixed deposit, insurance policy, and manual valuation on Accounts", async () => {
+  it("does not render Fixed & recurring deposits and still renders insurance and manual valuations", async () => {
     const accounts = [
       {
         id: 10,
@@ -253,6 +253,9 @@ describe("AccountsPage create and edit", () => {
         currency: "INR",
         openingDate: "2026-04-01",
         openingBalance: "100000.00",
+        maturityDate: "2027-04-01",
+        matured: false,
+        readyToArchive: false,
         balance: "100000.00",
         balanceAsOf: "2026-04-01",
         isSpendingAccount: false,
@@ -261,7 +264,6 @@ describe("AccountsPage create and edit", () => {
         archived: false,
       },
     ];
-    const fds: Array<Record<string, unknown>> = [];
     const policies: Array<Record<string, unknown>> = [];
     const valuations: Array<Record<string, unknown>> = [];
 
@@ -271,15 +273,6 @@ describe("AccountsPage create and edit", () => {
 
       if (url.includes("/api/accounts") && method === "GET") {
         return jsonResponse(accounts);
-      }
-      if (url.endsWith("/api/fixed-deposits") && method === "GET") {
-        return jsonResponse(fds);
-      }
-      if (url.endsWith("/api/fixed-deposits") && method === "POST") {
-        const body = JSON.parse(typeof init?.body === "string" ? init.body : await (input as Request).text()) as Record<string, unknown>;
-        const item = { id: 1, ...body, createdAt: "2026-12-11T00:00:00Z", updatedAt: "2026-12-11T00:00:00Z" };
-        fds.push(item);
-        return jsonResponse(item, 201);
       }
       if (url.endsWith("/api/insurance-policies") && method === "GET") {
         return jsonResponse(policies);
@@ -340,12 +333,8 @@ describe("AccountsPage create and edit", () => {
     );
 
     expect(await screen.findByText("SBI FD")).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole("button", { name: "Add FD / RD" }));
-    fireEvent.change(screen.getByLabelText("Account"), { target: { value: "10" } });
-    fireEvent.change(screen.getByLabelText(/Principal/), { target: { value: "100000" } });
-    fireEvent.click(screen.getByRole("button", { name: "Save deposit" }));
-    expect(await screen.findByText("7.00%")).toBeInTheDocument();
+    expect(screen.queryByText(/Fixed & recurring deposits/i)).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Add FD / RD" })).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Add policy" }));
     fireEvent.change(screen.getByLabelText("Policy name"), { target: { value: "Life Shield" } });
@@ -361,5 +350,212 @@ describe("AccountsPage create and edit", () => {
     fireEvent.change(screen.getByLabelText(/Cost basis/), { target: { value: "100000" } });
     fireEvent.click(screen.getByRole("button", { name: "Save valuation" }));
     expect(await screen.findByText("₹1,05,000.00")).toBeInTheDocument();
+  });
+
+  it("shows required maturity date for RD and hides it for savings", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = typeof input === "string" ? input : input instanceof Request ? input.url : String(input);
+        if (url.includes("/api/accounts")) {
+          return jsonResponse([]);
+        }
+        if (
+          url.endsWith("/api/insurance-policies")
+          || url.endsWith("/api/loans")
+          || url.includes("/api/valuations")
+        ) {
+          return jsonResponse([]);
+        }
+        throw new Error(`Unexpected request: ${url}`);
+      }),
+    );
+
+    render(
+      <QueryClientProvider client={createAppQueryClient()}>
+        <LedgerFilterProvider>
+          <MemoryRouter>
+            <AccountsPage />
+          </MemoryRouter>
+        </LedgerFilterProvider>
+      </QueryClientProvider>,
+    );
+
+    fireEvent.click(await screen.findByRole("button", { name: "Add account" }));
+    expect(screen.queryByLabelText("Maturity date")).not.toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText("Kind"), { target: { value: "rd" } });
+    const maturityInput = screen.getByLabelText("Maturity date") as HTMLInputElement;
+    expect(maturityInput).toBeInTheDocument();
+    expect(maturityInput).toBeRequired();
+    expect(screen.getByText(/A renewed deposit is a new account/i)).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText("Kind"), { target: { value: "savings" } });
+    expect(screen.queryByLabelText("Maturity date")).not.toBeInTheDocument();
+  });
+
+  it("renders maturity badges, confirms archiving, handles 409 balance error, and toggles Show archived", async () => {
+    const activeAccounts = [
+      {
+        id: 21,
+        kind: "rd",
+        name: "Ready RD",
+        institution: "axis",
+        maskedIdentifier: null,
+        currency: "INR",
+        openingDate: "2025-10-01",
+        openingBalance: "0.00",
+        maturityDate: "2026-10-01",
+        matured: true,
+        readyToArchive: true,
+        balance: "0.00",
+        balanceAsOf: "2026-10-01",
+        isSpendingAccount: false,
+        statementDueDay: null,
+        coveredTo: null,
+        archived: false,
+      },
+      {
+        id: 22,
+        kind: "fd",
+        name: "Matured FD",
+        institution: "sbi",
+        maskedIdentifier: null,
+        currency: "INR",
+        openingDate: "2025-10-01",
+        openingBalance: "50000.00",
+        maturityDate: "2026-10-01",
+        matured: true,
+        readyToArchive: false,
+        balance: "50000.00",
+        balanceAsOf: "2025-10-01",
+        isSpendingAccount: false,
+        statementDueDay: null,
+        coveredTo: null,
+        archived: false,
+      },
+    ];
+    const archivedAccount = {
+      id: 23,
+      kind: "rd",
+      name: "Old RD",
+      institution: "axis",
+      maskedIdentifier: null,
+      currency: "INR",
+      openingDate: "2024-01-01",
+      openingBalance: "0.00",
+      maturityDate: "2025-01-01",
+      matured: false,
+      readyToArchive: false,
+      balance: "0.00",
+      balanceAsOf: "2025-01-01",
+      isSpendingAccount: false,
+      statementDueDay: null,
+      coveredTo: null,
+      archived: true,
+    };
+
+    const getUrls: string[] = [];
+    const patchCalls: Array<{ id: number; body: Record<string, unknown> }> = [];
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input instanceof Request ? input.url : String(input);
+      const method = (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase();
+
+      if (url.includes("/api/accounts") && method === "GET") {
+        getUrls.push(url);
+        return jsonResponse(
+          url.includes("includeArchived=true") ? [...activeAccounts, archivedAccount] : activeAccounts,
+        );
+      }
+
+      if (
+        (url.endsWith("/api/insurance-policies")
+          || url.endsWith("/api/loans")
+          || url.includes("/api/valuations"))
+        && method === "GET"
+      ) {
+        return jsonResponse([]);
+      }
+
+      if (url.includes("/api/accounts/") && method === "PATCH") {
+        const id = Number(url.split("/").pop());
+        const body = JSON.parse(typeof init?.body === "string" ? init.body : await (input as Request).text()) as Record<string, unknown>;
+        patchCalls.push({ id, body });
+
+        if (id === 22 && body.archived === true) {
+          return jsonResponse(
+            {
+              type: "about:blank",
+              title: "Balance is not zero",
+              status: 409,
+              code: "account_balance_not_zero",
+              detail: "This account still has money in it. Label the transactions that empty it (for a matured deposit, split the maturity credit between this account and Interest), then archive it.",
+            },
+            409,
+          );
+        }
+
+        const target = activeAccounts.find((a) => a.id === id)!;
+        const updated = { ...target, archived: Boolean(body.archived) };
+        return jsonResponse(updated, 200);
+      }
+
+      throw new Error(`Unexpected request: ${method} ${url}`);
+    });
+
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(
+      <QueryClientProvider client={createAppQueryClient()}>
+        <LedgerFilterProvider>
+          <MemoryRouter>
+            <AccountsPage />
+          </MemoryRouter>
+        </LedgerFilterProvider>
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByText("Ready to archive")).toBeInTheDocument();
+    expect(screen.getByText("Matured, balance left")).toBeInTheDocument();
+    expect(screen.getByText("Label the maturity credit first")).toBeInTheDocument();
+
+    // Turning toggle on opens confirmation dialog; Cancel sends no PATCH.
+    const editButtons = screen.getAllByRole("button", { name: "Edit" });
+    fireEvent.click(editButtons[0]);
+    const archiveSwitch = screen.getByRole("switch", { name: "Archived" }) as HTMLInputElement;
+    expect(archiveSwitch.checked).toBe(false);
+    fireEvent.click(archiveSwitch);
+
+    expect(screen.getByRole("dialog")).toHaveTextContent("Archive Ready RD?");
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(patchCalls.length).toBe(0);
+
+    // Confirming Archive sends PATCH { archived: true }.
+    fireEvent.click(screen.getByRole("switch", { name: "Archived" }));
+    fireEvent.click(screen.getByRole("button", { name: "Archive" }));
+    await waitFor(() => {
+      expect(patchCalls).toContainEqual({ id: 21, body: { archived: true } });
+    });
+
+    // 409 on non-zero balance shows detail and leaves toggle off.
+    fireEvent.click(screen.getAllByRole("button", { name: "Edit" })[1]);
+    fireEvent.click(screen.getByRole("switch", { name: "Archived" }));
+    fireEvent.click(screen.getByRole("button", { name: "Archive" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "This account still has money in it.",
+    );
+    expect((screen.getByRole("switch", { name: "Archived" }) as HTMLInputElement).checked).toBe(false);
+
+    // Toggling Show archived re-queries with includeArchived=true and shows Archived badge.
+    fireEvent.click(screen.getByLabelText("Show archived"));
+    await waitFor(() => {
+      expect(getUrls.some((u) => u.includes("includeArchived=true"))).toBe(true);
+    });
+    const oldRdHeading = await screen.findByText("Old RD");
+    const oldRdRow = oldRdHeading.closest("tr")!;
+    expect(within(oldRdRow).getByText("Archived")).toBeInTheDocument();
   });
 });

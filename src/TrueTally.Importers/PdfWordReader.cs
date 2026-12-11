@@ -25,14 +25,14 @@ public sealed class PdfWordReadException : Exception
 /// </summary>
 public static class PdfWordReader
 {
-    public static WordDocument ReadFile(string path)
+    public static WordDocument ReadFile(string path, bool allowEmptyPages = false)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
         var bytes = File.ReadAllBytes(path);
-        return Read(bytes);
+        return Read(bytes, allowEmptyPages);
     }
 
-    public static WordDocument Read(byte[] pdfBytes)
+    public static WordDocument Read(byte[] pdfBytes, bool allowEmptyPages = false)
     {
         ArgumentNullException.ThrowIfNull(pdfBytes);
 
@@ -58,13 +58,16 @@ public static class PdfWordReader
             }
 
             var pages = new List<WordPage>(document.NumberOfPages);
+            var totalWords = 0;
             foreach (var page in document.GetPages())
             {
                 var pdfWords = page.GetWords().ToList();
-                if (pdfWords.Count == 0)
+                if (pdfWords.Count == 0 && !allowEmptyPages)
                 {
                     throw new PdfWordReadException("no_text_layer", $"page {page.Number}");
                 }
+
+                totalWords += pdfWords.Count;
 
                 var words = new List<WordBox>(pdfWords.Count);
                 foreach (var w in pdfWords)
@@ -84,6 +87,11 @@ public static class PdfWordReader
                     Width: Math.Round(page.Width, 2),
                     Height: Math.Round(page.Height, 2),
                     Words: words));
+            }
+
+            if (totalWords == 0)
+            {
+                throw new PdfWordReadException("no_text_layer", "document");
             }
 
             return new WordDocument(WordDocument.CurrentFormatVersion, pages);

@@ -17,7 +17,12 @@ import { toDisplayErrorMessage } from "@/lib/errors";
 import { formatMoney, isNegativeMoney, isValidMoneyString } from "@/lib/money";
 import { cn } from "@/lib/utils";
 import { Button } from "@/ui/button";
+import { StatusBadge } from "@/ui/status-badge";
 import { PortfolioSections } from "./PortfolioSections";
+
+function isDepositKind(kind: Account["kind"]): boolean {
+  return kind === "fd" || kind === "rd";
+}
 
 type CreatableAccountKind = Exclude<Account["kind"], "clearing">;
 type AccountInstitution = Account["institution"];
@@ -73,6 +78,7 @@ export function AccountsPage() {
   const [newInstitution, setNewInstitution] = useState<AccountInstitution>("sbi");
   const [newMasked, setNewMasked] = useState("");
   const [newOpeningDate, setNewOpeningDate] = useState("2026-04-01");
+  const [newMaturityDate, setNewMaturityDate] = useState("");
   const [newOpeningBalance, setNewOpeningBalance] = useState("0.00");
   const [newDueDay, setNewDueDay] = useState("");
 
@@ -80,14 +86,18 @@ export function AccountsPage() {
   const [editName, setEditName] = useState("");
   const [editMasked, setEditMasked] = useState("");
   const [editOpeningBalance, setEditOpeningBalance] = useState("");
+  const [editMaturityDate, setEditMaturityDate] = useState("");
   const [editDueDay, setEditDueDay] = useState("");
+
+  const [showArchived, setShowArchived] = useState(false);
+  const [archiveConfirmAccount, setArchiveConfirmAccount] = useState<Account | null>(null);
 
   const [feedback, setFeedback] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
 
   const accountsQuery = useQuery({
-    queryKey: ["accounts"],
-    queryFn: () => fetchAccounts(false),
+    queryKey: ["accounts", { includeArchived: showArchived }],
+    queryFn: () => fetchAccounts(showArchived),
     retry: false,
   });
 
@@ -106,6 +116,7 @@ export function AccountsPage() {
       setShowAddForm(false);
       setNewName("");
       setNewMasked("");
+      setNewMaturityDate("");
       setNewOpeningBalance("0.00");
       setNewDueDay("");
       setFeedback(`Added account "${created.name}".`);
@@ -131,6 +142,32 @@ export function AccountsPage() {
     },
     onError: (err) => {
       setActionError(toDisplayErrorMessage(err, "Could not update account."));
+    },
+  });
+
+  const archiveMutation = useMutation({
+    mutationFn: ({ id, archived }: { id: number; archived: boolean }) =>
+      updateAccount(id, { archived }),
+    onMutate: () => {
+      setActionError(null);
+      setFeedback(null);
+    },
+    onSuccess: (updated) => {
+      setArchiveConfirmAccount(null);
+      setEditingAccount((prev) =>
+        prev?.id === updated.id ? (updated.archived ? null : updated) : prev,
+      );
+      setFeedback(
+        updated.archived
+          ? `Archived account "${updated.name}".`
+          : `Unarchived account "${updated.name}".`,
+      );
+      void queryClient.invalidateQueries({ queryKey: ["accounts"] });
+      void queryClient.invalidateQueries({ queryKey: ["import-preview"] });
+    },
+    onError: (err) => {
+      setArchiveConfirmAccount(null);
+      setActionError(toDisplayErrorMessage(err, "Could not update archive state."));
     },
   });
 
@@ -166,6 +203,17 @@ export function AccountsPage() {
       dueDayNum = parsed;
     }
 
+    if (isDepositKind(newKind)) {
+      if (!newMaturityDate) {
+        setActionError("Maturity date is required for FD and RD accounts.");
+        return;
+      }
+      if (newMaturityDate <= newOpeningDate) {
+        setActionError("Maturity date must be after the opening date.");
+        return;
+      }
+    }
+
     const payload: AccountInput = {
       kind: newKind,
       name: trimmedName,
@@ -173,6 +221,7 @@ export function AccountsPage() {
       currency: newKind === "us_broker" ? "USD" : "INR",
       openingDate: newOpeningDate,
       openingBalance: normalizedBalance,
+      ...(isDepositKind(newKind) ? { maturityDate: newMaturityDate } : {}),
       ...(trimmedMasked ? { maskedIdentifier: trimmedMasked } : {}),
       ...(dueDayNum !== undefined ? { statementDueDay: dueDayNum } : {}),
     };
@@ -219,9 +268,21 @@ export function AccountsPage() {
       }
     }
 
+    if (isDepositKind(editingAccount.kind)) {
+      if (!editMaturityDate) {
+        setActionError("Maturity date cannot be cleared.");
+        return;
+      }
+      if (editMaturityDate <= editingAccount.openingDate) {
+        setActionError("Maturity date must be after the opening date.");
+        return;
+      }
+    }
+
     const patch: AccountPatch = {
       name: trimmedName,
       openingBalance: normalizedBalance,
+      ...(isDepositKind(editingAccount.kind) ? { maturityDate: editMaturityDate } : {}),
       ...(trimmedMasked ? { maskedIdentifier: trimmedMasked } : {}),
       ...(editingAccount.kind === "credit_card" ? { statementDueDay: dueDayVal } : {}),
     };
@@ -305,6 +366,9 @@ export function AccountsPage() {
                     if (kind === "cash") {
                       setNewInstitution("self");
                     }
+                    if (!isDepositKind(kind)) {
+                      setNewMaturityDate("");
+                    }
                   }}
                   className="h-nav-row rounded-md border border-input bg-card px-3 text-sm text-foreground"
                 >
@@ -362,6 +426,24 @@ export function AccountsPage() {
                   onChange={(event) => setNewOpeningDate(event.target.value)}
                   className="h-nav-row rounded-md border border-input bg-card px-3 text-sm text-foreground"
                 />
+                {isDepositKind(newKind) ? (
+                  <div className="mt-2 flex flex-col gap-1">
+                    <label htmlFor="acc-maturity-date" className="text-xs font-medium text-secondary-foreground">
+                      Maturity date
+                    </label>
+                    <input
+                      id="acc-maturity-date"
+                      type="date"
+                      required
+                      value={newMaturityDate}
+                      onChange={(event) => setNewMaturityDate(event.target.value)}
+                      className="h-nav-row rounded-md border border-input bg-card px-3 text-sm text-foreground"
+                    />
+                    <p className="text-xs text-muted-foreground">
+                      The day the deposit pays out. A renewed deposit is a new account.
+                    </p>
+                  </div>
+                ) : null}
               </div>
 
               <div className="flex flex-col gap-1">
@@ -461,6 +543,22 @@ export function AccountsPage() {
                 />
               </div>
 
+              {isDepositKind(editingAccount.kind) ? (
+                <div className="flex flex-col gap-1">
+                  <label htmlFor="edit-acc-maturity" className="text-xs font-medium text-secondary-foreground">
+                    Maturity date
+                  </label>
+                  <input
+                    id="edit-acc-maturity"
+                    type="date"
+                    required
+                    value={editMaturityDate}
+                    onChange={(event) => setEditMaturityDate(event.target.value)}
+                    className="h-nav-row rounded-md border border-input bg-card px-3 text-sm text-foreground"
+                  />
+                </div>
+              ) : null}
+
               {editingAccount.kind === "credit_card" ? (
                 <div className="flex flex-col gap-1">
                   <label htmlFor="edit-acc-due" className="text-xs font-medium text-secondary-foreground">
@@ -479,23 +577,60 @@ export function AccountsPage() {
               ) : null}
             </div>
 
-            <div className="flex gap-2">
-              <Button type="submit" disabled={updateMutation.isPending}>
-                {updateMutation.isPending ? "Saving..." : "Update account"}
-              </Button>
-              <Button
-                type="button"
-                variant="outline"
-                onClick={() => setEditingAccount(null)}
+            <div className="flex flex-wrap items-center justify-between gap-4 border-t border-border pt-3">
+              <label
+                htmlFor="edit-acc-archived"
+                className="inline-flex cursor-pointer items-center gap-2 text-sm text-foreground"
               >
-                Cancel
-              </Button>
+                <input
+                  id="edit-acc-archived"
+                  type="checkbox"
+                  role="switch"
+                  aria-checked={editingAccount.archived}
+                  checked={editingAccount.archived}
+                  disabled={archiveMutation.isPending}
+                  onChange={(event) => {
+                    if (event.target.checked) {
+                      setActionError(null);
+                      setArchiveConfirmAccount(editingAccount);
+                    } else {
+                      archiveMutation.mutate({ id: editingAccount.id, archived: false });
+                    }
+                  }}
+                  className="h-4 w-4 rounded border border-input"
+                />
+                <span>Archived</span>
+              </label>
+
+              <div className="flex gap-2">
+                <Button type="submit" disabled={updateMutation.isPending}>
+                  {updateMutation.isPending ? "Saving..." : "Update account"}
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => setEditingAccount(null)}
+                >
+                  Cancel
+                </Button>
+              </div>
             </div>
           </form>
         </section>
       ) : null}
 
       <section className="rounded-lg border border-border bg-card p-5">
+        <div className="mb-3 flex items-center justify-end">
+          <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-secondary-foreground">
+            <input
+              type="checkbox"
+              checked={showArchived}
+              onChange={(event) => setShowArchived(event.target.checked)}
+              className="h-4 w-4 rounded border border-input"
+            />
+            <span>Show archived</span>
+          </label>
+        </div>
         {accountsQuery.isLoading ? (
           <p className="text-sm text-muted-foreground">Loading accounts...</p>
         ) : accountsQuery.isError ? (
@@ -540,20 +675,50 @@ export function AccountsPage() {
                     }}
                   >
                     <td className="pr-4 font-medium text-foreground">
-                      <Link
-                        to="/ledger"
-                        onClick={(event) => {
-                          event.stopPropagation();
-                          openAccountInLedger(account.id);
-                        }}
-                        className="text-foreground underline-offset-4 hover:text-primary hover:underline"
-                      >
-                        {account.name}
-                      </Link>
-                      {account.maskedIdentifier ? (
-                        <span className="ml-2 text-xs font-normal text-muted-foreground tabular-nums">
-                          ••{account.maskedIdentifier}
-                        </span>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Link
+                          to="/ledger"
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            openAccountInLedger(account.id);
+                          }}
+                          className="text-foreground underline-offset-4 hover:text-primary hover:underline"
+                        >
+                          {account.name}
+                        </Link>
+                        {account.maskedIdentifier ? (
+                          <span className="text-xs font-normal text-muted-foreground tabular-nums">
+                            ••{account.maskedIdentifier}
+                          </span>
+                        ) : null}
+                        {account.readyToArchive ? (
+                          <button
+                            type="button"
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              setActionError(null);
+                              setArchiveConfirmAccount(account);
+                            }}
+                            className="cursor-pointer rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                          >
+                            <StatusBadge tone="ok" label="Ready to archive" />
+                          </button>
+                        ) : account.matured ? (
+                          <span className="inline-flex flex-wrap items-center gap-2">
+                            <StatusBadge tone="warn" label="Matured, balance left" />
+                            <span className="text-xs font-normal text-muted-foreground">
+                              Label the maturity credit first
+                            </span>
+                          </span>
+                        ) : null}
+                        {account.archived ? (
+                          <StatusBadge tone="neutral" label="Archived" />
+                        ) : null}
+                      </div>
+                      {isDepositKind(account.kind) && account.maturityDate ? (
+                        <div className="mt-1 text-xs font-normal text-muted-foreground tabular-nums">
+                          Matures {formatDateOnly(account.maturityDate)}
+                        </div>
                       ) : null}
                     </td>
                     <td className="pr-4 text-secondary-foreground">{account.kind}</td>
@@ -584,6 +749,7 @@ export function AccountsPage() {
                           setEditName(account.name);
                           setEditMasked(account.maskedIdentifier ?? "");
                           setEditOpeningBalance(account.openingBalance);
+                          setEditMaturityDate(account.maturityDate ?? "");
                           setEditDueDay(
                             account.statementDueDay !== null ? String(account.statementDueDay) : "",
                           );
@@ -602,6 +768,44 @@ export function AccountsPage() {
       </section>
 
       <PortfolioSections accounts={accounts} />
+
+      {archiveConfirmAccount ? (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="archive-dialog-title"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-backdrop p-4"
+        >
+          <div className="w-full max-w-unlock rounded-lg border border-border bg-card p-6">
+            <h2 id="archive-dialog-title" className="text-base font-medium text-foreground">
+              Archive {archiveConfirmAccount.name}?
+            </h2>
+            <p className="mt-2 text-sm text-secondary-foreground">
+              It will be hidden from your account list and can&apos;t be chosen for new labels. Its past transactions stay. You can turn this off later.
+            </p>
+            <div className="mt-5 flex justify-end gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                disabled={archiveMutation.isPending}
+                onClick={() => setArchiveConfirmAccount(null)}
+              >
+                Cancel
+              </Button>
+              <Button
+                type="button"
+                variant="destructive"
+                disabled={archiveMutation.isPending}
+                onClick={() =>
+                  archiveMutation.mutate({ id: archiveConfirmAccount.id, archived: true })
+                }
+              >
+                {archiveMutation.isPending ? "Archiving..." : "Archive"}
+              </Button>
+            </div>
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }

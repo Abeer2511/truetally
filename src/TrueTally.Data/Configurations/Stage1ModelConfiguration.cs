@@ -42,6 +42,12 @@ internal static class Stage1ModelConfiguration
                 t.HasCheckConstraint(
                     "CK_accounts_statement_due_day",
                     "[statement_due_day] IS NULL OR ([statement_due_day] >= 1 AND [statement_due_day] <= 31)");
+                t.HasCheckConstraint(
+                    "CK_accounts_maturity_date_kind",
+                    "[maturity_date] IS NULL OR [kind] IN ('fd', 'rd')");
+                t.HasCheckConstraint(
+                    "CK_accounts_maturity_date_after_opening",
+                    "[maturity_date] IS NULL OR [maturity_date] > [opening_date]");
             });
 
             b.HasKey(x => x.Id);
@@ -52,6 +58,7 @@ internal static class Stage1ModelConfiguration
             b.Property(x => x.MaskedIdentifier).HasColumnName("masked_identifier").HasColumnType("varchar(8)");
             b.Property(x => x.Currency).HasColumnName("currency").HasColumnType("char(3)").HasDefaultValue("INR").ValueGeneratedNever().IsRequired();
             b.Property(x => x.OpeningDate).HasColumnName("opening_date").HasColumnType("date").IsRequired();
+            b.Property(x => x.MaturityDate).HasColumnName("maturity_date").HasColumnType("date");
             b.Property(x => x.OpeningBalance).HasColumnName("opening_balance").HasColumnType("decimal(18,2)").IsRequired();
             b.Property(x => x.IsSpendingAccount).HasColumnName("is_spending_account").HasColumnType("bit").IsRequired();
             b.Property(x => x.StatementDueDay).HasColumnName("statement_due_day").HasColumnType("tinyint");

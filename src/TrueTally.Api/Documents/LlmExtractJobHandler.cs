@@ -13,6 +13,6 @@ public sealed class LlmExtractJobHandler(DocumentImportService importService) : 
             throw new JobFailureException("missing_document_id");
         }
 
-        await importService.RejectUnsupportedLlmDocumentAsync(documentId, cancellationToken).ConfigureAwait(false);
+        await importService.ExtractLlmDocumentAsync(documentId, cancellationToken).ConfigureAwait(false);
     }
 }

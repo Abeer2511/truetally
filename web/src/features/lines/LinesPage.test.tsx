@@ -560,4 +560,166 @@ describe("LinesPage", () => {
     );
     expect(bulkCalled).toBe(false);
   });
+
+  it("offers income categories on credit Transfer splits, none on debit Transfer splits, and keeps selected archived targets", async () => {
+    const creditKey = "8".repeat(64);
+    const debitKey = "9".repeat(64);
+
+    const lines = [
+      {
+        accountId: 10,
+        lineKey: creditKey,
+        postingDate: "2026-10-01",
+        amount: "53000.00",
+        direction: "C" as const,
+        reference: "RD-MAT",
+        description: "RD MATURITY CREDIT",
+        runningBalance: "153000.00",
+        channel: "neft" as const,
+        upiKind: null,
+        counterpartyName: null,
+        counterpartyVpa: null,
+        labelSource: "none" as const,
+        ruleId: null,
+        entryKind: "unclassified" as const,
+        counterpartyId: null,
+        categoryId: null,
+        bucket: null,
+        note: null,
+        decideLater: false,
+        splits: [],
+        entryId: 920,
+        transferState: null,
+      },
+      {
+        accountId: 10,
+        lineKey: debitKey,
+        postingDate: "2026-09-01",
+        amount: "5000.00",
+        direction: "D" as const,
+        reference: "RD-INST",
+        description: "RD INSTALMENT",
+        runningBalance: "100000.00",
+        channel: "neft" as const,
+        upiKind: null,
+        counterpartyName: null,
+        counterpartyVpa: null,
+        labelSource: "manual" as const,
+        ruleId: null,
+        entryKind: "transfer" as const,
+        counterpartyId: null,
+        categoryId: null,
+        bucket: null,
+        note: "Monthly instalment",
+        decideLater: false,
+        splits: [{ categoryId: null, accountId: 15, amount: "5000.00", bucket: null }],
+        entryId: 921,
+        transferState: null,
+      },
+    ];
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = typeof input === "string" ? input : input instanceof Request ? input.url : String(input);
+        const method = (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase();
+
+        if (url.includes("/api/accounts") && method === "GET") {
+          return jsonResponse([
+            {
+              id: 10,
+              kind: "savings",
+              name: "SBI Savings",
+              institution: "sbi",
+              maskedIdentifier: "5951",
+              currency: "INR",
+              openingDate: "2025-10-01",
+              openingBalance: "100000.00",
+              maturityDate: null,
+              matured: false,
+              readyToArchive: false,
+              balance: "153000.00",
+              balanceAsOf: "2026-10-01",
+              coveredTo: "2026-10-31",
+              isSpendingAccount: true,
+              statementDueDay: null,
+              archived: false,
+            },
+            {
+              id: 15,
+              kind: "rd",
+              name: "Axis RD Old",
+              institution: "axis",
+              maskedIdentifier: null,
+              currency: "INR",
+              openingDate: "2025-10-01",
+              openingBalance: "0.00",
+              maturityDate: "2026-10-01",
+              matured: false,
+              readyToArchive: false,
+              balance: "0.00",
+              balanceAsOf: "2026-10-01",
+              coveredTo: null,
+              isSpendingAccount: false,
+              statementDueDay: null,
+              archived: true,
+            },
+          ]);
+        }
+
+        if (url.endsWith("/api/categories") && method === "GET") {
+          return jsonResponse([
+            { id: 4, kind: "income", name: "Interest", parentId: null, defaultBucket: "none", isSystem: false, archived: false },
+            { id: 11, kind: "expense", name: "Groceries", parentId: null, defaultBucket: "need", isSystem: false, archived: false },
+          ]);
+        }
+
+        if (url.includes("/api/lines?") && method === "GET") {
+          return jsonResponse({ items: lines, nextCursor: null });
+        }
+
+        throw new Error(`Unexpected request: ${method} ${url}`);
+      }),
+    );
+
+    render(
+      <QueryClientProvider client={createAppQueryClient()}>
+        <MemoryRouter>
+          <LedgerFilterProvider>
+            <LinesPage />
+          </LedgerFilterProvider>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByText("RD MATURITY CREDIT")).toBeInTheDocument();
+
+    // Credit Transfer split lists income categories (Interest), not expense categories (Groceries).
+    const labelButtons = screen.getAllByRole("button", { name: "Label" });
+    fireEvent.click(labelButtons[0]);
+    fireEvent.change(screen.getByLabelText("Entry kind"), { target: { value: "transfer" } });
+    fireEvent.click(screen.getByRole("button", { name: "Split line" }));
+
+    const creditCatSelect = screen.getByLabelText("Split 1 category") as HTMLSelectElement;
+    const creditCatLabels = Array.from(creditCatSelect.options).map((o) => o.text);
+    expect(creditCatLabels).toContain("Interest");
+    expect(creditCatLabels).not.toContain("Groceries");
+
+    // On credit line, the archived RD is NOT selected so it is excluded from target accounts.
+    fireEvent.change(screen.getByLabelText("Split 1 target type"), { target: { value: "account" } });
+    const creditAccSelect = screen.getByLabelText("Split 1 account") as HTMLSelectElement;
+    expect(Array.from(creditAccSelect.options).map((o) => o.text)).not.toContain("Axis RD Old (archived)");
+
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+
+    // Debit Transfer already targeting archived RD: keeps "Axis RD Old (archived)", and split category picker lists none.
+    fireEvent.click(screen.getByRole("button", { name: "Edit label" }));
+    const singleTargetSelect = screen.getByLabelText("Target account (optional)") as HTMLSelectElement;
+    expect(Array.from(singleTargetSelect.options).map((o) => o.text)).toContain("Axis RD Old (archived)");
+
+    fireEvent.click(screen.getByRole("button", { name: "Split line" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add split row" }));
+    const debitCatSelect = screen.getByLabelText("Split 2 category") as HTMLSelectElement;
+    expect(Array.from(debitCatSelect.options).map((o) => o.text)).toEqual(["Select category..."]);
+  });
 });
