@@ -78,6 +78,14 @@ public sealed record ImportCheckDto(
     [property: JsonPropertyName("name")] string Name,
     [property: JsonPropertyName("passed")] bool Passed);
 
+public sealed record RoundingAdjustmentDto(
+    [property: JsonPropertyName("check")] string Check,
+    [property: JsonPropertyName("location")] string Location,
+    [property: JsonPropertyName("postingDate")] string PostingDate,
+    [property: JsonPropertyName("expectedBalance")] string ExpectedBalance,
+    [property: JsonPropertyName("foundBalance")] string FoundBalance,
+    [property: JsonPropertyName("accountDelta")] string AccountDelta);
+
 public sealed record ImportPreviewSectionDto(
     [property: JsonPropertyName("sectionIndex")] int SectionIndex,
     [property: JsonPropertyName("accountType")] string AccountType,
@@ -106,6 +114,7 @@ public sealed record ImportPreviewDto(
     [property: JsonPropertyName("possibleDuplicates")] IReadOnlyList<PossibleDuplicateDto> PossibleDuplicates,
     [property: JsonPropertyName("lines")] IReadOnlyList<PreviewLineDto> Lines,
     [property: JsonPropertyName("checks")] IReadOnlyList<ImportCheckDto> Checks,
+    [property: JsonPropertyName("roundingAdjustments")] IReadOnlyList<RoundingAdjustmentDto> RoundingAdjustments,
     [property: JsonPropertyName("overlapsClosedMonth")] string? OverlapsClosedMonth,
     [property: JsonPropertyName("committed")] bool Committed,
     [property: JsonPropertyName("sections")] IReadOnlyList<ImportPreviewSectionDto> Sections);
@@ -143,13 +152,13 @@ public static class DocumentEndpoints
         {
             if (status is not null && !DocumentStatuses.All.Contains(status))
             {
-                return TrueTallyProblem.Result(StatusCodes.Status400BadRequest, "validation_failed", "Validation failed", "Invalid document status filter.");
+                return ApiMessages.ValidationProblem("Please select a valid document status filter.");
             }
 
             var effectiveLimit = limit ?? 50;
             if (effectiveLimit is < 1 or > 200)
             {
-                return TrueTallyProblem.Result(StatusCodes.Status400BadRequest, "validation_failed", "Validation failed", "limit must be between 1 and 200.");
+                return ApiMessages.ValidationProblem("Page size must be between 1 and 200.");
             }
 
             var docs = await importService.ListDocumentsAsync(status, effectiveLimit, cancellationToken)
@@ -164,14 +173,14 @@ public static class DocumentEndpoints
         {
             if (!context.Request.HasFormContentType)
             {
-                return TrueTallyProblem.Result(StatusCodes.Status400BadRequest, "validation_failed", "Validation failed", "multipart/form-data request is required.");
+                return ApiMessages.ValidationProblem("Please upload files using the upload drop zone.");
             }
 
             var form = await context.Request.ReadFormAsync(cancellationToken).ConfigureAwait(false);
             var files = form.Files.GetFiles("files");
             if (files.Count == 0)
             {
-                return TrueTallyProblem.Result(StatusCodes.Status400BadRequest, "validation_failed", "Validation failed", "At least one file in field 'files' is required.");
+                return ApiMessages.ValidationProblem("Choose at least one statement file to upload.");
             }
 
             long totalSize = 0;
@@ -181,7 +190,7 @@ public static class DocumentEndpoints
                 totalSize += formFile.Length;
                 if (formFile.Length > MaxUploadBytes || totalSize > MaxUploadBytes)
                 {
-                    return TrueTallyProblem.Result(StatusCodes.Status413PayloadTooLarge, "payload_too_large", "Payload too large", "Uploaded files exceed maximum size.");
+                    return TrueTallyProblem.Result(StatusCodes.Status413PayloadTooLarge, "payload_too_large", "File too large", "Uploaded files exceed the maximum size limit.");
                 }
 
                 await using var ms = new MemoryStream((int)Math.Min(formFile.Length, MaxUploadBytes));
@@ -217,7 +226,7 @@ public static class DocumentEndpoints
         {
             if (sectionIndex is < 0)
             {
-                return TrueTallyProblem.Result(StatusCodes.Status400BadRequest, "validation_failed", "Validation failed", "sectionIndex must be non-negative.");
+                return ApiMessages.ValidationProblem("Selected statement section is invalid.");
             }
 
             try
@@ -248,7 +257,7 @@ public static class DocumentEndpoints
 
                     if (json.RootElement.ValueKind != JsonValueKind.Object)
                     {
-                        return TrueTallyProblem.Result(StatusCodes.Status400BadRequest, "validation_failed", "Validation failed", "Commit body must be a JSON object.");
+                        return ApiMessages.ValidationProblem(ApiMessages.InvalidRequestFormat);
                     }
 
                     int? accountId = null;
@@ -256,7 +265,7 @@ public static class DocumentEndpoints
                     {
                         if (accountEl.ValueKind != JsonValueKind.Number || !accountEl.TryGetInt32(out var aid))
                         {
-                            return TrueTallyProblem.Result(StatusCodes.Status400BadRequest, "validation_failed", "Validation failed", "accountId must be an integer.");
+                            return ApiMessages.ValidationProblem("Please select a valid account.");
                         }
                         accountId = aid;
                     }
@@ -266,7 +275,7 @@ public static class DocumentEndpoints
                     {
                         if (secEl.ValueKind != JsonValueKind.Number || !secEl.TryGetInt32(out var si) || si < 0)
                         {
-                            return TrueTallyProblem.Result(StatusCodes.Status400BadRequest, "validation_failed", "Validation failed", "sectionIndex must be a non-negative integer.");
+                            return ApiMessages.ValidationProblem("Selected statement section is invalid.");
                         }
                         sectionIndex = si;
                     }
@@ -276,7 +285,7 @@ public static class DocumentEndpoints
                     {
                         if (decEl.ValueKind != JsonValueKind.Array)
                         {
-                            return TrueTallyProblem.Result(StatusCodes.Status400BadRequest, "validation_failed", "Validation failed", "duplicateDecisions must be an array.");
+                            return ApiMessages.ValidationProblem("Duplicate row selections could not be read.");
                         }
 
                         decisions = [];
@@ -289,7 +298,7 @@ public static class DocumentEndpoints
                                 || dEl.ValueKind != JsonValueKind.String
                                 || dEl.GetString() is not { } decStr)
                             {
-                                return TrueTallyProblem.Result(StatusCodes.Status400BadRequest, "validation_failed", "Validation failed", "Each duplicate decision must include lineIndex and decision.");
+                                return ApiMessages.ValidationProblem("Each possible duplicate must specify whether to Keep or Skip.");
                             }
 
                             decisions.Add(new DuplicateDecisionInput(li, decStr));
@@ -300,7 +309,7 @@ public static class DocumentEndpoints
                 }
                 catch (JsonException)
                 {
-                    return TrueTallyProblem.Result(StatusCodes.Status400BadRequest, "validation_failed", "Validation failed", "Request body must be valid JSON.");
+                    return ApiMessages.ValidationProblem(ApiMessages.InvalidRequestFormat);
                 }
             }
 
@@ -349,11 +358,7 @@ public static class DocumentEndpoints
 
                 if (json.RootElement.ValueKind != JsonValueKind.Object)
                 {
-                    return TrueTallyProblem.Result(
-                        StatusCodes.Status400BadRequest,
-                        "validation_failed",
-                        "Validation failed",
-                        "Request body must be a JSON object.");
+                    return ApiMessages.ValidationProblem(ApiMessages.InvalidRequestFormat);
                 }
 
                 if (!json.RootElement.TryGetProperty("passphrase", out var passEl)
@@ -362,22 +367,14 @@ public static class DocumentEndpoints
                     || string.IsNullOrEmpty(passStr)
                     || passStr.Length > 200)
                 {
-                    return TrueTallyProblem.Result(
-                        StatusCodes.Status400BadRequest,
-                        "validation_failed",
-                        "Validation failed",
-                        "Passphrase must be 1 to 200 characters.");
+                    return ApiMessages.ValidationProblem("Enter a passphrase between 1 and 200 characters.");
                 }
 
                 if (!json.RootElement.TryGetProperty("confirmWipe", out var confirmEl)
                     || (confirmEl.ValueKind != JsonValueKind.True && confirmEl.ValueKind != JsonValueKind.False)
                     || !confirmEl.GetBoolean())
                 {
-                    return TrueTallyProblem.Result(
-                        StatusCodes.Status400BadRequest,
-                        "validation_failed",
-                        "Validation failed",
-                        "You must explicitly confirm the data wipe.");
+                    return ApiMessages.ValidationProblem("Tick the confirmation box before resetting imported data.");
                 }
 
                 passphrase = passStr;
@@ -385,20 +382,12 @@ public static class DocumentEndpoints
             }
             catch (JsonException)
             {
-                return TrueTallyProblem.Result(
-                    StatusCodes.Status400BadRequest,
-                    "validation_failed",
-                    "Validation failed",
-                    "Request body must be valid JSON.");
+                return ApiMessages.ValidationProblem(ApiMessages.InvalidRequestFormat);
             }
 
             if (!confirmWipe)
             {
-                return TrueTallyProblem.Result(
-                    StatusCodes.Status400BadRequest,
-                    "validation_failed",
-                    "Validation failed",
-                    "You must explicitly confirm the data wipe.");
+                return ApiMessages.ValidationProblem("Tick the confirmation box before resetting imported data.");
             }
 
             var verification = await sessionService.VerifyPassphraseAsync(passphrase, cancellationToken)

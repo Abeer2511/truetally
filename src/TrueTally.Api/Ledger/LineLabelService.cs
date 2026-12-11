@@ -3,6 +3,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using Microsoft.EntityFrameworkCore;
 using TrueTally.Api.Endpoints;
+using TrueTally.Api.Http;
 using TrueTally.Core;
 using TrueTally.Data;
 using TrueTally.Data.Entities;
@@ -77,7 +78,7 @@ public sealed partial class LineLabelService(
             {
                 if (!LineDtoMapper.TryDecodeDateIdCursor(query.Cursor, out var d, out var id))
                 {
-                    throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Invalid cursor.");
+                    throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Could not load that page position. Refresh the list and try again.");
                 }
 
                 cursorDate = d;
@@ -85,7 +86,7 @@ public sealed partial class LineLabelService(
             }
             else if (!LineDtoMapper.TryDecodeOffsetCursor(query.Cursor, out cursorOffset))
             {
-                throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Invalid cursor.");
+                throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Could not load that page position. Refresh the list and try again.");
             }
         }
 
@@ -112,7 +113,7 @@ public sealed partial class LineLabelService(
                     && !db.LabelSplits.Any(sp => sp.LabelId == lb.Id))),
             "ruled" => linesQuery.Where(l =>
                 !db.Labels.Any(lb => lb.AccountId == l.AccountId && lb.LineKey == l.LineKey && lb.Source == LabelSources.Manual)),
-            _ => throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Invalid labelState filter."),
+            _ => throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Please choose a valid label state filter."),
         };
 
         if (isDefaultSort)
@@ -443,23 +444,23 @@ public sealed partial class LineLabelService(
     {
         if (body.ValueKind != JsonValueKind.Object)
         {
-            throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Request body must be a JSON object.");
+            throw new LineLabelProblemException(400, "validation_failed", "Validation failed", ApiMessages.InvalidRequestFormat);
         }
 
         if (!body.TryGetProperty("lines", out var linesEl) || linesEl.ValueKind != JsonValueKind.Array)
         {
-            throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "lines must be a non-empty array.");
+            throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Select at least one transaction to update.");
         }
 
         var lineCount = linesEl.GetArrayLength();
         if (lineCount is < 1 or > 1000)
         {
-            throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "lines must contain between 1 and 1000 items.");
+            throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Select between 1 and 1,000 transactions to update at once.");
         }
 
         if (!body.TryGetProperty("label", out var labelEl) || labelEl.ValueKind != JsonValueKind.Object)
         {
-            throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "label object is required.");
+            throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Please provide label details.");
         }
 
         var refs = new List<(int AccountId, string LineKey)>(lineCount);
@@ -476,7 +477,7 @@ public sealed partial class LineLabelService(
                 || keyEl.GetString() is not { } lineKey
                 || !LineKeyRegex().IsMatch(lineKey))
             {
-                throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Each line reference requires valid accountId and lineKey.");
+                throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "One of the selected transaction references is invalid.");
             }
 
             if (seen.Add((accountId, lineKey)))
@@ -504,7 +505,7 @@ public sealed partial class LineLabelService(
         {
             if (!lineByRef.TryGetValue(r, out var line))
             {
-                throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "One or more referenced statement lines do not exist.");
+                throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "One or more selected transactions could not be found. Refresh the list and try again.");
             }
 
             targetLines.Add(line);
@@ -581,7 +582,7 @@ public sealed partial class LineLabelService(
         {
             if (!LineDtoMapper.TryDecodeDateIdCursor(query.Cursor, out var d, out var id))
             {
-                throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Invalid cursor.");
+                throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Could not load that page position. Refresh the list and try again.");
             }
 
             cursorDate = d;
@@ -668,14 +669,14 @@ public sealed partial class LineLabelService(
     {
         if (body.ValueKind != JsonValueKind.Object)
         {
-            throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Manual entry input must be a JSON object.");
+            throw new LineLabelProblemException(400, "validation_failed", "Validation failed", ApiMessages.InvalidRequestFormat);
         }
 
         if (!body.TryGetProperty("entryDate", out var dateEl)
             || dateEl.ValueKind != JsonValueKind.String
             || !DateOnly.TryParseExact(dateEl.GetString(), "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var entryDate))
         {
-            throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "entryDate must use YYYY-MM-DD format.");
+            throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Please enter a valid date (YYYY-MM-DD).");
         }
 
         if (!body.TryGetProperty("kind", out var kindEl)
@@ -683,7 +684,7 @@ public sealed partial class LineLabelService(
             || kindEl.GetString() is not { } kind
             || kind is not (EntryKinds.Adjustment or EntryKinds.OpeningBalance or EntryKinds.Transfer or EntryKinds.Spend or EntryKinds.Income))
         {
-            throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "kind must be adjustment, opening_balance, transfer, spend, or income.");
+            throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Please choose Adjustment, Opening balance, Transfer, Spend, or Income.");
         }
 
         if (!body.TryGetProperty("description", out var descEl)
@@ -691,7 +692,7 @@ public sealed partial class LineLabelService(
             || descEl.GetString()?.Trim() is not { } description
             || description.Length is < 1 or > 200)
         {
-            throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "description must be 1 to 200 characters.");
+            throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Description must be between 1 and 200 characters.");
         }
 
         long? reversesEntryId = null;
@@ -699,7 +700,7 @@ public sealed partial class LineLabelService(
         {
             if (revEl.ValueKind != JsonValueKind.Number || !revEl.TryGetInt64(out var revId) || revId <= 0)
             {
-                throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "reversesEntryId must be a positive integer.");
+                throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Entry ID to reverse must be a positive whole number.");
             }
 
             reversesEntryId = revId;
@@ -709,7 +710,7 @@ public sealed partial class LineLabelService(
             || postingsEl.ValueKind != JsonValueKind.Array
             || postingsEl.GetArrayLength() < 2)
         {
-            throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "postings must contain at least 2 items.");
+            throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "A manual entry needs at least 2 posting rows.");
         }
 
         var parsedPostings = new List<(int? AccountId, int? CategoryId, Money Amount, string? Bucket, string? Memo)>();
@@ -717,14 +718,14 @@ public sealed partial class LineLabelService(
         {
             if (pEl.ValueKind != JsonValueKind.Object)
             {
-                throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Each posting must be a JSON object.");
+                throw new LineLabelProblemException(400, "validation_failed", "Validation failed", ApiMessages.InvalidRequestFormat);
             }
 
             var accId = ParseNullableInt(pEl, "accountId");
             var catId = ParseNullableInt(pEl, "categoryId");
             if ((accId is null) == (catId is null))
             {
-                throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Each posting must specify exactly one of accountId or categoryId.");
+                throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Each posting row must choose either an account or a category.");
             }
 
             if (!pEl.TryGetProperty("amount", out var amtEl)
@@ -732,7 +733,7 @@ public sealed partial class LineLabelService(
                 || !Money.TryParse(amtEl.GetString(), out var amount)
                 || amount.IsZero)
             {
-                throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Each posting requires a non-zero decimal string amount.");
+                throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Each posting row needs a non-zero amount (for example, 500.00 or -500.00).");
             }
 
             string? bucket = null;
@@ -742,7 +743,7 @@ public sealed partial class LineLabelService(
                     || bEl.GetString() is not { } b
                     || !Buckets.All.Contains(b))
                 {
-                    throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Posting bucket must be need, want, or none.");
+                    throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Bucket must be Need, Want, or Category default.");
                 }
 
                 bucket = b;
@@ -753,13 +754,13 @@ public sealed partial class LineLabelService(
             {
                 if (mEl.ValueKind != JsonValueKind.String)
                 {
-                    throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "memo must be a string.");
+                    throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Memo must be text.");
                 }
 
                 memo = mEl.GetString();
                 if (memo is { Length: > 200 })
                 {
-                    throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "memo cannot exceed 200 characters.");
+                    throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Memo cannot be longer than 200 characters.");
                 }
             }
 
@@ -787,7 +788,7 @@ public sealed partial class LineLabelService(
 
             if (!targetExists)
             {
-                throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Referenced reversesEntryId does not exist.");
+                throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "The entry you tried to reverse could not be found.");
             }
         }
 
@@ -813,7 +814,7 @@ public sealed partial class LineLabelService(
             {
                 if (!accountsById.TryGetValue(aid, out var acc) || acc.ArchivedAt is not null)
                 {
-                    throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Referenced account does not exist or is archived.");
+                    throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "One of the selected accounts was not found or has been archived.");
                 }
 
                 builder.AddAccountPosting(acc.Id, acc.Kind, p.Amount, p.Bucket, memo: p.Memo);
@@ -822,7 +823,7 @@ public sealed partial class LineLabelService(
             {
                 if (!categoriesById.TryGetValue(cid, out var cat) || cat.ArchivedAt is not null)
                 {
-                    throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Referenced category does not exist or is archived.");
+                    throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "One of the selected categories was not found or has been archived.");
                 }
 
                 builder.AddCategoryPosting(cat.Id, cat.Kind, cat.Name, p.Amount, p.Bucket, p.Memo);
@@ -836,7 +837,7 @@ public sealed partial class LineLabelService(
         }
         catch (InvalidOperationException ex)
         {
-            throw new LineLabelProblemException(400, "validation_failed", "Validation failed", ex.Message);
+            throw new LineLabelProblemException(400, "validation_failed", "Validation failed", ApiMessages.DescribeManualEntryBuilderError(ex.Message));
         }
 
         var now = timeProvider.GetUtcNow();
@@ -1270,18 +1271,18 @@ public sealed partial class LineLabelService(
     {
         if (!accountsById.TryGetValue(line.AccountId, out var lineAccount))
         {
-            throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Line account was not found.");
+            throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "The account for this transaction could not be found.");
         }
 
         CounterpartyEntity? counterparty = null;
         if (parsed.CounterpartyId is int cpId && !counterpartiesById.TryGetValue(cpId, out counterparty))
         {
-            throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Referenced counterparty does not exist.");
+            throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "The selected counterparty could not be found.");
         }
 
         if (parsed.Splits.Count > 0 && parsed.CategoryId is not null)
         {
-            throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Specify either categoryId or splits, not both.");
+            throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Choose either a single category or split rows, not both.");
         }
 
         CategoryEntity? topCategory = null;
@@ -1289,7 +1290,7 @@ public sealed partial class LineLabelService(
         {
             if (!categoriesById.TryGetValue(catId, out topCategory) || topCategory.ArchivedAt is not null)
             {
-                throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Referenced category does not exist or is archived.");
+                throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "The selected category was not found or has been archived.");
             }
         }
 
@@ -1303,13 +1304,13 @@ public sealed partial class LineLabelService(
                 throw new LineLabelProblemException(
                     400,
                     "splits_do_not_sum",
-                    "Splits do not sum to the line amount",
-                    "The sum of split amounts must exactly equal the statement line amount.");
+                    "Splits do not add up",
+                    "The split amounts must add up exactly to the transaction amount.");
             }
 
             if (parsed.EntryKind is EntryKinds.Unclassified or EntryKinds.CardPayment)
             {
-                throw new LineLabelProblemException(400, "validation_failed", "Validation failed", $"Splits are not allowed for '{parsed.EntryKind}'.");
+                throw new LineLabelProblemException(400, "validation_failed", "Validation failed", $"{ApiMessages.FormatEntryKind(parsed.EntryKind)} entries cannot be split into multiple rows.");
             }
         }
 
@@ -1326,7 +1327,7 @@ public sealed partial class LineLabelService(
                         (LineDirections.Debit, CategoryKinds.Expense or CategoryKinds.Tax) => EntryKinds.Spend,
                         (LineDirections.Credit, CategoryKinds.Income) => EntryKinds.Income,
                         (LineDirections.Credit, CategoryKinds.Expense) => EntryKinds.Refund,
-                        _ => throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Split category kind is incompatible with line direction."),
+                        _ => throw new LineLabelProblemException(400, "validation_failed", "Validation failed", ApiMessages.DescribeCategoryForDirectionMismatch(line.Direction, firstCat.Kind)),
                     };
                 }
                 else
@@ -1342,7 +1343,7 @@ public sealed partial class LineLabelService(
                     (LineDirections.Credit, CategoryKinds.Income) => EntryKinds.Income,
                     (LineDirections.Credit, CategoryKinds.Expense) => EntryKinds.Refund,
                     (_, CategoryKinds.Suspense) => EntryKinds.Unclassified,
-                    _ => throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Selected category is incompatible with statement line direction."),
+                    _ => throw new LineLabelProblemException(400, "validation_failed", "Validation failed", ApiMessages.DescribeCategoryForDirectionMismatch(line.Direction, topCategory.Kind)),
                 };
             }
             else if (parsed.DecideLater)
@@ -1355,7 +1356,7 @@ public sealed partial class LineLabelService(
             }
             else
             {
-                throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "entryKind, categoryId, splits, or decideLater is required.");
+                throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Please choose an entry kind, a category, split rows, or Decide later.");
             }
         }
 
@@ -1369,7 +1370,7 @@ public sealed partial class LineLabelService(
                 {
                     if (!categoriesById.TryGetValue(splitCatId, out var sc) || sc.ArchivedAt is not null)
                     {
-                        throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Split category does not exist or is archived.");
+                        throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "One of the split categories was not found or has been archived.");
                     }
 
                     ValidateCategoryForEntryKindAndDirection(sc, effectiveEntryKind, line.Direction);
@@ -1385,24 +1386,24 @@ public sealed partial class LineLabelService(
                 {
                     if (!accountsById.TryGetValue(splitAccId, out var sa) || sa.ArchivedAt is not null || sa.Kind == AccountKinds.Clearing)
                     {
-                        throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Split account does not exist or cannot be targeted.");
+                        throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "One of the split accounts was not found, has been archived, or cannot be selected.");
                     }
 
                     if (split.Bucket is not null && split.Bucket != Buckets.None)
                     {
-                        throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Account splits cannot carry a spend bucket override.");
+                        throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Account split rows cannot have a Need or Want bucket.");
                     }
 
                     if (effectiveEntryKind == EntryKinds.Spend)
                     {
                         if (line.Direction != LineDirections.Debit || sa.Kind != AccountKinds.MoneyLent)
                         {
-                            throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Spend account splits must target a money_lent account on a debit line.");
+                            throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Splitting part of a Spend to an account only works for money going out (debit) to a Money lent account.");
                         }
                     }
                     else if (effectiveEntryKind is not (EntryKinds.Transfer or EntryKinds.Investment))
                     {
-                        throw new LineLabelProblemException(400, "validation_failed", "Validation failed", $"Account splits are not allowed for entryKind '{effectiveEntryKind}'.");
+                        throw new LineLabelProblemException(400, "validation_failed", "Validation failed", $"{ApiMessages.FormatEntryKind(effectiveEntryKind)} splits cannot target an account.");
                     }
 
                     derivedSplits.Add(new DerivedSplitInput(
@@ -1415,7 +1416,7 @@ public sealed partial class LineLabelService(
 
             if (effectiveEntryKind == EntryKinds.Spend && !derivedSplits.Any(static s => s.Category is not null))
             {
-                throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Spend splits must include at least one expense or tax category.");
+                throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "A Spend split must include at least one expense or tax category row.");
             }
 
             return new StatementLineDeriveInput(
@@ -1443,7 +1444,7 @@ public sealed partial class LineLabelService(
 
             if (effectiveCategory is null)
             {
-                throw new LineLabelProblemException(400, "validation_failed", "Validation failed", $"entryKind '{effectiveEntryKind}' requires categoryId or splits.");
+                throw new LineLabelProblemException(400, "validation_failed", "Validation failed", $"Please select a category (or split rows) for {ApiMessages.FormatEntryKind(effectiveEntryKind)}.");
             }
 
             ValidateCategoryForEntryKindAndDirection(effectiveCategory, effectiveEntryKind, line.Direction);
@@ -1458,12 +1459,12 @@ public sealed partial class LineLabelService(
         {
             if (topCategory is not null && !(effectiveEntryKind == EntryKinds.Unclassified && topCategory.Kind == CategoryKinds.Suspense))
             {
-                throw new LineLabelProblemException(400, "validation_failed", "Validation failed", $"entryKind '{effectiveEntryKind}' cannot specify categoryId.");
+                throw new LineLabelProblemException(400, "validation_failed", "Validation failed", $"{ApiMessages.FormatEntryKind(effectiveEntryKind)} entries do not use a category.");
             }
 
             if (parsed.Bucket is not null && parsed.Bucket != Buckets.None)
             {
-                throw new LineLabelProblemException(400, "validation_failed", "Validation failed", $"entryKind '{effectiveEntryKind}' cannot specify a need/want bucket.");
+                throw new LineLabelProblemException(400, "validation_failed", "Validation failed", $"{ApiMessages.FormatEntryKind(effectiveEntryKind)} entries cannot have a Need or Want bucket.");
             }
         }
 
@@ -1501,7 +1502,7 @@ public sealed partial class LineLabelService(
                 400,
                 "validation_failed",
                 "Validation failed",
-                $"Category kind '{category.Kind}' is not valid for '{entryKind}' with direction '{direction}'.");
+                ApiMessages.DescribeDirectionCategoryMismatch(entryKind, direction, category.Kind));
         }
     }
 
@@ -1518,7 +1519,7 @@ public sealed partial class LineLabelService(
                 400,
                 "validation_failed",
                 "Validation failed",
-                "Only expense categories may specify 'need' or 'want' bucket.");
+                "Only expense categories can use a Need or Want bucket.");
         }
 
         if (category.Kind == CategoryKinds.Expense && bucket == Buckets.None)
@@ -1527,7 +1528,7 @@ public sealed partial class LineLabelService(
                 400,
                 "validation_failed",
                 "Validation failed",
-                "Expense bucket override must be 'need' or 'want'.");
+                "Expense bucket override must be Need or Want.");
         }
     }
 
@@ -1535,7 +1536,7 @@ public sealed partial class LineLabelService(
     {
         if (string.IsNullOrWhiteSpace(lineKey) || !LineKeyRegex().IsMatch(lineKey))
         {
-            throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Invalid lineKey format.");
+            throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "The selected transaction reference is invalid.");
         }
     }
 
@@ -1543,7 +1544,7 @@ public sealed partial class LineLabelService(
     {
         if (root.ValueKind != JsonValueKind.Object)
         {
-            throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Label input must be a JSON object.");
+            throw new LineLabelProblemException(400, "validation_failed", "Validation failed", ApiMessages.InvalidRequestFormat);
         }
 
         string? entryKind = null;
@@ -1554,7 +1555,7 @@ public sealed partial class LineLabelService(
                 || !EntryKinds.All.Contains(kind)
                 || kind is EntryKinds.OpeningBalance or EntryKinds.Adjustment)
             {
-                throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Invalid entryKind.");
+                throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Please choose a valid entry kind.");
             }
 
             entryKind = kind;
@@ -1570,7 +1571,7 @@ public sealed partial class LineLabelService(
                 || bucketEl.GetString() is not { } b
                 || !Buckets.All.Contains(b))
             {
-                throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "bucket must be need, want, or none.");
+                throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Bucket must be Need, Want, or Category default.");
             }
 
             bucket = b;
@@ -1581,13 +1582,13 @@ public sealed partial class LineLabelService(
         {
             if (noteEl.ValueKind != JsonValueKind.String)
             {
-                throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "note must be a string.");
+                throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Note must be text.");
             }
 
             note = noteEl.GetString();
             if (note is not null && note.Length > 400)
             {
-                throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "note cannot exceed 400 characters.");
+                throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Note cannot be longer than 400 characters.");
             }
         }
 
@@ -1596,7 +1597,7 @@ public sealed partial class LineLabelService(
         {
             if (dlEl.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
             {
-                throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "decideLater must be a boolean.");
+                throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Decide later must be true or false.");
             }
 
             decideLater = dlEl.GetBoolean();
@@ -1607,21 +1608,21 @@ public sealed partial class LineLabelService(
         {
             if (splitsEl.ValueKind != JsonValueKind.Array)
             {
-                throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "splits must be an array.");
+                throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Split rows must be a valid list.");
             }
 
             foreach (var splitEl in splitsEl.EnumerateArray())
             {
                 if (splitEl.ValueKind != JsonValueKind.Object)
                 {
-                    throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Each split must be an object.");
+                    throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Each split row is invalid.");
                 }
 
                 var splitCatId = ParseNullableInt(splitEl, "categoryId");
                 var splitAccId = ParseNullableInt(splitEl, "accountId");
                 if ((splitCatId is null) == (splitAccId is null))
                 {
-                    throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Each split must specify exactly one of categoryId or accountId.");
+                    throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Each split row must choose either a category or an account.");
                 }
 
                 if (!splitEl.TryGetProperty("amount", out var amountEl)
@@ -1629,7 +1630,7 @@ public sealed partial class LineLabelService(
                     || !Money.TryParse(amountEl.GetString(), out var splitAmount)
                     || !splitAmount.IsPositive)
                 {
-                    throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Each split requires a strictly positive decimal string amount.");
+                    throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Each split row amount must be greater than zero (for example, 250.00).");
                 }
 
                 string? splitBucket = null;
@@ -1639,7 +1640,7 @@ public sealed partial class LineLabelService(
                         || sbEl.GetString() is not { } sb
                         || !Buckets.All.Contains(sb))
                     {
-                        throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Split bucket must be need, want, or none.");
+                        throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Split bucket must be Need, Want, or Default.");
                     }
 
                     splitBucket = sb;
@@ -1661,7 +1662,14 @@ public sealed partial class LineLabelService(
 
         if (el.ValueKind != JsonValueKind.Number || !el.TryGetInt32(out var value) || value <= 0)
         {
-            throw new LineLabelProblemException(400, "validation_failed", "Validation failed", $"{propertyName} must be a positive integer.");
+            var friendlyTarget = propertyName switch
+            {
+                "categoryId" => "category",
+                "accountId" => "account",
+                "counterpartyId" => "counterparty",
+                _ => propertyName,
+            };
+            throw new LineLabelProblemException(400, "validation_failed", "Validation failed", $"Please select a valid {friendlyTarget}.");
         }
 
         return value;

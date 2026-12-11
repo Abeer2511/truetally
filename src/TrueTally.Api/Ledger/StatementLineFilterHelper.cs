@@ -44,7 +44,7 @@ internal static class StatementLineFilterHelper
         {
             if (single <= 0)
             {
-                throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "accountId must be positive.");
+                throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Please select a valid account filter.");
             }
 
             ids.Add(single);
@@ -54,14 +54,14 @@ internal static class StatementLineFilterHelper
         {
             if (accountIdsCsv.Length > 500)
             {
-                throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "accountIds cannot exceed 500 characters.");
+                throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Too many accounts selected in filter.");
             }
 
             foreach (var rawPart in accountIdsCsv.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
             {
                 if (!int.TryParse(rawPart, out var parsed) || parsed <= 0)
                 {
-                    throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "accountIds must be comma-separated positive integers.");
+                    throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Selected account filter is invalid.");
                 }
 
                 if (!ids.Contains(parsed))
@@ -80,7 +80,7 @@ internal static class StatementLineFilterHelper
         var max = ParseOptionalNonNegativeMoney(maxRaw, "maxAmount");
         if (min is Money minVal && max is Money maxVal && minVal > maxVal)
         {
-            throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "minAmount cannot exceed maxAmount.");
+            throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Minimum amount cannot be higher than maximum amount.");
         }
 
         return (min, max);
@@ -95,7 +95,8 @@ internal static class StatementLineFilterHelper
 
         if (!Money.TryParse(raw.Trim(), out var parsed) || parsed.IsNegative)
         {
-            throw new LineLabelProblemException(400, "validation_failed", "Validation failed", $"{paramName} must be a non-negative decimal string.");
+            var label = paramName == "minAmount" ? "Minimum amount" : "Maximum amount";
+            throw new LineLabelProblemException(400, "validation_failed", "Validation failed", $"{label} must be zero or a positive amount (for example, 500.00).");
         }
 
         return parsed;
@@ -113,7 +114,7 @@ internal static class StatementLineFilterHelper
             return direction;
         }
 
-        throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "direction must be any, D, or C.");
+        throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Polarity filter must be All, Debit (out), or Credit (in).");
     }
 
     public static IReadOnlyList<SearchClause> ParseSearchClauses(string? search, string? searchClausesJson)
@@ -122,7 +123,7 @@ internal static class StatementLineFilterHelper
         {
             if (searchClausesJson.Length > 2000)
             {
-                throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "searchClauses cannot exceed 2000 characters.");
+                throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Search filter is too long.");
             }
 
             JsonDocument doc;
@@ -132,14 +133,14 @@ internal static class StatementLineFilterHelper
             }
             catch (JsonException)
             {
-                throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "searchClauses must be valid JSON.");
+                throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Search filter is invalid.");
             }
 
             using (doc)
             {
                 if (doc.RootElement.ValueKind != JsonValueKind.Array)
                 {
-                    throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "searchClauses must be a JSON array.");
+                    throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Search filter is invalid.");
                 }
 
                 var clauses = new List<SearchClause>();
@@ -147,12 +148,12 @@ internal static class StatementLineFilterHelper
                 {
                     if (item.ValueKind != JsonValueKind.Object)
                     {
-                        throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Each search clause must be an object.");
+                        throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Search filter is invalid.");
                     }
 
                     if (!item.TryGetProperty("term", out var termEl) || termEl.ValueKind != JsonValueKind.String)
                     {
-                        throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Each search clause requires a string term.");
+                        throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Each search term must be text.");
                     }
 
                     var term = termEl.GetString()?.Trim() ?? string.Empty;
@@ -163,7 +164,7 @@ internal static class StatementLineFilterHelper
 
                     if (term.Length > 100)
                     {
-                        throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Search term cannot exceed 100 characters.");
+                        throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Each search term cannot be longer than 100 characters.");
                     }
 
                     string? join = null;
@@ -173,7 +174,7 @@ internal static class StatementLineFilterHelper
                             || joinEl.GetString() is not { } j
                             || j is not ("and" or "or"))
                         {
-                            throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Search clause join must be 'and' or 'or'.");
+                            throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Search term connector must be AND or OR.");
                         }
 
                         join = j;
@@ -182,7 +183,7 @@ internal static class StatementLineFilterHelper
                     clauses.Add(new SearchClause(term, clauses.Count == 0 ? null : join ?? "and"));
                     if (clauses.Count > MaxClauses)
                     {
-                        throw new LineLabelProblemException(400, "validation_failed", "Validation failed", $"Cannot exceed {MaxClauses} search clauses.");
+                        throw new LineLabelProblemException(400, "validation_failed", "Validation failed", $"You can add at most {MaxClauses} search terms.");
                     }
                 }
 
@@ -195,7 +196,7 @@ internal static class StatementLineFilterHelper
             var trimmed = search.Trim();
             if (trimmed.Length > 500)
             {
-                throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "search cannot exceed 500 characters.");
+                throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Search text cannot be longer than 500 characters.");
             }
 
             return [new SearchClause(trimmed, null)];

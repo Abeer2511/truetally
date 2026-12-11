@@ -80,7 +80,7 @@ public static partial class AccountEndpoints
             }
             catch (JsonException)
             {
-                return TrueTallyProblem.Result(StatusCodes.Status400BadRequest, "validation_failed", "Validation failed", "Request body must be valid JSON.");
+                return ApiMessages.ValidationProblem(ApiMessages.InvalidRequestFormat);
             }
 
             using (doc)
@@ -88,20 +88,20 @@ public static partial class AccountEndpoints
                 var root = doc.RootElement;
                 if (root.ValueKind != JsonValueKind.Object)
                 {
-                    return TrueTallyProblem.Result(StatusCodes.Status400BadRequest, "validation_failed", "Validation failed", "Account input must be a JSON object.");
+                    return ApiMessages.ValidationProblem(ApiMessages.InvalidRequestFormat);
                 }
 
                 if (!TryGetRequiredString(root, "kind", out var kind)
                     || !AccountKinds.All.Contains(kind)
                     || kind == AccountKinds.Clearing)
                 {
-                    return TrueTallyProblem.Result(StatusCodes.Status400BadRequest, "validation_failed", "Validation failed", "Valid non-clearing account kind is required.");
+                    return ApiMessages.ValidationProblem("Please select a valid account type.");
                 }
 
                 if (!TryGetRequiredString(root, "name", out var rawName)
                     || rawName.Trim().Length is < 1 or > 100)
                 {
-                    return TrueTallyProblem.Result(StatusCodes.Status400BadRequest, "validation_failed", "Validation failed", "Account name must be 1 to 100 characters.");
+                    return ApiMessages.ValidationProblem("Account name must be between 1 and 100 characters.");
                 }
 
                 var name = rawName.Trim();
@@ -109,19 +109,19 @@ public static partial class AccountEndpoints
                 if (!TryGetRequiredString(root, "institution", out var institution)
                     || !Institutions.All.Contains(institution))
                 {
-                    return TrueTallyProblem.Result(StatusCodes.Status400BadRequest, "validation_failed", "Validation failed", "Valid institution is required.");
+                    return ApiMessages.ValidationProblem("Please select a valid bank or institution.");
                 }
 
                 if (!TryGetRequiredString(root, "openingDate", out var openingDateStr)
                     || !DateOnly.TryParseExact(openingDateStr, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var openingDate))
                 {
-                    return TrueTallyProblem.Result(StatusCodes.Status400BadRequest, "validation_failed", "Validation failed", "openingDate must be YYYY-MM-DD.");
+                    return ApiMessages.ValidationProblem("Opening date must be a valid date (YYYY-MM-DD).");
                 }
 
                 if (!TryGetRequiredString(root, "openingBalance", out var openingBalStr)
                     || !Money.TryParse(openingBalStr, out var openingBalance))
                 {
-                    return TrueTallyProblem.Result(StatusCodes.Status400BadRequest, "validation_failed", "Validation failed", "openingBalance must be a valid decimal money string.");
+                    return ApiMessages.ValidationProblem("Opening balance must be a valid amount (for example, 0.00 or 25000.00).");
                 }
 
                 string? maskedIdentifier = null;
@@ -131,7 +131,7 @@ public static partial class AccountEndpoints
                         || maskedEl.GetString() is not { } maskedVal
                         || !MaskedDigitsRegex().IsMatch(maskedVal))
                     {
-                        return TrueTallyProblem.Result(StatusCodes.Status400BadRequest, "validation_failed", "Validation failed", "maskedIdentifier must be 4 digits.");
+                        return ApiMessages.ValidationProblem("Last 4 digits must be exactly 4 numbers (or left blank).");
                     }
 
                     maskedIdentifier = maskedVal;
@@ -144,7 +144,7 @@ public static partial class AccountEndpoints
                         || currencyEl.GetString() is not { } currVal
                         || !CurrencyRegex().IsMatch(currVal))
                     {
-                        return TrueTallyProblem.Result(StatusCodes.Status400BadRequest, "validation_failed", "Validation failed", "currency must be a 3-letter uppercase ISO code.");
+                        return ApiMessages.ValidationProblem("Currency must be a 3-letter currency code (such as INR or USD).");
                     }
 
                     currency = currVal;
@@ -152,11 +152,7 @@ public static partial class AccountEndpoints
 
                 if (!string.Equals(currency, "INR", StringComparison.Ordinal) && !openingBalance.IsZero)
                 {
-                    return TrueTallyProblem.Result(
-                        StatusCodes.Status400BadRequest,
-                        "validation_failed",
-                        "Validation failed",
-                        "Non-INR accounts must be created with 0.00 openingBalance; FX opening entries require an exchange rate.");
+                    return ApiMessages.ValidationProblem("Foreign-currency accounts must start with a 0.00 opening balance.");
                 }
 
                 byte? statementDueDay = null;
@@ -167,7 +163,7 @@ public static partial class AccountEndpoints
                         || !dueEl.TryGetInt32(out var dueInt)
                         || dueInt is < 1 or > 31)
                     {
-                        return TrueTallyProblem.Result(StatusCodes.Status400BadRequest, "validation_failed", "Validation failed", "statementDueDay (1-31) applies to credit cards only.");
+                        return ApiMessages.ValidationProblem("Statement due day (1 to 31) can only be set for credit card accounts.");
                     }
 
                     statementDueDay = (byte)dueInt;
@@ -270,7 +266,7 @@ public static partial class AccountEndpoints
             }
             catch (JsonException)
             {
-                return TrueTallyProblem.Result(StatusCodes.Status400BadRequest, "validation_failed", "Validation failed", "Request body must be valid JSON.");
+                return ApiMessages.ValidationProblem(ApiMessages.InvalidRequestFormat);
             }
 
             using (doc)
@@ -278,7 +274,7 @@ public static partial class AccountEndpoints
                 var root = doc.RootElement;
                 if (root.ValueKind != JsonValueKind.Object)
                 {
-                    return TrueTallyProblem.Result(StatusCodes.Status400BadRequest, "validation_failed", "Validation failed", "Patch body must be a JSON object.");
+                    return ApiMessages.ValidationProblem(ApiMessages.InvalidRequestFormat);
                 }
 
                 var now = timeProvider.GetUtcNow();
@@ -290,7 +286,7 @@ public static partial class AccountEndpoints
                         || nameEl.GetString()?.Trim() is not { } newName
                         || newName.Length is < 1 or > 100)
                     {
-                        return TrueTallyProblem.Result(StatusCodes.Status400BadRequest, "validation_failed", "Validation failed", "Account name must be 1 to 100 characters.");
+                        return ApiMessages.ValidationProblem("Account name must be between 1 and 100 characters.");
                     }
 
                     if (!string.Equals(newName, account.Name, StringComparison.Ordinal))
@@ -302,7 +298,7 @@ public static partial class AccountEndpoints
 
                         if (duplicate)
                         {
-                            return TrueTallyProblem.Result(StatusCodes.Status400BadRequest, "validation_failed", "Validation failed", "Another account already uses that name.");
+                            return ApiMessages.ValidationProblem("Another account already uses that name.");
                         }
 
                         account.Name = newName;
@@ -315,7 +311,7 @@ public static partial class AccountEndpoints
                         || maskedEl.GetString() is not { } maskedVal
                         || !MaskedDigitsRegex().IsMatch(maskedVal))
                     {
-                        return TrueTallyProblem.Result(StatusCodes.Status400BadRequest, "validation_failed", "Validation failed", "maskedIdentifier must be 4 digits.");
+                        return ApiMessages.ValidationProblem("Last 4 digits must be exactly 4 numbers (or left blank).");
                     }
 
                     account.MaskedIdentifier = maskedVal;
@@ -332,7 +328,7 @@ public static partial class AccountEndpoints
                         || !dueEl.TryGetInt32(out var dueInt)
                         || dueInt is < 1 or > 31)
                     {
-                        return TrueTallyProblem.Result(StatusCodes.Status400BadRequest, "validation_failed", "Validation failed", "statementDueDay (1-31 or null) applies to credit cards only.");
+                        return ApiMessages.ValidationProblem("Statement due day (1 to 31, or blank) can only be set for credit card accounts.");
                     }
                     else
                     {
@@ -344,7 +340,7 @@ public static partial class AccountEndpoints
                 {
                     if (archivedEl.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
                     {
-                        return TrueTallyProblem.Result(StatusCodes.Status400BadRequest, "validation_failed", "Validation failed", "archived must be boolean.");
+                        return ApiMessages.ValidationProblem("Archived setting must be true or false.");
                     }
 
                     var archive = archivedEl.GetBoolean();
@@ -358,16 +354,12 @@ public static partial class AccountEndpoints
                         || openingEl.GetString() is not { } openingStr
                         || !Money.TryParse(openingStr, out var newOpening))
                     {
-                        return TrueTallyProblem.Result(StatusCodes.Status400BadRequest, "validation_failed", "Validation failed", "openingBalance must be a valid decimal money string.");
+                        return ApiMessages.ValidationProblem("Opening balance must be a valid amount (for example, 0.00 or 25000.00).");
                     }
 
                     if (!string.Equals(account.Currency, "INR", StringComparison.Ordinal) && !newOpening.IsZero)
                     {
-                        return TrueTallyProblem.Result(
-                            StatusCodes.Status400BadRequest,
-                            "validation_failed",
-                            "Validation failed",
-                            "Non-INR opening balance adjustments require FX rate support.");
+                        return ApiMessages.ValidationProblem("Foreign-currency opening balance changes are not supported yet.");
                     }
 
                     var currentOpening = Money.FromDecimal(account.OpeningBalance);

@@ -2,7 +2,6 @@ import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertCircle, CheckCircle2, Eye, Plus, Trash2, X } from "lucide-react";
 import {
-  ApiError,
   bulkLabelLines,
   createCounterparty,
   createCounterpartyRule,
@@ -28,6 +27,7 @@ import { LineFilterBar } from "@/features/lines/LineFilterBar";
 import { LinesPage } from "@/features/lines/LinesPage";
 import { TransfersPanel } from "@/features/transfers/TransfersPanel";
 import { formatDateOnly } from "@/lib/dates";
+import { toDisplayErrorMessage } from "@/lib/errors";
 import { formatInr, parsePaise } from "@/lib/money";
 import { Button } from "@/ui/button";
 import { SortableHeader, type SortDirection } from "@/ui/sortable-header";
@@ -302,7 +302,7 @@ export function ReviewPage({ initialTab = "unknown" }: { initialTab?: ReviewTab 
       setPreviewResult(data);
     },
     onError: (err) => {
-      setActionError(err instanceof ApiError ? err.message : "Could not preview rule.");
+      setActionError(toDisplayErrorMessage(err, "Could not preview rule."));
     },
   });
 
@@ -321,7 +321,7 @@ export function ReviewPage({ initialTab = "unknown" }: { initialTab?: ReviewTab 
       invalidateReviewQueries();
     },
     onError: (err) => {
-      setActionError(err instanceof ApiError ? err.message : "Could not mark decide later.");
+      setActionError(toDisplayErrorMessage(err, "Could not mark decide later."));
     },
   });
 
@@ -336,7 +336,7 @@ export function ReviewPage({ initialTab = "unknown" }: { initialTab?: ReviewTab 
       invalidateReviewQueries();
     },
     onError: (err) => {
-      setActionError(err instanceof ApiError ? err.message : "Could not retire rule.");
+      setActionError(toDisplayErrorMessage(err, "Could not retire rule."));
     },
   });
 
@@ -352,6 +352,14 @@ export function ReviewPage({ initialTab = "unknown" }: { initialTab?: ReviewTab 
         const trimmedName = newCpName.trim();
         if (!trimmedName) {
           throw new Error("Counterparty name is required.");
+        }
+        if (newCpKind === "own_account" && newCpOwnAccountId === "") {
+          throw new Error("Select which of your own accounts this counterparty represents.");
+        }
+        const needsCat =
+          newCpEntryKind === "spend" || newCpEntryKind === "income" || newCpEntryKind === "refund";
+        if (needsCat && newCpCategoryId === "") {
+          throw new Error("Please select a default category.");
         }
         const createdCp = await createCounterparty({
           displayName: trimmedName,
@@ -400,7 +408,7 @@ export function ReviewPage({ initialTab = "unknown" }: { initialTab?: ReviewTab 
       invalidateReviewQueries();
     },
     onError: (err) => {
-      setActionError(err instanceof Error ? err.message : "Could not save rule.");
+      setActionError(toDisplayErrorMessage(err, "Could not save rule."));
     },
   });
 

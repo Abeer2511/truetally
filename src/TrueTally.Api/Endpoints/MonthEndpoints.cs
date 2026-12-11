@@ -72,7 +72,7 @@ public static class MonthEndpoints
             }
             catch (JsonException)
             {
-                return TrueTallyProblem.Result(StatusCodes.Status400BadRequest, "validation_failed", "Validation failed", "Request body must be valid JSON.");
+                return ApiMessages.ValidationProblem(ApiMessages.InvalidRequestFormat);
             }
 
             using (json)
@@ -114,7 +114,7 @@ public static class MonthEndpoints
                 }
                 catch (JsonException)
                 {
-                    return TrueTallyProblem.Result(StatusCodes.Status400BadRequest, "validation_failed", "Validation failed", "Request body must be valid JSON.");
+                    return ApiMessages.ValidationProblem(ApiMessages.InvalidRequestFormat);
                 }
 
                 using (json)
@@ -122,14 +122,14 @@ public static class MonthEndpoints
                     var root = json.RootElement;
                     if (root.ValueKind != JsonValueKind.Object)
                     {
-                        return TrueTallyProblem.Result(StatusCodes.Status400BadRequest, "validation_failed", "Validation failed", "Body must be a JSON object.");
+                        return ApiMessages.ValidationProblem(ApiMessages.InvalidRequestFormat);
                     }
 
                     if (root.TryGetProperty("targetMonth", out var tmEl) && tmEl.ValueKind != JsonValueKind.Null)
                     {
                         if (tmEl.ValueKind != JsonValueKind.String)
                         {
-                            return TrueTallyProblem.Result(StatusCodes.Status400BadRequest, "validation_failed", "Validation failed", "targetMonth must be a string.");
+                            return ApiMessages.ValidationProblem("Target month must be a valid month (YYYY-MM).");
                         }
 
                         targetMonth = tmEl.GetString();
@@ -155,7 +155,7 @@ public static class MonthEndpoints
         {
             if (sessionId <= 0)
             {
-                return TrueTallyProblem.Result(StatusCodes.Status400BadRequest, "validation_failed", "Validation failed", "sessionId must be positive.");
+                return ApiMessages.ValidationProblem("Invalid session selection.");
             }
 
             try

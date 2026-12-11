@@ -253,6 +253,7 @@ public static partial class AxisStatementParser
         }
 
         var running = openingBalance;
+        var tracker = new BalanceCheckTracker(isLiability: false);
         var totalDebit = Money.Zero;
         var totalCredit = Money.Zero;
         var occurrenceCounts = new Dictionary<(DateOnly Date, decimal Amount, string Direction, string Reference), byte>();
@@ -264,17 +265,13 @@ public static partial class AxisStatementParser
             var location = $"page {raw.PageNumber}, row {raw.RowOnPage}";
 
             var expected = running + raw.Credit - raw.Debit;
-            if (raw.Balance != expected)
-            {
-                throw new StatementParseException(
-                    "balance_check_failed",
-                    check: "running_balance",
-                    location: location,
-                    expected: expected.ToApiString(),
-                    found: raw.Balance.ToApiString());
-            }
-
-            running = expected;
+            running = tracker.ValidateAndAdvance(
+                check: "running_balance",
+                location: location,
+                postingDate: raw.PostingDate,
+                lineIndex: i,
+                expectedBalance: expected,
+                foundBalance: raw.Balance);
             totalDebit += raw.Debit;
             totalCredit += raw.Credit;
 
@@ -333,24 +330,21 @@ public static partial class AxisStatementParser
                 found: expCredit.ToApiString());
         }
 
-        if (running != closingBalance)
-        {
-            var closeLoc = closingPage is int cp
-                ? $"page {cp}, row {Math.Max(1, closingRowHint)}"
-                : "document";
-
-            throw new StatementParseException(
-                "balance_check_failed",
-                check: "opening_closing",
-                location: closeLoc,
-                expected: running.ToApiString(),
-                found: closingBalance.ToApiString());
-        }
-
         var effectiveStart = periodStart
             ?? (parsedLines.Count > 0 ? parsedLines[0].PostingDate : DateOnly.MinValue);
         var effectiveEnd = periodEnd
             ?? (parsedLines.Count > 0 ? parsedLines[^1].PostingDate : effectiveStart);
+
+        var closeLoc = closingPage is int cp
+            ? $"page {cp}, row {Math.Max(1, closingRowHint)}"
+            : "document";
+        _ = tracker.ValidateAndAdvance(
+            check: "opening_closing",
+            location: closeLoc,
+            postingDate: effectiveEnd,
+            lineIndex: null,
+            expectedBalance: running,
+            foundBalance: closingBalance);
 
         var section = new ParsedStatementSection(
             SectionIndex: 0,
@@ -363,7 +357,8 @@ public static partial class AxisStatementParser
             OpeningBalance: openingBalance,
             ClosingBalance: closingBalance,
             HasTransactionTable: true,
-            Lines: parsedLines);
+            Lines: parsedLines,
+            RoundingAdjustments: tracker.Adjustments);
 
         return new ParsedStatement(
             DocType: DocTypes.AxisStatement,

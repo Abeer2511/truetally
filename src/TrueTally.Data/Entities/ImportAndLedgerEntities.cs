@@ -34,6 +34,7 @@ public sealed class StagedStatementSectionEntity
     public DateOnly PeriodEnd { get; set; }
     public decimal OpeningBalance { get; set; }
     public decimal ClosingBalance { get; set; }
+    public string? RoundingAdjustmentsJson { get; set; }
     public DateTimeOffset CreatedAt { get; set; }
 }
 
@@ -124,6 +125,7 @@ public sealed class EntryEntity
     public long? StatementLineId { get; set; }
     public int? DocumentId { get; set; }
     public long? ReversesEntryId { get; set; }
+    public string? RoundingKey { get; set; }
     public bool Posted { get; set; }
     public DateTimeOffset? PostedAt { get; set; }
     public DateTimeOffset CreatedAt { get; set; }

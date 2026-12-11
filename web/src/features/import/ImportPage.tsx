@@ -3,7 +3,6 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertCircle, CheckCircle2, FileUp, RotateCcw, Upload, X } from "lucide-react";
 import { Link } from "react-router";
 import {
-  ApiError,
   commitImport,
   fetchAccounts,
   fetchDocuments,
@@ -18,7 +17,8 @@ import {
   type UploadResult,
 } from "@/api/client";
 import { formatDateOnly, formatTimestamp } from "@/lib/dates";
-import { formatMoney } from "@/lib/money";
+import { describeDocumentError, toDisplayErrorMessage } from "@/lib/errors";
+import { formatMoney, isNegativeMoney, sumMoneyStrings } from "@/lib/money";
 import { cn } from "@/lib/utils";
 import { Button } from "@/ui/button";
 import { StatusBadge } from "@/ui/status-badge";
@@ -280,7 +280,7 @@ export function ImportPage() {
       void queryClient.invalidateQueries({ queryKey: ["import-preview"] });
     },
     onError: (err) => {
-      setActionError(err instanceof ApiError ? err.message : "Upload failed.");
+      setActionError(toDisplayErrorMessage(err, "Upload failed."));
     },
   });
 
@@ -308,7 +308,7 @@ export function ImportPage() {
       void queryClient.invalidateQueries({ queryKey: ["import-preview"] });
     },
     onError: (err) => {
-      setActionError(err instanceof ApiError ? err.message : "Could not commit import.");
+      setActionError(toDisplayErrorMessage(err, "Could not commit import."));
     },
   });
 
@@ -326,7 +326,7 @@ export function ImportPage() {
       void queryClient.invalidateQueries({ queryKey: ["import-preview"] });
     },
     onError: (err) => {
-      setActionError(err instanceof ApiError ? err.message : "Could not undo import.");
+      setActionError(toDisplayErrorMessage(err, "Could not undo import."));
     },
   });
 
@@ -339,7 +339,7 @@ export function ImportPage() {
       void queryClient.invalidateQueries({ queryKey: ["jobs"] });
     },
     onError: (err) => {
-      setActionError(err instanceof ApiError ? err.message : "Could not retry job.");
+      setActionError(toDisplayErrorMessage(err, "Could not retry job."));
     },
   });
 
@@ -571,12 +571,16 @@ export function ImportPage() {
                 className="rounded-md border border-destructive bg-destructive-soft p-4 text-sm text-destructive"
               >
                 <p className="font-medium">
-                  {activeTab.fileName} ({activeTab.outcome})
+                  {activeTab.fileName} —{" "}
+                  {activeTab.outcome === "password_protected"
+                    ? "Password-protected PDF"
+                    : "Unsupported file"}
                 </p>
                 <p className="mt-1 text-xs">
-                  {activeTab.outcome === "password_protected"
-                    ? "This PDF is password-protected. Print or save an unlocked copy without a password, then drop it again."
-                    : "This file type is not supported. Drop an unlocked SBI or Axis statement PDF."}
+                  {describeDocumentError(activeTab.outcome) ??
+                    (activeTab.outcome === "password_protected"
+                      ? "This PDF is password-protected. Print or save an unlocked copy without a password, then drop it again."
+                      : "This file type is not supported. Drop an unlocked SBI or Axis statement PDF.")}
                 </p>
               </div>
             ) : activeDoc?.status === "rejected" && parsedRejection ? (
@@ -602,6 +606,11 @@ export function ImportPage() {
                     </Button>
                   ) : null}
                 </div>
+                {describeDocumentError(parsedRejection.check, activeDoc.rejectCode) ? (
+                  <p className="mt-2 text-xs font-medium">
+                    {describeDocumentError(parsedRejection.check, activeDoc.rejectCode)}
+                  </p>
+                ) : null}
                 <dl className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
                   <div>
                     <dt className="text-xs font-medium uppercase">Check</dt>
@@ -733,9 +742,7 @@ export function ImportPage() {
                   <p className="mt-4 text-sm text-muted-foreground">Loading preview...</p>
                 ) : previewQuery.isError ? (
                   <p className="mt-4 text-sm text-destructive" role="alert">
-                    {previewQuery.error instanceof ApiError
-                      ? previewQuery.error.message
-                      : "Could not load preview."}
+                    {toDisplayErrorMessage(previewQuery.error, "Could not load preview.")}
                   </p>
                 ) : preview ? (
                   <div className="mt-4 flex flex-col gap-5">
@@ -808,16 +815,62 @@ export function ImportPage() {
                       <div>
                         <p className="text-xs text-muted-foreground">Checks</p>
                         <div className="mt-1 flex flex-wrap gap-1">
-                          {preview.checks.map((chk) => (
-                            <StatusBadge
-                              key={chk.name}
-                              tone={chk.passed ? "ok" : "down"}
-                              label={chk.name}
-                            />
-                          ))}
+                          {preview.checks.map((chk) => {
+                            const hasRoundingNote = (preview.roundingAdjustments ?? []).some(
+                              (adj) => adj.check === chk.name,
+                            );
+                            const tone = !chk.passed ? "down" : hasRoundingNote ? "warn" : "ok";
+                            return (
+                              <StatusBadge
+                                key={chk.name}
+                                tone={tone}
+                                label={chk.name}
+                              />
+                            );
+                          })}
                         </div>
                       </div>
                     </div>
+
+                    {(preview.roundingAdjustments ?? []).length > 0 ? (
+                      <div className="rounded-md border border-warning bg-warning-soft px-3 py-2 text-xs text-warning">
+                        {(() => {
+                          const adjustments = preview.roundingAdjustments ?? [];
+                          const totalDelta = sumMoneyStrings(adjustments.map((a) => a.accountDelta));
+                          const signedTotal = isNegativeMoney(totalDelta)
+                            ? formatMoney(totalDelta)
+                            : `+${formatMoney(totalDelta)}`;
+                          return (
+                            <>
+                              <p className="font-medium">
+                                Bank rounding notice ({adjustments.length} discrepancy within ₹0.05 tolerance)
+                              </p>
+                              <p className="mt-1">
+                                The statement&apos;s printed balance differed slightly from row arithmetic (likely sub-paisa rounding by the bank). Committing will post a {signedTotal} rounding adjustment entry so the account balance matches the closing balance.
+                              </p>
+                              <ul className="mt-1.5 list-disc space-y-0.5 pl-4 tabular-nums">
+                                {adjustments.map((adj, idx) => {
+                                  const signedAdj = isNegativeMoney(adj.accountDelta)
+                                    ? formatMoney(adj.accountDelta)
+                                    : `+${formatMoney(adj.accountDelta)}`;
+                                  const checkLabel =
+                                    adj.check === "running_balance"
+                                      ? "Running balance"
+                                      : adj.check === "opening_closing"
+                                        ? "Opening / closing balance"
+                                        : adj.check;
+                                  return (
+                                    <li key={`${adj.check}-${adj.location}-${idx}`}>
+                                      {checkLabel} at {adj.location} ({formatDateOnly(adj.postingDate)}): expected {formatMoney(adj.expectedBalance)}, printed {formatMoney(adj.foundBalance)} ({signedAdj})
+                                    </li>
+                                  );
+                                })}
+                              </ul>
+                            </>
+                          );
+                        })()}
+                      </div>
+                    ) : null}
 
                     {preview.overlapsClosedMonth ? (
                       <p className="rounded-md border border-warning bg-warning-soft px-3 py-2 text-xs text-warning">

@@ -296,6 +296,9 @@ describe("HealthPage", () => {
     expect(
       screen.getByText("running_balance at page 9, row 1: expected 47678.27, found 42678.27"),
     ).toBeInTheDocument();
+    expect(
+      screen.getByText(/balance or total check on the statement did not add up/),
+    ).toBeInTheDocument();
     expect(screen.getByText("Attempt 1")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));

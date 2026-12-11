@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.EntityFrameworkCore;
+using TrueTally.Api.Http;
 using TrueTally.Core;
 using TrueTally.Data;
 using TrueTally.Data.Entities;
@@ -82,7 +83,7 @@ public sealed class CounterpartyService(
     {
         if (body.ValueKind != JsonValueKind.Object)
         {
-            throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Counterparty input must be a JSON object.");
+            throw new LineLabelProblemException(400, "validation_failed", "Validation failed", ApiMessages.InvalidRequestFormat);
         }
 
         if (!body.TryGetProperty("displayName", out var nameEl)
@@ -90,7 +91,7 @@ public sealed class CounterpartyService(
             || nameEl.GetString()?.Trim() is not { } displayName
             || displayName.Length is < 1 or > 100)
         {
-            throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "displayName must be 1 to 100 characters.");
+            throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Counterparty name must be between 1 and 100 characters.");
         }
 
         if (!body.TryGetProperty("kind", out var kindEl)
@@ -98,7 +99,7 @@ public sealed class CounterpartyService(
             || kindEl.GetString() is not { } kind
             || !CounterpartyKinds.All.Contains(kind))
         {
-            throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Valid counterparty kind is required.");
+            throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Please choose a valid counterparty kind.");
         }
 
         var ownAccountId = ParseOptionalPositiveInt(body, "ownAccountId");
@@ -160,7 +161,7 @@ public sealed class CounterpartyService(
     {
         if (body.ValueKind != JsonValueKind.Object)
         {
-            throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Patch body must be a JSON object.");
+            throw new LineLabelProblemException(400, "validation_failed", "Validation failed", ApiMessages.InvalidRequestFormat);
         }
 
         await using var db = await dbFactory.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
@@ -184,7 +185,7 @@ public sealed class CounterpartyService(
                 || nameEl.GetString()?.Trim() is not { } trimmed
                 || trimmed.Length is < 1 or > 100)
             {
-                throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "displayName must be 1 to 100 characters.");
+                throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Counterparty name must be between 1 and 100 characters.");
             }
 
             newDisplayName = trimmed;
@@ -197,7 +198,7 @@ public sealed class CounterpartyService(
                 || kindEl.GetString() is not { } parsedKind
                 || !CounterpartyKinds.All.Contains(parsedKind))
             {
-                throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Invalid counterparty kind.");
+                throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Please choose a valid counterparty kind.");
             }
 
             newKind = parsedKind;
@@ -228,7 +229,7 @@ public sealed class CounterpartyService(
         {
             if (archivedEl.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
             {
-                throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "archived must be boolean.");
+                throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Archived setting must be true or false.");
             }
 
             newArchivedAt = archivedEl.GetBoolean() ? (entity.ArchivedAt ?? now) : null;
@@ -789,13 +790,13 @@ public sealed class CounterpartyService(
 
             if (account is null || account.ArchivedAt is not null || account.Kind == AccountKinds.Clearing)
             {
-                throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Referenced ownAccountId does not exist or cannot be targeted.");
+                throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "The selected own account was not found, has been archived, or cannot be targeted.");
             }
         }
 
         if (kind == CounterpartyKinds.OwnAccount && ownAccountId is null)
         {
-            throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "own_account counterparties require ownAccountId.");
+            throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Select which of your own accounts this counterparty represents.");
         }
 
         CategoryEntity? category = null;
@@ -808,7 +809,7 @@ public sealed class CounterpartyService(
 
             if (category is null || category.ArchivedAt is not null)
             {
-                throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Referenced defaultCategoryId does not exist or is archived.");
+                throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "The selected default category was not found or has been archived.");
             }
         }
 
@@ -816,7 +817,7 @@ public sealed class CounterpartyService(
         {
             if (category is not null && category.Kind != CategoryKinds.Expense)
             {
-                throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Only expense categories may have a need/want defaultBucket.");
+                throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Only expense categories can have a Need or Want default bucket.");
             }
         }
 
@@ -836,7 +837,7 @@ public sealed class CounterpartyService(
                     400,
                     "validation_failed",
                     "Validation failed",
-                    $"defaultCategoryId kind '{category.Kind}' is incompatible with defaultEntryKind '{defaultEntryKind}'.");
+                    ApiMessages.DescribeDefaultCategoryMismatch(defaultEntryKind, category.Kind));
             }
         }
     }
@@ -853,7 +854,7 @@ public sealed class CounterpartyService(
 
         if (!cpExists)
         {
-            throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Referenced counterparty does not exist or is archived.");
+            throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "The selected counterparty was not found or has been archived.");
         }
 
         if (parsed.AccountId is int accId)
@@ -865,7 +866,7 @@ public sealed class CounterpartyService(
 
             if (!accExists)
             {
-                throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Referenced accountId does not exist or cannot be targeted.");
+                throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "The selected account was not found, has been archived, or cannot be targeted.");
             }
         }
     }
@@ -874,7 +875,7 @@ public sealed class CounterpartyService(
     {
         if (root.ValueKind != JsonValueKind.Object)
         {
-            throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Rule input must be a JSON object.");
+            throw new LineLabelProblemException(400, "validation_failed", "Validation failed", ApiMessages.InvalidRequestFormat);
         }
 
         if (!root.TryGetProperty("counterpartyId", out var cpEl)
@@ -882,7 +883,7 @@ public sealed class CounterpartyService(
             || !cpEl.TryGetInt32(out var counterpartyId)
             || counterpartyId <= 0)
         {
-            throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Valid counterpartyId is required.");
+            throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Please select a counterparty.");
         }
 
         if (!root.TryGetProperty("matchField", out var fieldEl)
@@ -890,7 +891,7 @@ public sealed class CounterpartyService(
             || fieldEl.GetString() is not { } matchField
             || !RuleMatchFields.All.Contains(matchField))
         {
-            throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Valid matchField is required.");
+            throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Please choose what field this rule should match on.");
         }
 
         if (!root.TryGetProperty("pattern", out var patEl)
@@ -898,7 +899,7 @@ public sealed class CounterpartyService(
             || CounterpartyRuleMatcher.NormalizeText(patEl.GetString()) is not { } pattern
             || pattern.Length is < 1 or > 100)
         {
-            throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "pattern must be 1 to 100 characters.");
+            throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Match pattern must be between 1 and 100 characters.");
         }
 
         var accountId = ParseOptionalPositiveInt(root, "accountId");
@@ -910,7 +911,7 @@ public sealed class CounterpartyService(
                 || dirEl.GetString() is not { } dir
                 || !LineDirections.All.Contains(dir))
             {
-                throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "direction must be 'D', 'C', or null.");
+                throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Direction must be Any, Debit (out), or Credit (in).");
             }
 
             direction = dir;
@@ -922,7 +923,7 @@ public sealed class CounterpartyService(
         {
             if (prioEl.ValueKind != JsonValueKind.Number || !prioEl.TryGetInt32(out priority))
             {
-                throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "priority must be an integer.");
+                throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Priority must be a whole number (for example, 100).");
             }
         }
 
@@ -937,7 +938,7 @@ public sealed class CounterpartyService(
         {
             if (required)
             {
-                throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "appliesFrom is required (null or YYYY-MM-DD).");
+                throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Choose either All past data or a start date (YYYY-MM-DD).");
             }
 
             return null;
@@ -955,7 +956,7 @@ public sealed class CounterpartyService(
             return date;
         }
 
-        throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "appliesFrom must be null or YYYY-MM-DD.");
+        throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Start date must be a valid date (YYYY-MM-DD) or All past data.");
     }
 
     private static Money? ParseOptionalPositiveMoney(JsonElement root, string name)
@@ -969,7 +970,7 @@ public sealed class CounterpartyService(
             || !Money.TryParse(el.GetString(), out var parsed)
             || !parsed.IsPositive)
         {
-            throw new LineLabelProblemException(400, "validation_failed", "Validation failed", $"{name} must be a positive decimal string or null.");
+            throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Exact amount must be greater than zero (for example, 499.00), or leave it blank.");
         }
 
         return parsed;
@@ -984,7 +985,14 @@ public sealed class CounterpartyService(
 
         if (el.ValueKind != JsonValueKind.Number || !el.TryGetInt32(out var value) || value <= 0)
         {
-            throw new LineLabelProblemException(400, "validation_failed", "Validation failed", $"{name} must be a positive integer or null.");
+            var friendlyTarget = name switch
+            {
+                "ownAccountId" => "own account",
+                "defaultCategoryId" => "default category",
+                "accountId" => "account",
+                _ => name,
+            };
+            throw new LineLabelProblemException(400, "validation_failed", "Validation failed", $"Please choose a valid {friendlyTarget} or leave it empty.");
         }
 
         return value;
@@ -1001,7 +1009,7 @@ public sealed class CounterpartyService(
             || el.GetString() is not { } bucket
             || !Buckets.All.Contains(bucket))
         {
-            throw new LineLabelProblemException(400, "validation_failed", "Validation failed", $"{name} must be need, want, none, or null.");
+            throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Default bucket must be Need, Want, or Category default.");
         }
 
         return bucket;
@@ -1018,7 +1026,7 @@ public sealed class CounterpartyService(
             || el.GetString() is not { } kind
             || !AllowedDefaultEntryKinds.Contains(kind))
         {
-            throw new LineLabelProblemException(400, "validation_failed", "Validation failed", $"{name} must be spend, income, transfer, card_payment, investment, refund, or null.");
+            throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Default entry kind must be Spend, Income, Refund, Transfer, Card payment, or Investment.");
         }
 
         return kind;

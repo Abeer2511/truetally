@@ -1364,6 +1364,11 @@ components:
             properties:
               name: { type: string, description: 'e.g. running_balance, opening_closing' }
               passed: { type: boolean }
+        roundingAdjustments:
+          type: array
+          description: Tiny bank rounding discrepancies (up to 0.05) tolerated during parse and auto-posted on commit.
+          items:
+            $ref: '#/components/schemas/RoundingAdjustment'
         overlapsClosedMonth:
           type: [string, 'null']
           description: YearMonth that would be marked changed_after_close (D-081)
@@ -1386,6 +1391,16 @@ components:
               closingBalance: { $ref: '#/components/schemas/Money' }
               totalLines: { type: integer }
               committed: { type: boolean }
+    RoundingAdjustment:
+      type: object
+      required: [check, location, postingDate, expectedBalance, foundBalance, accountDelta]
+      properties:
+        check: { type: string, description: 'e.g. running_balance, opening_closing' }
+        location: { type: string, description: 'e.g. page 8, row 1' }
+        postingDate: { type: string, format: date }
+        expectedBalance: { $ref: '#/components/schemas/Money' }
+        foundBalance: { $ref: '#/components/schemas/Money' }
+        accountDelta: { $ref: '#/components/schemas/Money', description: 'Signed ledger adjustment posted on commit so the account balance matches the statement.' }
     PreviewLine:
       type: object
       required: [postingDate, amount, direction, reference, description, page, rowOnPage]

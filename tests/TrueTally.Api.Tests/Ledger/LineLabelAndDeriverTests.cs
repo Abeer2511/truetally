@@ -179,6 +179,105 @@ public sealed class LineLabelAndDeriverTests
         LogScan.AssertClean(harness.LogSink, ["Organic greens", "FRESH", "CAFE"]);
     }
 
+    [Fact]
+    public async Task Validation_errors_return_plain_english_guidance_without_technical_jargon()
+    {
+        await using var dbOwner = new TemporaryLocalDbDatabase();
+        await dbOwner.InitializeAsync();
+
+        var clock = new FakeTimeProvider(new DateTimeOffset(2026, 12, 9, 10, 0, 0, TimeSpan.Zero));
+        await using var harness = await ApiTestHostHarness.StartAsync(
+            connectionString: dbOwner.ConnectionString,
+            timeProvider: clock);
+        await harness.UnlockAsync();
+
+        var accountId = await CreateAccountAsync(harness.Client, "Axis Savings", AccountKinds.Savings, Institutions.Axis, "3811");
+
+        var pdfBytes = DocumentEndpointsTests.BuildSyntheticSbiPdf(
+            maskedAccount: "XXXXXXX3811",
+            opening: 5000.00m,
+            rows:
+            [
+                ("01-11-26", "UPI/DR/100000000001/FRESH/SBIN/fresh@oksbi/Veg", "-", 0m, 400.00m, 4600.00m),
+                ("03-11-26", "CREDIT INTEREST", "-", 250.00m, 0m, 4850.00m),
+            ],
+            closingDate: "30-11-26",
+            closing: 4850.00m);
+
+        await UploadParseAndCommitAsync(harness, pdfBytes, "axis-nov.pdf", accountId);
+
+        var linesResponse = await harness.Client.GetFromJsonAsync<PagedResultDto<LineDto>>($"/api/lines?accountId={accountId}");
+        linesResponse.ShouldNotBeNull();
+        var creditLine = linesResponse.Items.Single(l => l.Direction == LineDirections.Credit);
+        var debitLine = linesResponse.Items.Single(l => l.Direction == LineDirections.Debit);
+
+        // Credit line marked as Spend (expense category) -> plain English message, no 'direction C' jargon.
+        var creditAsSpend = await harness.Client.PutAsJsonAsync(
+            $"/api/lines/{accountId}/{creditLine.LineKey}/label",
+            new { entryKind = "spend", categoryId = 21 });
+        creditAsSpend.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+        using (var doc = JsonDocument.Parse(await creditAsSpend.Content.ReadAsStringAsync()))
+        {
+            doc.RootElement.GetProperty("code").GetString().ShouldBe("validation_failed");
+            var detail = doc.RootElement.GetProperty("detail").GetString()!;
+            detail.ShouldContain("Money coming in (credit) cannot be labelled as Spend");
+            detail.ShouldNotContain("direction 'C'");
+        }
+
+        // Debit line marked as Income -> plain English message.
+        var debitAsIncome = await harness.Client.PutAsJsonAsync(
+            $"/api/lines/{accountId}/{debitLine.LineKey}/label",
+            new { entryKind = "income", categoryId = 4 });
+        debitAsIncome.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+        using (var doc = JsonDocument.Parse(await debitAsIncome.Content.ReadAsStringAsync()))
+        {
+            var detail = doc.RootElement.GetProperty("detail").GetString()!;
+            detail.ShouldContain("Money going out (debit) cannot be labelled as Income");
+            detail.ShouldNotContain("direction 'D'");
+        }
+
+        // Manual entry with reversed signs -> plain English guidance instead of EntryBuilder jargon.
+        var badSignManual = await harness.Client.PostAsJsonAsync(
+            "/api/entries",
+            new
+            {
+                entryDate = "2026-11-15",
+                kind = "income",
+                description = "Wrong sign",
+                postings = new object[]
+                {
+                    new { accountId, amount = "-100.00" },
+                    new { categoryId = 4, amount = "100.00" },
+                },
+            });
+        badSignManual.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+        using (var doc = JsonDocument.Parse(await badSignManual.Content.ReadAsStringAsync()))
+        {
+            var detail = doc.RootElement.GetProperty("detail").GetString()!;
+            detail.ShouldContain("money coming in");
+        }
+
+        // Counterparty default category mismatch -> plain English.
+        var badCp = await harness.Client.PostAsJsonAsync(
+            "/api/counterparties",
+            new
+            {
+                displayName = "Test Merchant",
+                kind = "merchant",
+                defaultEntryKind = "spend",
+                defaultCategoryId = 4, // Income category
+            });
+        badCp.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+        using (var doc = JsonDocument.Parse(await badCp.Content.ReadAsStringAsync()))
+        {
+            var detail = doc.RootElement.GetProperty("detail").GetString()!;
+            detail.ShouldContain("Spend rules need an expense or tax default category");
+            detail.ShouldNotContain("defaultCategoryId");
+        }
+
+        LogScan.AssertClean(harness.LogSink, ["FRESH"]);
+    }
+
     private static async Task<int> CreateAccountAsync(
         HttpClient client,
         string name,

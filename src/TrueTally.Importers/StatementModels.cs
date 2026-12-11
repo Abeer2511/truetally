@@ -29,6 +29,15 @@ public sealed record ParsedStatementLine(
     short Page,
     short RowOnPage);
 
+public sealed record StatementRoundingAdjustment(
+    string Check,
+    string Location,
+    DateOnly PostingDate,
+    int? LineIndex,
+    Money ExpectedBalance,
+    Money FoundBalance,
+    Money AccountDelta);
+
 public sealed record ParsedStatementSection(
     int SectionIndex,
     string AccountType,
@@ -40,7 +49,8 @@ public sealed record ParsedStatementSection(
     Money OpeningBalance,
     Money ClosingBalance,
     bool HasTransactionTable,
-    IReadOnlyList<ParsedStatementLine> Lines)
+    IReadOnlyList<ParsedStatementLine> Lines,
+    IReadOnlyList<StatementRoundingAdjustment> RoundingAdjustments)
 {
     public Money SignedOpeningBalance => IsLiabilityAccount ? -OpeningBalance : OpeningBalance;
 

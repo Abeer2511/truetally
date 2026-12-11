@@ -360,26 +360,32 @@ public sealed class LedgerTriggerTests(LocalDbDatabaseFixture fixture)
                 db.StatementLines.Add(line);
                 await db.SaveChangesAsync();
 
-                var entry = new EntryEntity
-                {
-                    EntryDate = SampleDate,
-                    Kind = EntryKinds.Spend,
-                    Origin = EntryOrigins.Derived,
-                    Description = "Synthetic entry",
-                    StatementLineId = line.Id,
-                    Posted = false,
-                };
-                db.Entries.Add(entry);
-                await db.SaveChangesAsync();
+                await db.Database.ExecuteSqlRawAsync("""
+                    INSERT INTO [tt].[entries]
+                        ([entry_date], [kind], [origin], [description], [statement_line_id], [posted])
+                    VALUES
+                        ({0}, {1}, {2}, {3}, {4}, 0);
+                    """,
+                    SampleDate,
+                    EntryKinds.Spend,
+                    EntryOrigins.Derived,
+                    "Synthetic entry",
+                    line.Id);
+
+                var entryId = await db.Entries
+                    .OrderByDescending(e => e.Id)
+                    .Select(e => e.Id)
+                    .FirstAsync();
 
                 db.Postings.AddRange(
-                    new PostingEntity { EntryId = entry.Id, AccountId = account.Id, Amount = -1234.50m },
-                    new PostingEntity { EntryId = entry.Id, CategoryId = 11, Amount = 1234.50m });
+                    new PostingEntity { EntryId = entryId, AccountId = account.Id, Amount = -1234.50m },
+                    new PostingEntity { EntryId = entryId, CategoryId = 11, Amount = 1234.50m });
                 await db.SaveChangesAsync();
 
-                entry.Posted = true;
-                entry.PostedAt = SampleNow;
-                await db.SaveChangesAsync();
+                await db.Database.ExecuteSqlRawAsync(
+                    "UPDATE [tt].[entries] SET [posted] = 1, [posted_at] = {0} WHERE [id] = {1};",
+                    SampleNow,
+                    entryId);
             }
 
             // Capture counts and totals before trigger migration

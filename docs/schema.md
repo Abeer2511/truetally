@@ -109,6 +109,7 @@ Staging sections produced by `parse_document` before commit.
 | period_end | date not null | |
 | opening_balance | decimal(18,2) not null | |
 | closing_balance | decimal(18,2) not null | |
+| rounding_adjustments_json | nvarchar(4000) null | JSON array of tiny bank rounding jumps tolerated during parse |
 
 Unique: (`document_id`, `section_index`).
 
@@ -207,8 +208,9 @@ Ledger events (D-051).
 | origin | varchar(8) not null | `derived` (from a statement line or document, replaceable as a whole, D-055) or `manual` |
 | description | nvarchar(200) not null | shown on screen |
 | statement_line_id | bigint null FK statement_lines | for entries derived from one line; unique when not null |
-| document_id | int null FK source_documents | for compound entries from a document (payslip) |
+| document_id | int null FK source_documents | for compound entries from a document (payslip, statement rounding adjustment) |
 | reverses_entry_id | bigint null FK entries | manual corrections |
+| rounding_key | varchar(128) null | deterministic idempotency key for auto-posted statement rounding adjustments; unique when not null |
 | posted | bit not null default 0 | see trigger |
 | posted_at | datetimeoffset(3) null | |
 

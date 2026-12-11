@@ -286,6 +286,161 @@ public sealed class SbiStatementParserTests
         parsed.Sections[0].Lines[1].RunningBalance.ShouldBe(Money.FromDecimal(3750.00m));
         parsed.Sections[0].Lines[2].RunningBalance.ShouldBe(Money.FromDecimal(3800.00m));
         parsed.Sections[0].ClosingBalance.ShouldBe(Money.FromDecimal(3800.00m));
+        parsed.Sections[0].RoundingAdjustments.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void Tolerates_small_bank_rounding_jump_up_to_five_paise_and_continues_from_printed_balance()
+    {
+        var bytes = BuildSingleSectionPdf(
+            accountType: "SAVING ACCOUNT",
+            maskedAccount: "XXXXXXX5951",
+            opening: "8,779.61",
+            rows:
+            [
+                ("01-04-26", "DIRECT DR", "-", "0", "6,000.00", "2,779.62"),
+                ("15-04-26", "INTEREST CREDIT", "-", "100.00", "0", "2,879.62"),
+            ],
+            closingDate: "30-04-26",
+            closing: "2,879.62");
+
+        var doc = PdfWordReader.Read(bytes);
+        var parsed = SbiStatementParser.Parse(doc);
+
+        parsed.Sections.Count.ShouldBe(1);
+        var section = parsed.Sections[0];
+        section.Lines.Count.ShouldBe(2);
+        section.RoundingAdjustments.Count.ShouldBe(1);
+        var adj = section.RoundingAdjustments[0];
+        adj.Check.ShouldBe("running_balance");
+        adj.Location.ShouldBe("page 1, row 1");
+        adj.PostingDate.ShouldBe(new DateOnly(2026, 4, 1));
+        adj.LineIndex.ShouldBe(0);
+        adj.ExpectedBalance.ShouldBe(Money.FromDecimal(2779.61m));
+        adj.FoundBalance.ShouldBe(Money.FromDecimal(2779.62m));
+        adj.AccountDelta.ShouldBe(Money.FromDecimal(0.01m));
+    }
+
+    [Fact]
+    public void Records_negative_account_delta_when_liability_balance_rounds_up()
+    {
+        var bytes = BuildSingleSectionPdf(
+            accountType: "DL/TL ACCOUNT",
+            maskedAccount: "XXXXXXX8411",
+            opening: "10,000.00",
+            rows:
+            [
+                ("05-04-26", "REPAYMENT", "-", "1,000.00", "0", "9,000.01"),
+            ],
+            closingDate: "30-04-26",
+            closing: "9,000.01");
+
+        var doc = PdfWordReader.Read(bytes);
+        var parsed = SbiStatementParser.Parse(doc);
+
+        var section = parsed.Sections[0];
+        section.IsLiabilityAccount.ShouldBeTrue();
+        section.RoundingAdjustments.Count.ShouldBe(1);
+        section.RoundingAdjustments[0].AccountDelta.ShouldBe(Money.FromDecimal(-0.01m));
+    }
+
+    [Fact]
+    public void Tolerates_opening_closing_rounding_up_to_five_paise()
+    {
+        var bytes = BuildSingleSectionPdf(
+            accountType: "SAVING ACCOUNT",
+            maskedAccount: "XXXXXXX5951",
+            opening: "5,000.00",
+            rows:
+            [
+                ("10-04-26", "DIRECT DR", "-", "0", "1,000.00", "4,000.00"),
+            ],
+            closingDate: "30-04-26",
+            closing: "3,999.95");
+
+        var doc = PdfWordReader.Read(bytes);
+        var parsed = SbiStatementParser.Parse(doc);
+
+        var section = parsed.Sections[0];
+        section.RoundingAdjustments.Count.ShouldBe(1);
+        var adj = section.RoundingAdjustments[0];
+        adj.Check.ShouldBe("opening_closing");
+        adj.LineIndex.ShouldBeNull();
+        adj.AccountDelta.ShouldBe(Money.FromDecimal(-0.05m));
+    }
+
+    [Fact]
+    public void Rejects_balance_difference_exceeding_five_paise()
+    {
+        var bytes = BuildSingleSectionPdf(
+            accountType: "SAVING ACCOUNT",
+            maskedAccount: "XXXXXXX5951",
+            opening: "8,779.61",
+            rows:
+            [
+                ("01-04-26", "DIRECT DR", "-", "0", "6,000.00", "2,779.67"),
+            ],
+            closingDate: "30-04-26",
+            closing: "2,779.67");
+
+        var doc = PdfWordReader.Read(bytes);
+        var ex = Should.Throw<StatementParseException>(() => SbiStatementParser.Parse(doc));
+        ex.Code.ShouldBe("balance_check_failed");
+        ex.Check.ShouldBe("running_balance");
+        ex.Expected.ShouldBe("2779.61");
+        ex.Found.ShouldBe("2779.67");
+    }
+
+    [Fact]
+    public void Rejects_tiny_rounding_jump_if_subsequent_row_fails_arithmetic()
+    {
+        var bytes = BuildSingleSectionPdf(
+            accountType: "SAVING ACCOUNT",
+            maskedAccount: "XXXXXXX5951",
+            opening: "8,779.61",
+            rows:
+            [
+                ("01-04-26", "DIRECT DR", "-", "0", "6,000.00", "2,779.62"),
+                ("02-04-26", "DIRECT DR", "-", "0", "100.00", "2,669.62"),
+            ],
+            closingDate: "30-04-26",
+            closing: "2,669.62");
+
+        var doc = PdfWordReader.Read(bytes);
+        var ex = Should.Throw<StatementParseException>(() => SbiStatementParser.Parse(doc));
+        ex.Code.ShouldBe("balance_check_failed");
+        ex.Check.ShouldBe("running_balance");
+        ex.Location.ShouldBe("page 1, row 2");
+    }
+
+    private static byte[] BuildSingleSectionPdf(
+        string accountType,
+        string maskedAccount,
+        string opening,
+        IReadOnlyList<(string Date, string Narration, string RefNo, string Credit, string Debit, string Balance)> rows,
+        string closingDate,
+        string closing)
+    {
+        using var builder = new PdfDocumentBuilder();
+        var font = builder.AddStandard14Font(Standard14Font.Helvetica);
+        var p1 = builder.AddPage(PageSize.A4);
+
+        p1.AddText("TRANSACTION DETAILS", 10, new PdfPoint(10, 760), font);
+        p1.AddText(accountType, 10, new PdfPoint(15, 745), font);
+        p1.AddText(maskedAccount, 10, new PdfPoint(15, 730), font);
+        AddRow(p1, font, 700, "Date", "Transaction Reference", "Ref.No./Chq.No.", "Credit", "Debit", "Balance");
+        var openDate = rows.Count > 0 ? rows[0].Date : closingDate;
+        p1.AddText($"Your Opening Balance on {openDate}: {opening}", 8, new PdfPoint(12, 685), font);
+
+        var y = 665.0;
+        foreach (var row in rows)
+        {
+            AddRow(p1, font, y, row.Date, row.Narration, row.RefNo, row.Credit, row.Debit, row.Balance);
+            y -= 20.0;
+        }
+
+        p1.AddText($"Your Closing Balance on {closingDate}: {closing}", 8, new PdfPoint(12, y - 5), font);
+        return builder.Build();
     }
 
     private static void AddRow(

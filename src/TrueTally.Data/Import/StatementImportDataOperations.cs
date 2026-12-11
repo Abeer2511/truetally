@@ -121,6 +121,7 @@ public static class StatementImportDataOperations
             StatementLineId = built.StatementLineId,
             DocumentId = built.DocumentId,
             ReversesEntryId = built.ReversesEntryId,
+            RoundingKey = built.RoundingKey,
             Posted = false,
             CreatedAt = now,
             UpdatedAt = now,

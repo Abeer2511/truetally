@@ -59,7 +59,8 @@ public sealed record BuiltEntry(
     long? StatementLineId,
     int? DocumentId,
     long? ReversesEntryId,
-    IReadOnlyList<BuiltPosting> Postings);
+    IReadOnlyList<BuiltPosting> Postings,
+    string? RoundingKey = null);
 
 /// <summary>
 /// Builds ledger entries while enforcing D-051, D-052, and schema.md posting combination invariants.
@@ -75,6 +76,7 @@ public sealed class EntryBuilder
     private long? _statementLineId;
     private int? _documentId;
     private long? _reversesEntryId;
+    private string? _roundingKey;
 
     private EntryBuilder(DateOnly entryDate, string kind, string origin, string description)
     {
@@ -134,6 +136,17 @@ public sealed class EntryBuilder
         }
 
         _reversesEntryId = entryId;
+        return this;
+    }
+
+    public EntryBuilder WithRoundingKey(string roundingKey)
+    {
+        if (string.IsNullOrWhiteSpace(roundingKey) || roundingKey.Length > 128)
+        {
+            throw new ArgumentException("Rounding key must be 1 to 128 characters.", nameof(roundingKey));
+        }
+
+        _roundingKey = roundingKey;
         return this;
     }
 
@@ -221,7 +234,8 @@ public sealed class EntryBuilder
             _statementLineId,
             _documentId,
             _reversesEntryId,
-            _postings.AsReadOnly());
+            _postings.AsReadOnly(),
+            _roundingKey);
     }
 
     private static void ValidateCommonPostingFields(Money amount, string? bucketOverride, string? memo)

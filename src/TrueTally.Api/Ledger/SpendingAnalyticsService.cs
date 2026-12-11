@@ -86,7 +86,7 @@ public sealed partial class SpendingAnalyticsService(IDbContextFactory<TrueTally
     {
         if (string.IsNullOrWhiteSpace(monthsCsv))
         {
-            throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "'months' query parameter is required.");
+            throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Select at least one month.");
         }
 
         var parsedMonths = new SortedSet<(int Year, int Month)>();
@@ -97,7 +97,7 @@ public sealed partial class SpendingAnalyticsService(IDbContextFactory<TrueTally
 
         if (parsedMonths.Count == 0 || parsedMonths.Count > MaxTrendMonths)
         {
-            throw new LineLabelProblemException(400, "validation_failed", "Validation failed", $"'months' must contain between 1 and {MaxTrendMonths} YYYY-MM values.");
+            throw new LineLabelProblemException(400, "validation_failed", "Validation failed", $"Select between 1 and {MaxTrendMonths} months.");
         }
 
         var ordered = parsedMonths.ToList();
@@ -202,12 +202,12 @@ public sealed partial class SpendingAnalyticsService(IDbContextFactory<TrueTally
         var totalMonths = ((toYear - fromYear) * 12) + (toM - fromM) + 1;
         if (totalMonths < 1)
         {
-            throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "'from' month must be on or before 'to' month.");
+            throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Start month must be on or before end month.");
         }
 
         if (totalMonths > MaxTrendMonths)
         {
-            throw new LineLabelProblemException(400, "validation_failed", "Validation failed", $"Trend range cannot exceed {MaxTrendMonths} months.");
+            throw new LineLabelProblemException(400, "validation_failed", "Validation failed", $"Trend range cannot be longer than {MaxTrendMonths} months.");
         }
 
         var monthly = await ComputeMonthsAsync(fromYear, fromM, toYear, toM, cancellationToken).ConfigureAwait(false);
@@ -531,7 +531,14 @@ public sealed partial class SpendingAnalyticsService(IDbContextFactory<TrueTally
     {
         if (string.IsNullOrWhiteSpace(value) || !YearMonthRegex().IsMatch(value))
         {
-            throw new LineLabelProblemException(400, "validation_failed", "Validation failed", $"'{paramName}' must use YYYY-MM format.");
+            var label = paramName switch
+            {
+                "from" => "Start month",
+                "to" => "End month",
+                "months" => "Selected month",
+                _ => "Month",
+            };
+            throw new LineLabelProblemException(400, "validation_failed", "Validation failed", $"{label} must be a valid month (YYYY-MM).");
         }
 
         var year = int.Parse(value.AsSpan(0, 4), CultureInfo.InvariantCulture);

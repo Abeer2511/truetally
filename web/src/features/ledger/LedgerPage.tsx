@@ -2,7 +2,6 @@ import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertCircle, CheckCircle2, Plus, RotateCcw, Trash2 } from "lucide-react";
 import {
-  ApiError,
   createManualEntry,
   fetchAccounts,
   fetchCategories,
@@ -14,6 +13,7 @@ import {
   type ManualEntryInput,
 } from "@/api/client";
 import { formatDateOnly } from "@/lib/dates";
+import { toDisplayErrorMessage } from "@/lib/errors";
 import { useLedgerFilters } from "@/app/LedgerFilterContext";
 import {
   formatInr,
@@ -212,7 +212,7 @@ export function LedgerPage() {
       void queryClient.invalidateQueries({ queryKey: ["months"] });
     },
     onError: (err) => {
-      setActionError(err instanceof ApiError ? err.message : "Could not create manual entry.");
+      setActionError(toDisplayErrorMessage(err, "Could not create manual entry."));
     },
   });
 

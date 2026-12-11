@@ -3,6 +3,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 using Microsoft.EntityFrameworkCore;
+using TrueTally.Api.Http;
 using TrueTally.Core;
 using TrueTally.Data;
 using TrueTally.Data.Entities;
@@ -409,7 +410,7 @@ public sealed partial class MonthCoverageService(
 
         if (body.ValueKind != JsonValueKind.Object)
         {
-            throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Exemption input must be a JSON object.");
+            throw new LineLabelProblemException(400, "validation_failed", "Validation failed", ApiMessages.InvalidRequestFormat);
         }
 
         if (!body.TryGetProperty("accountId", out var accEl)
@@ -417,7 +418,7 @@ public sealed partial class MonthCoverageService(
             || !accEl.TryGetInt32(out var accountId)
             || accountId <= 0)
         {
-            throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Valid accountId is required.");
+            throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Please select a valid account.");
         }
 
         string? reason = null;
@@ -425,13 +426,13 @@ public sealed partial class MonthCoverageService(
         {
             if (reasonEl.ValueKind != JsonValueKind.String)
             {
-                throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "reason must be a string.");
+                throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Exemption reason must be text.");
             }
 
             reason = reasonEl.GetString()?.Trim();
             if (reason is { Length: > 100 })
             {
-                throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "reason cannot exceed 100 characters.");
+                throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Exemption reason cannot be longer than 100 characters.");
             }
         }
 
@@ -443,7 +444,7 @@ public sealed partial class MonthCoverageService(
 
         if (account is null || account.ArchivedAt is not null || account.Kind == AccountKinds.Clearing)
         {
-            throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Referenced account does not exist or cannot be exempted.");
+            throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "The selected account was not found, has been archived, or cannot be exempted.");
         }
 
         var existing = await db.CoverageExemptions
@@ -527,7 +528,7 @@ public sealed partial class MonthCoverageService(
     {
         if (string.IsNullOrWhiteSpace(value) || !YearMonthRegex().IsMatch(value))
         {
-            throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "yearMonth must use YYYY-MM format.");
+            throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Please choose a valid month (YYYY-MM).");
         }
 
         var year = int.Parse(value.AsSpan(0, 4), CultureInfo.InvariantCulture);

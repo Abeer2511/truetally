@@ -22,24 +22,24 @@ public static class EntryEndpoints
         {
             if (accountId is <= 0 || categoryId is <= 0)
             {
-                return TrueTallyProblem.Result(StatusCodes.Status400BadRequest, "validation_failed", "Validation failed", "accountId and categoryId must be positive.");
+                return ApiMessages.ValidationProblem("Please select a valid account and category filter.");
             }
 
             if (kind is not null && !EntryKinds.All.Contains(kind))
             {
-                return TrueTallyProblem.Result(StatusCodes.Status400BadRequest, "validation_failed", "Validation failed", "Invalid entry kind.");
+                return ApiMessages.ValidationProblem("Please select a valid entry kind filter.");
             }
 
             if (!LineEndpoints.TryParseOptionalDate(from, out var fromDate)
                 || !LineEndpoints.TryParseOptionalDate(to, out var toDate))
             {
-                return TrueTallyProblem.Result(StatusCodes.Status400BadRequest, "validation_failed", "Validation failed", "from and to must be yyyy-MM-dd.");
+                return ApiMessages.ValidationProblem("Filter dates must be valid dates (YYYY-MM-DD).");
             }
 
             var effectiveLimit = limit ?? 100;
             if (effectiveLimit is < 1 or > 500)
             {
-                return TrueTallyProblem.Result(StatusCodes.Status400BadRequest, "validation_failed", "Validation failed", "limit must be between 1 and 500.");
+                return ApiMessages.ValidationProblem("Page size must be between 1 and 500.");
             }
 
             try
@@ -68,7 +68,7 @@ public static class EntryEndpoints
             }
             catch (JsonException)
             {
-                return TrueTallyProblem.Result(StatusCodes.Status400BadRequest, "validation_failed", "Validation failed", "Request body must be valid JSON.");
+                return ApiMessages.ValidationProblem(ApiMessages.InvalidRequestFormat);
             }
 
             using (json)
@@ -93,7 +93,7 @@ public static class EntryEndpoints
         {
             if (entryId <= 0)
             {
-                return TrueTallyProblem.Result(StatusCodes.Status400BadRequest, "validation_failed", "Validation failed", "entryId must be positive.");
+                return ApiMessages.ValidationProblem("Invalid entry selection.");
             }
 
             var entry = await service.GetEntryAsync(entryId, cancellationToken).ConfigureAwait(false);

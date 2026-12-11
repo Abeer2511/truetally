@@ -29,7 +29,7 @@ public static class CounterpartyEndpoints
             }
             catch (JsonException)
             {
-                return TrueTallyProblem.Result(StatusCodes.Status400BadRequest, "validation_failed", "Validation failed", "Request body must be valid JSON.");
+                return ApiMessages.ValidationProblem(ApiMessages.InvalidRequestFormat);
             }
 
             using (json)
@@ -55,7 +55,7 @@ public static class CounterpartyEndpoints
         {
             if (counterpartyId <= 0)
             {
-                return TrueTallyProblem.Result(StatusCodes.Status400BadRequest, "validation_failed", "Validation failed", "counterpartyId must be positive.");
+                return ApiMessages.ValidationProblem("Please select a valid counterparty.");
             }
 
             JsonDocument json;
@@ -66,7 +66,7 @@ public static class CounterpartyEndpoints
             }
             catch (JsonException)
             {
-                return TrueTallyProblem.Result(StatusCodes.Status400BadRequest, "validation_failed", "Validation failed", "Request body must be valid JSON.");
+                return ApiMessages.ValidationProblem(ApiMessages.InvalidRequestFormat);
             }
 
             using (json)
@@ -91,7 +91,7 @@ public static class CounterpartyEndpoints
         {
             if (counterpartyId is <= 0)
             {
-                return TrueTallyProblem.Result(StatusCodes.Status400BadRequest, "validation_failed", "Validation failed", "counterpartyId must be positive.");
+                return ApiMessages.ValidationProblem("Please select a valid counterparty.");
             }
 
             var rules = await service.ListRulesAsync(counterpartyId, cancellationToken).ConfigureAwait(false);
@@ -111,7 +111,7 @@ public static class CounterpartyEndpoints
             }
             catch (JsonException)
             {
-                return TrueTallyProblem.Result(StatusCodes.Status400BadRequest, "validation_failed", "Validation failed", "Request body must be valid JSON.");
+                return ApiMessages.ValidationProblem(ApiMessages.InvalidRequestFormat);
             }
 
             using (json)
@@ -142,7 +142,7 @@ public static class CounterpartyEndpoints
             }
             catch (JsonException)
             {
-                return TrueTallyProblem.Result(StatusCodes.Status400BadRequest, "validation_failed", "Validation failed", "Request body must be valid JSON.");
+                return ApiMessages.ValidationProblem(ApiMessages.InvalidRequestFormat);
             }
 
             using (json)
@@ -168,7 +168,7 @@ public static class CounterpartyEndpoints
         {
             if (ruleId <= 0)
             {
-                return TrueTallyProblem.Result(StatusCodes.Status400BadRequest, "validation_failed", "Validation failed", "ruleId must be positive.");
+                return ApiMessages.ValidationProblem("Please select a valid rule.");
             }
 
             JsonDocument json;
@@ -179,7 +179,7 @@ public static class CounterpartyEndpoints
             }
             catch (JsonException)
             {
-                return TrueTallyProblem.Result(StatusCodes.Status400BadRequest, "validation_failed", "Validation failed", "Request body must be valid JSON.");
+                return ApiMessages.ValidationProblem(ApiMessages.InvalidRequestFormat);
             }
 
             using (json)
@@ -204,7 +204,7 @@ public static class CounterpartyEndpoints
         {
             if (ruleId <= 0)
             {
-                return TrueTallyProblem.Result(StatusCodes.Status400BadRequest, "validation_failed", "Validation failed", "ruleId must be positive.");
+                return ApiMessages.ValidationProblem("Please select a valid rule.");
             }
 
             try

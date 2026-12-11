@@ -18,6 +18,7 @@ import {
   type ResetImportsResult,
 } from "@/api/client";
 import { formatBytes, formatTimestamp } from "@/lib/dates";
+import { describeDocumentError, toDisplayErrorMessage } from "@/lib/errors";
 import { downloadJsonFile } from "@/lib/download";
 import { Button } from "@/ui/button";
 import { StatusBadge, type StatusTone } from "@/ui/status-badge";
@@ -39,13 +40,7 @@ const STATUS_LABELS: Record<HealthComponent["status"], string> = {
 };
 
 function getErrorText(error: unknown): string {
-  if (error instanceof ApiError) {
-    return error.message;
-  }
-  if (error instanceof Error) {
-    return error.message;
-  }
-  return "Request failed.";
+  return toDisplayErrorMessage(error, "Could not complete the request. Please try again.");
 }
 
 function getResetErrorText(error: unknown): string {
@@ -56,7 +51,6 @@ function getResetErrorText(error: unknown): string {
     if (error.code === "too_many_attempts") {
       return "Too many wrong passphrases. Wait 5 minutes before trying again.";
     }
-    return error.message;
   }
   return getErrorText(error);
 }
@@ -560,6 +554,11 @@ export function HealthPage() {
                         {job.errorDetail ? (
                           <div className="mt-0.5 text-secondary-foreground tabular-nums">
                             {job.errorDetail}
+                          </div>
+                        ) : null}
+                        {job.status === "failed" && describeDocumentError(job.errorCode) ? (
+                          <div className="mt-0.5 text-secondary-foreground">
+                            {describeDocumentError(job.errorCode)}
                           </div>
                         ) : null}
                         {lastUpdate ? (

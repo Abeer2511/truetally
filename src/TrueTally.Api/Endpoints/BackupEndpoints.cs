@@ -65,11 +65,7 @@ public static class BackupEndpoints
             }
             catch (JsonException)
             {
-                return TrueTallyProblem.Result(
-                    StatusCodes.Status400BadRequest,
-                    "validation_failed",
-                    "Validation failed",
-                    "Request body must be valid JSON.");
+                return ApiMessages.ValidationProblem(ApiMessages.InvalidRequestFormat);
             }
 
             bool copiedToExternal;
@@ -80,11 +76,7 @@ public static class BackupEndpoints
                     || !root.TryGetProperty("copiedToExternal", out var copiedEl)
                     || copiedEl.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
                 {
-                    return TrueTallyProblem.Result(
-                        StatusCodes.Status400BadRequest,
-                        "validation_failed",
-                        "Validation failed",
-                        "copiedToExternal must be a boolean.");
+                    return ApiMessages.ValidationProblem("External drive confirmation must be true or false.");
                 }
 
                 copiedToExternal = copiedEl.GetBoolean();

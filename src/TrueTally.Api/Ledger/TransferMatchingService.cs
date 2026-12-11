@@ -4,6 +4,7 @@ using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 using Microsoft.EntityFrameworkCore;
 using TrueTally.Api.Endpoints;
+using TrueTally.Api.Http;
 using TrueTally.Core;
 using TrueTally.Data;
 using TrueTally.Data.Entities;
@@ -62,7 +63,7 @@ public sealed partial class TransferMatchingService(
     {
         if (body.ValueKind != JsonValueKind.Object)
         {
-            throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Transfer link input must be a JSON object.");
+            throw new LineLabelProblemException(400, "validation_failed", "Validation failed", ApiMessages.InvalidRequestFormat);
         }
 
         if (!body.TryGetProperty("kind", out var kindEl)
@@ -70,7 +71,7 @@ public sealed partial class TransferMatchingService(
             || kindEl.GetString() is not { } kind
             || !TransferKinds.All.Contains(kind))
         {
-            throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Valid transfer kind is required.");
+            throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Please choose a valid transfer or loan type.");
         }
 
         var (fromAccountId, fromLineKey) = ParseLineRef(body, "from");
@@ -78,7 +79,7 @@ public sealed partial class TransferMatchingService(
 
         if (fromAccountId == toAccountId && string.Equals(fromLineKey, toLineKey, StringComparison.Ordinal))
         {
-            throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "from and to must reference two distinct lines.");
+            throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Please choose two different transactions to pair (an outflow and an inflow).");
         }
 
         Money? requestedMatchedAmount = null;
@@ -88,7 +89,7 @@ public sealed partial class TransferMatchingService(
                 || !Money.TryParse(amtEl.GetString(), out var parsedAmt)
                 || !parsedAmt.IsPositive)
             {
-                throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "matchedAmount must be a positive decimal string or null.");
+                throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Matched amount must be greater than zero (for example, 500.00), or leave it blank to match the full amount.");
             }
 
             requestedMatchedAmount = parsedAmt;
@@ -100,13 +101,13 @@ public sealed partial class TransferMatchingService(
             .AsNoTracking()
             .FirstOrDefaultAsync(l => l.AccountId == fromAccountId && l.LineKey == fromLineKey, cancellationToken)
             .ConfigureAwait(false)
-            ?? throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "from line was not found.");
+            ?? throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "The selected outflow transaction could not be found.");
 
         var toLine = await db.StatementLines
             .AsNoTracking()
             .FirstOrDefaultAsync(l => l.AccountId == toAccountId && l.LineKey == toLineKey, cancellationToken)
             .ConfigureAwait(false)
-            ?? throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "to line was not found.");
+            ?? throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "The selected inflow transaction could not be found.");
 
         await EnsureLinesClassifiedBeforePairingAsync(db, fromLine, toLine, cancellationToken)
             .ConfigureAwait(false);
@@ -119,7 +120,7 @@ public sealed partial class TransferMatchingService(
         {
             if (explicitMatched > fromMoney || explicitMatched > toMoney)
             {
-                throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "matchedAmount cannot exceed either line's amount.");
+                throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Matched amount cannot be larger than either transaction's amount.");
             }
         }
 
@@ -297,12 +298,12 @@ public sealed partial class TransferMatchingService(
 
         if (link.ToAccountId is null || link.ToLineKey is null)
         {
-            throw new LineLabelProblemException(409, "conflict", "Unmatched transfer has no target line to confirm.");
+            throw new LineLabelProblemException(409, "conflict", "This transfer has no matching inflow transaction yet. Use Pair by hand once the other statement is imported.");
         }
 
         if (link.State == TransferStates.Rejected)
         {
-            throw new LineLabelProblemException(409, "conflict", "Rejected transfer link cannot be confirmed directly; create a manual link instead.");
+            throw new LineLabelProblemException(409, "conflict", "This suggestion was already rejected. Use Pair by hand to link these lines now.");
         }
 
         if (link.State == TransferStates.Confirmed)
@@ -909,7 +910,8 @@ public sealed partial class TransferMatchingService(
             || keyEl.GetString() is not { } lineKey
             || !LineKeyRegex().IsMatch(lineKey))
         {
-            throw new LineLabelProblemException(400, "validation_failed", "Validation failed", $"'{propertyName}' requires valid accountId and lineKey.");
+            var side = propertyName == "from" ? "outflow" : "inflow";
+            throw new LineLabelProblemException(400, "validation_failed", "Validation failed", $"Please choose a valid {side} transaction.");
         }
 
         return (accountId, lineKey);

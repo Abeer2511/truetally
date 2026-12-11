@@ -2,7 +2,6 @@ import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertCircle, CheckCircle2, Link2, X } from "lucide-react";
 import {
-  ApiError,
   confirmTransfer,
   createTransferLink,
   fetchAccounts,
@@ -17,6 +16,7 @@ import {
   type TransferState,
 } from "@/api/client";
 import { formatDateOnly } from "@/lib/dates";
+import { toDisplayErrorMessage } from "@/lib/errors";
 import {
   formatInr,
   formatPaise,
@@ -299,7 +299,7 @@ export function TransfersPanel({ embedded = false }: { embedded?: boolean }) {
       invalidateAll();
     },
     onError: (err) => {
-      setActionError(err instanceof ApiError ? err.message : "Could not confirm transfer.");
+      setActionError(toDisplayErrorMessage(err, "Could not confirm transfer."));
     },
   });
 
@@ -314,7 +314,7 @@ export function TransfersPanel({ embedded = false }: { embedded?: boolean }) {
       invalidateAll();
     },
     onError: (err) => {
-      setActionError(err instanceof ApiError ? err.message : "Could not reject transfer.");
+      setActionError(toDisplayErrorMessage(err, "Could not reject transfer."));
     },
   });
 
@@ -336,7 +336,7 @@ export function TransfersPanel({ embedded = false }: { embedded?: boolean }) {
       invalidateAll();
     },
     onError: (err) => {
-      setActionError(err instanceof ApiError ? err.message : "Could not create transfer link.");
+      setActionError(toDisplayErrorMessage(err, "Could not create transfer link."));
     },
   });
 

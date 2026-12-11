@@ -16,7 +16,7 @@ public static class TransferEndpoints
         {
             if (!string.IsNullOrWhiteSpace(state) && !TransferStates.All.Contains(state))
             {
-                return TrueTallyProblem.Result(StatusCodes.Status400BadRequest, "validation_failed", "Validation failed", "Invalid transfer state.");
+                return ApiMessages.ValidationProblem("Please choose a valid transfer filter.");
             }
 
             var items = await service.ListTransfersAsync(
@@ -38,7 +38,7 @@ public static class TransferEndpoints
             }
             catch (JsonException)
             {
-                return TrueTallyProblem.Result(StatusCodes.Status400BadRequest, "validation_failed", "Validation failed", "Request body must be valid JSON.");
+                return ApiMessages.ValidationProblem(ApiMessages.InvalidRequestFormat);
             }
 
             using (json)
@@ -63,7 +63,7 @@ public static class TransferEndpoints
         {
             if (transferId <= 0)
             {
-                return TrueTallyProblem.Result(StatusCodes.Status400BadRequest, "validation_failed", "Validation failed", "transferId must be positive.");
+                return ApiMessages.ValidationProblem("Invalid transfer selection.");
             }
 
             try
@@ -85,7 +85,7 @@ public static class TransferEndpoints
         {
             if (transferId <= 0)
             {
-                return TrueTallyProblem.Result(StatusCodes.Status400BadRequest, "validation_failed", "Validation failed", "transferId must be positive.");
+                return ApiMessages.ValidationProblem("Invalid transfer selection.");
             }
 
             try

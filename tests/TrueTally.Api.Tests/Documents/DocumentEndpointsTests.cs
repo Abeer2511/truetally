@@ -9,6 +9,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Shouldly;
 using TrueTally.Api.Backups;
 using TrueTally.Api.Endpoints;
+using TrueTally.Api.Ledger;
 using TrueTally.Api.Tests.Logging;
 using TrueTally.Api.Tests.TestSupport;
 using TrueTally.Core;
@@ -942,6 +943,183 @@ public sealed class DocumentEndpointsTests
             preResetBackup.Status.ShouldBe(BackupStatuses.Done);
 
             (await db.AuditLog.AnyAsync(a => a.Action == LogEvents.ImportsReset)).ShouldBeTrue();
+        }
+
+        LogScan.AssertClean(harness.LogSink);
+    }
+
+    [Fact]
+    public async Task Rounding_adjustment_warns_in_preview_reconciles_month_balance_and_survives_overlapping_partial_undo()
+    {
+        await using var dbOwner = new TemporaryLocalDbDatabase();
+        await dbOwner.InitializeAsync();
+
+        var clock = new FakeTimeProvider(new DateTimeOffset(2026, 12, 11, 10, 0, 0, TimeSpan.Zero));
+        await using var harness = await ApiTestHostHarness.StartAsync(
+            connectionString: dbOwner.ConnectionString,
+            timeProvider: clock);
+        await harness.UnlockAsync();
+
+        var accountId = await CreateSavingsAccountAsync(harness, "SBI Rounding", "5951", "2026-03-31", "8779.61");
+
+        var fullMonthPdf = BuildSyntheticSbiPdf(
+            maskedAccount: "XXXXXXX5951",
+            opening: 8779.61m,
+            rows:
+            [
+                ("01-04-26", "DIRECT DR", "-", 0m, 6000.00m, 2779.62m),
+                ("15-04-26", "UPI/CR/111222333444/ALICE/SBIN/alice@oksbi/", "-", 500.00m, 0m, 3279.62m),
+            ],
+            closingDate: "30-04-26",
+            closing: 3279.62m);
+
+        var upload1 = await UploadSingleFileAsync(harness, "sbi-apr.pdf", fullMonthPdf);
+        var doc1Id = upload1[0].DocumentId!.Value;
+        var jobRunner = harness.Services.GetRequiredService<JobRunner>();
+        (await jobRunner.ProcessNextPendingJobAsync()).ShouldBeTrue();
+
+        var preview1 = await harness.Client.GetFromJsonAsync<ImportPreviewDto>($"/api/documents/{doc1Id}/preview");
+        preview1.ShouldNotBeNull();
+        preview1.Checks.ShouldAllBe(static c => c.Passed);
+        preview1.RoundingAdjustments.Count.ShouldBe(1);
+        preview1.RoundingAdjustments[0].Check.ShouldBe("running_balance");
+        preview1.RoundingAdjustments[0].Location.ShouldBe("page 1, row 1");
+        preview1.RoundingAdjustments[0].PostingDate.ShouldBe("2026-04-01");
+        preview1.RoundingAdjustments[0].ExpectedBalance.ShouldBe("2779.61");
+        preview1.RoundingAdjustments[0].FoundBalance.ShouldBe("2779.62");
+        preview1.RoundingAdjustments[0].AccountDelta.ShouldBe("0.01");
+
+        using (var commit1 = await harness.Client.PostAsJsonAsync($"/api/documents/{doc1Id}/commit", new { accountId, sectionIndex = 0 }))
+        {
+            commit1.StatusCode.ShouldBe(HttpStatusCode.OK);
+        }
+
+        var checklist = await harness.Client.GetFromJsonAsync<CloseChecklistDto>("/api/months/2026-04/checklist");
+        checklist.ShouldNotBeNull();
+        var acctCheck = checklist.Accounts.Single(a => a.AccountId == accountId);
+        acctCheck.LedgerBalance.ShouldBe("3279.62");
+        acctCheck.StatementClosingBalance.ShouldBe("3279.62");
+        acctCheck.BalancesMatch.ShouldBe(true);
+
+        var dbFactory = harness.Services.GetRequiredService<IDbContextFactory<TrueTallyDbContext>>();
+        await using (var db = await dbFactory.CreateDbContextAsync())
+        {
+            var roundingEntries = await db.Entries.Where(e => e.RoundingKey != null).ToListAsync();
+            roundingEntries.Count.ShouldBe(1);
+            roundingEntries[0].Origin.ShouldBe(EntryOrigins.Derived);
+            roundingEntries[0].Kind.ShouldBe(EntryKinds.Income);
+            roundingEntries[0].DocumentId.ShouldBe(doc1Id);
+
+            var postings = await db.Postings.Where(p => p.EntryId == roundingEntries[0].Id).ToListAsync();
+            postings.Sum(static p => p.Amount).ShouldBe(0.00m);
+            postings.Single(static p => p.AccountId != null).Amount.ShouldBe(0.01m);
+        }
+
+        // Overlapping statement containing the same rounding row must not double-count.
+        var overlapPdf = BuildSyntheticSbiPdf(
+            maskedAccount: "XXXXXXX5951",
+            opening: 8779.61m,
+            rows:
+            [
+                ("01-04-26", "DIRECT DR", "-", 0m, 6000.00m, 2779.62m),
+            ],
+            closingDate: "10-04-26",
+            closing: 2779.62m);
+
+        var upload2 = await UploadSingleFileAsync(harness, "sbi-apr-partial.pdf", overlapPdf);
+        var doc2Id = upload2[0].DocumentId!.Value;
+        (await jobRunner.ProcessNextPendingJobAsync()).ShouldBeTrue();
+
+        using (var commit2 = await harness.Client.PostAsJsonAsync($"/api/documents/{doc2Id}/commit", new { accountId, sectionIndex = 0 }))
+        {
+            commit2.StatusCode.ShouldBe(HttpStatusCode.OK);
+        }
+
+        await using (var db = await dbFactory.CreateDbContextAsync())
+        {
+            (await db.Entries.CountAsync(e => e.RoundingKey != null)).ShouldBe(1);
+        }
+
+        var checklistAfterOverlap = await harness.Client.GetFromJsonAsync<CloseChecklistDto>("/api/months/2026-04/checklist");
+        checklistAfterOverlap!.Accounts.Single(a => a.AccountId == accountId).BalancesMatch.ShouldBe(true);
+
+        // Undo doc1 while overlapping doc2 stays committed -> rounding entry transfers to doc2 and survives.
+        using (var undo1 = await harness.Client.PostAsync($"/api/documents/{doc1Id}/undo", content: null))
+        {
+            undo1.StatusCode.ShouldBe(HttpStatusCode.OK);
+        }
+
+        await using (var db = await dbFactory.CreateDbContextAsync())
+        {
+            var surviving = await db.Entries.SingleAsync(e => e.RoundingKey != null);
+            surviving.DocumentId.ShouldBe(doc2Id);
+        }
+
+        // Undo doc2 -> no committed document still covers the row, so rounding entry is removed.
+        using (var undo2 = await harness.Client.PostAsync($"/api/documents/{doc2Id}/undo", content: null))
+        {
+            undo2.StatusCode.ShouldBe(HttpStatusCode.OK);
+        }
+
+        await using (var db = await dbFactory.CreateDbContextAsync())
+        {
+            (await db.Entries.CountAsync(e => e.RoundingKey != null)).ShouldBe(0);
+            (await db.Entries.CountAsync(e => e.Origin == EntryOrigins.Derived)).ShouldBe(0);
+        }
+
+        LogScan.AssertClean(harness.LogSink);
+    }
+
+    [Fact]
+    public async Task Negative_rounding_adjustment_posts_fee_expense_and_reconciles_month_balance()
+    {
+        await using var dbOwner = new TemporaryLocalDbDatabase();
+        await dbOwner.InitializeAsync();
+
+        var clock = new FakeTimeProvider(new DateTimeOffset(2026, 12, 11, 10, 0, 0, TimeSpan.Zero));
+        await using var harness = await ApiTestHostHarness.StartAsync(
+            connectionString: dbOwner.ConnectionString,
+            timeProvider: clock);
+        await harness.UnlockAsync();
+
+        var accountId = await CreateSavingsAccountAsync(harness, "SBI Down Round", "5951", "2026-03-31", "1000.00");
+
+        var pdfBytes = BuildSyntheticSbiPdf(
+            maskedAccount: "XXXXXXX5951",
+            opening: 1000.00m,
+            rows:
+            [
+                ("02-04-26", "DIRECT DR", "-", 0m, 200.00m, 799.99m),
+            ],
+            closingDate: "30-04-26",
+            closing: 799.99m);
+
+        var upload = await UploadSingleFileAsync(harness, "sbi-down-round.pdf", pdfBytes);
+        var docId = upload[0].DocumentId!.Value;
+        var jobRunner = harness.Services.GetRequiredService<JobRunner>();
+        (await jobRunner.ProcessNextPendingJobAsync()).ShouldBeTrue();
+
+        using (var commit = await harness.Client.PostAsJsonAsync($"/api/documents/{docId}/commit", new { accountId, sectionIndex = 0 }))
+        {
+            commit.StatusCode.ShouldBe(HttpStatusCode.OK);
+        }
+
+        var checklist = await harness.Client.GetFromJsonAsync<CloseChecklistDto>("/api/months/2026-04/checklist");
+        checklist.ShouldNotBeNull();
+        var acctCheck = checklist.Accounts.Single(a => a.AccountId == accountId);
+        acctCheck.LedgerBalance.ShouldBe("799.99");
+        acctCheck.StatementClosingBalance.ShouldBe("799.99");
+        acctCheck.BalancesMatch.ShouldBe(true);
+
+        var dbFactory = harness.Services.GetRequiredService<IDbContextFactory<TrueTallyDbContext>>();
+        await using (var db = await dbFactory.CreateDbContextAsync())
+        {
+            var roundingEntry = await db.Entries.SingleAsync(e => e.RoundingKey != null);
+            roundingEntry.Kind.ShouldBe(EntryKinds.Spend);
+            var postings = await db.Postings.Where(p => p.EntryId == roundingEntry.Id).ToListAsync();
+            postings.Sum(static p => p.Amount).ShouldBe(0.00m);
+            postings.Single(static p => p.AccountId != null).Amount.ShouldBe(-0.01m);
+            postings.Single(static p => p.CategoryId != null).Amount.ShouldBe(0.01m);
         }
 
         LogScan.AssertClean(harness.LogSink);

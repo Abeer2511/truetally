@@ -2,7 +2,6 @@ import { Fragment, useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertCircle, CheckCircle2, Link2, Plus, Scissors, Trash2 } from "lucide-react";
 import {
-  ApiError,
   bulkLabelLines,
   clearLineLabel,
   fetchAccounts,
@@ -24,6 +23,7 @@ import {
 import { LineFilterBar } from "./LineFilterBar";
 import { TransferPairingTray } from "@/features/transfers/TransferPairingTray";
 import { formatDateOnly } from "@/lib/dates";
+import { toDisplayErrorMessage } from "@/lib/errors";
 import {
   formatInr,
   formatPaise,
@@ -78,6 +78,49 @@ function defaultEntryKindForLine(line: LineItem): EditorEntryKind {
 function defaultCategoryIdForKind(categories: Category[], kind: EditorEntryKind): number | "" {
   const options = compatibleCategories(categories, kind);
   return options[0]?.id ?? "";
+}
+
+const ALL_ENTRY_KIND_OPTIONS: Array<{ value: EditorEntryKind; label: string }> = [
+  { value: "spend", label: "Spend" },
+  { value: "income", label: "Income" },
+  { value: "refund", label: "Refund" },
+  { value: "transfer", label: "Transfer" },
+  { value: "card_payment", label: "Card payment" },
+  { value: "investment", label: "Investment" },
+  { value: "unclassified", label: "Unclassified" },
+];
+
+function entryKindOptionsForLine(line: LineItem): Array<{ value: EditorEntryKind; label: string }> {
+  const allowed =
+    line.direction === "C"
+      ? ALL_ENTRY_KIND_OPTIONS.filter((opt) => opt.value !== "spend")
+      : ALL_ENTRY_KIND_OPTIONS.filter((opt) => opt.value !== "income" && opt.value !== "refund");
+
+  if (allowed.some((opt) => opt.value === line.entryKind)) {
+    return allowed;
+  }
+
+  return ALL_ENTRY_KIND_OPTIONS;
+}
+
+function validateKindForDirections(
+  entryKind: EditorEntryKind,
+  directions: ReadonlyArray<"D" | "C">,
+  isBulk: boolean,
+): string | null {
+  if (entryKind === "spend" && directions.includes("C")) {
+    return isBulk
+      ? "Money coming in (+) cannot be labelled as Spend. Unselect credit rows, or choose Income, Refund, or Transfer."
+      : "Money coming in (+) cannot be labelled as Spend. Choose Income, Refund, Transfer, or Investment instead.";
+  }
+
+  if ((entryKind === "income" || entryKind === "refund") && directions.includes("D")) {
+    return isBulk
+      ? "Money going out (-) cannot be labelled as Income or Refund. Unselect debit rows, or choose Spend or Transfer."
+      : "Money going out (-) cannot be labelled as Income or Refund. Choose Spend, Transfer, Card payment, or Investment instead.";
+  }
+
+  return null;
 }
 
 export function LinesPage({
@@ -471,7 +514,7 @@ export function LinesPage({
       invalidateAfterMutation();
     },
     onError: (err) => {
-      setActionError(err instanceof ApiError ? err.message : "Could not save label.");
+      setActionError(toDisplayErrorMessage(err, "Could not save label."));
     },
   });
 
@@ -490,7 +533,7 @@ export function LinesPage({
       invalidateAfterMutation();
     },
     onError: (err) => {
-      setActionError(err instanceof ApiError ? err.message : "Could not clear label.");
+      setActionError(toDisplayErrorMessage(err, "Could not clear label."));
     },
   });
 
@@ -509,7 +552,7 @@ export function LinesPage({
       invalidateAfterMutation();
     },
     onError: (err) => {
-      setActionError(err instanceof ApiError ? err.message : "Could not bulk-label selected lines.");
+      setActionError(toDisplayErrorMessage(err, "Could not bulk-label selected lines."));
     },
   });
 
@@ -543,6 +586,12 @@ export function LinesPage({
       return;
     }
 
+    const directionError = validateKindForDirections(editEntryKind, [editingLine.direction], false);
+    if (directionError) {
+      setActionError(directionError);
+      return;
+    }
+
     const isAccountTargetKind =
       editEntryKind === "transfer" || editEntryKind === "investment";
     if (isAccountTargetKind && typeof editTargetAccountId === "number") {
@@ -568,6 +617,11 @@ export function LinesPage({
 
     const needsCategory =
       editEntryKind === "spend" || editEntryKind === "income" || editEntryKind === "refund";
+    if (needsCategory && typeof editCategoryId !== "number") {
+      setActionError("Please select a category.");
+      return;
+    }
+
     const selectedCategory =
       typeof editCategoryId === "number" ? categoryById.get(editCategoryId) : undefined;
 
@@ -592,6 +646,23 @@ export function LinesPage({
   function handleSaveSplits() {
     if (!editingLine) {
       return;
+    }
+
+    const directionError = validateKindForDirections(editEntryKind, [editingLine.direction], false);
+    if (directionError) {
+      setActionError(directionError);
+      return;
+    }
+
+    for (const row of splitRows) {
+      if (row.targetType === "category" && typeof row.categoryId !== "number") {
+        setActionError("Choose a category for every category split row.");
+        return;
+      }
+      if (row.targetType === "account" && typeof row.accountId !== "number") {
+        setActionError("Choose an account for every account split row.");
+        return;
+      }
     }
 
     const splits: SplitItem[] = splitRows.map((row) => {
@@ -685,13 +756,11 @@ export function LinesPage({
               }}
               className="h-nav-row rounded-md border border-input bg-card px-3 text-sm text-foreground"
             >
-              <option value="spend">Spend</option>
-              <option value="income">Income</option>
-              <option value="refund">Refund</option>
-              <option value="transfer">Transfer</option>
-              <option value="card_payment">Card payment</option>
-              <option value="investment">Investment</option>
-              <option value="unclassified">Unclassified</option>
+              {entryKindOptionsForLine(editingLine).map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
             </select>
           </div>
 
@@ -1197,9 +1266,27 @@ export function LinesPage({
             size="sm"
             disabled={bulkLabelMutation.isPending}
             onClick={() => {
-              const refs = lines
-                .filter((l) => selectedRefs.has(lineRefId(l)))
-                .map((l) => ({ accountId: l.accountId, lineKey: l.lineKey }));
+              const pickedLines = lines.filter((l) => selectedRefs.has(lineRefId(l)));
+              const directionError = validateKindForDirections(
+                bulkEntryKind,
+                pickedLines.map((l) => l.direction),
+                true,
+              );
+              if (directionError) {
+                setFeedback(null);
+                setActionError(directionError);
+                return;
+              }
+
+              const needsCategory =
+                bulkEntryKind === "spend" || bulkEntryKind === "income" || bulkEntryKind === "refund";
+              if (needsCategory && typeof bulkCategoryId !== "number") {
+                setFeedback(null);
+                setActionError("Please select a category before applying.");
+                return;
+              }
+
+              const refs = pickedLines.map((l) => ({ accountId: l.accountId, lineKey: l.lineKey }));
 
               const cat =
                 typeof bulkCategoryId === "number" ? categoryById.get(bulkCategoryId) : undefined;
@@ -1255,9 +1342,7 @@ export function LinesPage({
           <p className="text-sm text-muted-foreground">Loading statement lines...</p>
         ) : !isExternal && linesQuery.isError ? (
           <p className="text-sm text-destructive" role="alert">
-            {linesQuery.error instanceof ApiError
-              ? linesQuery.error.message
-              : "Could not load statement lines."}
+            {toDisplayErrorMessage(linesQuery.error, "Could not load statement lines.")}
           </p>
         ) : lines.length === 0 ? (
           <p className="text-sm text-muted-foreground">

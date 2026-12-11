@@ -10,7 +10,6 @@ import { useSelectedMonth } from "@/app/MonthContext";
 import { MonthYearPicker } from "@/app/MonthYearPicker";
 import {
   addCoverageExemption,
-  ApiError,
   closeMonth,
   endImportSession,
   fetchCloseChecklist,
@@ -21,6 +20,7 @@ import {
   type ImportSession,
 } from "@/api/client";
 import { formatDateOnly, formatTimestamp, formatYearMonthLabel } from "@/lib/dates";
+import { toDisplayErrorMessage } from "@/lib/errors";
 import { formatInr, formatSharePercent } from "@/lib/money";
 import { Button } from "@/ui/button";
 import { StatusBadge, type StatusTone } from "@/ui/status-badge";
@@ -101,7 +101,7 @@ export function MonthsPage() {
       invalidateMonthQueries();
     },
     onError: (err) => {
-      setActionError(err instanceof ApiError ? err.message : "Could not close month.");
+      setActionError(toDisplayErrorMessage(err, "Could not close month."));
     },
   });
 
@@ -117,7 +117,7 @@ export function MonthsPage() {
       invalidateMonthQueries();
     },
     onError: (err) => {
-      setActionError(err instanceof ApiError ? err.message : "Could not record exemption.");
+      setActionError(toDisplayErrorMessage(err, "Could not record exemption."));
     },
   });
 
@@ -132,7 +132,7 @@ export function MonthsPage() {
       invalidateMonthQueries();
     },
     onError: (err) => {
-      setActionError(err instanceof ApiError ? err.message : "Could not start import session.");
+      setActionError(toDisplayErrorMessage(err, "Could not start import session."));
     },
   });
 
@@ -147,7 +147,7 @@ export function MonthsPage() {
       invalidateMonthQueries();
     },
     onError: (err) => {
-      setActionError(err instanceof ApiError ? err.message : "Could not end import session.");
+      setActionError(toDisplayErrorMessage(err, "Could not end import session."));
     },
   });
 

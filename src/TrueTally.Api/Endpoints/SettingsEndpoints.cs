@@ -48,22 +48,14 @@ public static class SettingsEndpoints
             }
             catch (JsonException)
             {
-                return TrueTallyProblem.Result(
-                    StatusCodes.Status400BadRequest,
-                    code: "validation_failed",
-                    title: "Validation failed",
-                    detail: "Request body must be valid JSON.");
+                return ApiMessages.ValidationProblem(ApiMessages.InvalidRequestFormat);
             }
 
             using (doc)
             {
                 if (doc.RootElement.ValueKind != JsonValueKind.Object)
                 {
-                    return TrueTallyProblem.Result(
-                        StatusCodes.Status400BadRequest,
-                        code: "validation_failed",
-                        title: "Validation failed",
-                        detail: "Settings patch must be a JSON object.");
+                    return ApiMessages.ValidationProblem(ApiMessages.InvalidRequestFormat);
                 }
 
                 var root = doc.RootElement;
@@ -81,11 +73,7 @@ public static class SettingsEndpoints
                         || savings is < 0 or > 100
                         || need + want + savings != 100)
                     {
-                        return TrueTallyProblem.Result(
-                            StatusCodes.Status400BadRequest,
-                            code: "validation_failed",
-                            title: "Validation failed",
-                            detail: "split503020 must contain integers need, want, savings from 0 to 100 summing to 100.");
+                        return ApiMessages.ValidationProblem("Need, Want, and Savings percentages must be whole numbers between 0 and 100 that add up to 100.");
                     }
 
                     var serialized = JsonSerializer.Serialize(new Split503020Dto(need, want, savings));
@@ -97,11 +85,7 @@ public static class SettingsEndpoints
                     if (!TryGetInt32Value(idleEl, out var idleMinutes)
                         || idleMinutes is < DatabaseIdleTimeoutProvider.MinIdleMinutes or > DatabaseIdleTimeoutProvider.MaxIdleMinutes)
                     {
-                        return TrueTallyProblem.Result(
-                            StatusCodes.Status400BadRequest,
-                            code: "validation_failed",
-                            title: "Validation failed",
-                            detail: "sessionIdleMinutes must be an integer between 5 and 240.");
+                        return ApiMessages.ValidationProblem("Auto-lock timeout must be a whole number between 5 and 240 minutes.");
                     }
 
                     await UpsertSettingAsync(
@@ -125,20 +109,12 @@ public static class SettingsEndpoints
                         externalPath = extEl.GetString()?.Trim();
                         if (string.IsNullOrEmpty(externalPath) || externalPath.Length > 400)
                         {
-                            return TrueTallyProblem.Result(
-                                StatusCodes.Status400BadRequest,
-                                code: "validation_failed",
-                                title: "Validation failed",
-                                detail: "externalBackupPath cannot be empty or longer than 400 characters.");
+                            return ApiMessages.ValidationProblem("Backup mirror folder path must be between 1 and 400 characters (or left blank).");
                         }
                     }
                     else
                     {
-                        return TrueTallyProblem.Result(
-                            StatusCodes.Status400BadRequest,
-                            code: "validation_failed",
-                            title: "Validation failed",
-                            detail: "externalBackupPath must be a string or null.");
+                        return ApiMessages.ValidationProblem("Backup mirror folder path must be text or left blank.");
                     }
 
                     await UpsertSettingAsync(

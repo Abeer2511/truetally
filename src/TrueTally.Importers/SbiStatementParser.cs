@@ -312,7 +312,8 @@ public static partial class SbiStatementParser
                 OpeningBalance: Money.Zero,
                 ClosingBalance: Money.Zero,
                 HasTransactionTable: false,
-                Lines: []);
+                Lines: [],
+                RoundingAdjustments: []);
         }
 
         if (!builder.OpeningFound)
@@ -334,6 +335,7 @@ public static partial class SbiStatementParser
 
         var descriptions = AttachNarrations(builder.AnchorRows, builder.Fragments);
         var running = builder.OpeningBalance;
+        var tracker = new BalanceCheckTracker(builder.IsLiabilityAccount);
         var occurrenceCounts = new Dictionary<(DateOnly Date, decimal Amount, string Direction, string Reference), byte>();
         var parsedLines = new List<ParsedStatementLine>(builder.AnchorRows.Count);
 
@@ -347,17 +349,13 @@ public static partial class SbiStatementParser
                 ? running - delta
                 : running + delta;
 
-            if (raw.Balance != expected)
-            {
-                throw new StatementParseException(
-                    "balance_check_failed",
-                    check: "running_balance",
-                    location: location,
-                    expected: expected.ToApiString(),
-                    found: raw.Balance.ToApiString());
-            }
-
-            running = expected;
+            running = tracker.ValidateAndAdvance(
+                check: "running_balance",
+                location: location,
+                postingDate: raw.PostingDate,
+                lineIndex: i,
+                expectedBalance: expected,
+                foundBalance: raw.Balance);
 
             var description = NormalizeDescription(descriptions[i]);
             var split = SbiNarrationSplitter.Split(description, raw.TableReference);
@@ -391,24 +389,21 @@ public static partial class SbiStatementParser
                 RowOnPage: raw.RowOnPage));
         }
 
-        if (running != builder.ClosingBalance)
-        {
-            var closeLoc = builder.ClosingPage is int cp
-                ? $"page {cp}, row {Math.Max(1, builder.ClosingRowHint)}"
-                : "document";
-
-            throw new StatementParseException(
-                "balance_check_failed",
-                check: "opening_closing",
-                location: closeLoc,
-                expected: running.ToApiString(),
-                found: builder.ClosingBalance.ToApiString());
-        }
-
         var periodStart = builder.PeriodStart
             ?? (parsedLines.Count > 0 ? parsedLines[0].PostingDate : DateOnly.MinValue);
         var periodEnd = builder.PeriodEnd
             ?? (parsedLines.Count > 0 ? parsedLines[^1].PostingDate : periodStart);
+
+        var closeLoc = builder.ClosingPage is int cp
+            ? $"page {cp}, row {Math.Max(1, builder.ClosingRowHint)}"
+            : "document";
+        _ = tracker.ValidateAndAdvance(
+            check: "opening_closing",
+            location: closeLoc,
+            postingDate: periodEnd,
+            lineIndex: null,
+            expectedBalance: running,
+            foundBalance: builder.ClosingBalance);
 
         return new ParsedStatementSection(
             SectionIndex: builder.SectionIndex,
@@ -421,7 +416,8 @@ public static partial class SbiStatementParser
             OpeningBalance: builder.OpeningBalance,
             ClosingBalance: builder.ClosingBalance,
             HasTransactionTable: true,
-            Lines: parsedLines);
+            Lines: parsedLines,
+            RoundingAdjustments: tracker.Adjustments);
     }
 
     private static string[] AttachNarrations(

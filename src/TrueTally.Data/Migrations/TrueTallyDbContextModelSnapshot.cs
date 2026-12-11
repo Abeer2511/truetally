@@ -934,6 +934,10 @@ namespace TrueTally.Data.Migrations
                         .HasColumnType("bigint")
                         .HasColumnName("reverses_entry_id");
 
+                    b.Property<string>("RoundingKey")
+                        .HasColumnType("varchar(128)")
+                        .HasColumnName("rounding_key");
+
                     b.Property<long?>("StatementLineId")
                         .HasColumnType("bigint")
                         .HasColumnName("statement_line_id");
@@ -951,6 +955,10 @@ namespace TrueTally.Data.Migrations
                     b.HasIndex("EntryDate");
 
                     b.HasIndex("ReversesEntryId");
+
+                    b.HasIndex("RoundingKey")
+                        .IsUnique()
+                        .HasFilter("[rounding_key] IS NOT NULL");
 
                     b.HasIndex("StatementLineId")
                         .IsUnique()
@@ -1691,6 +1699,10 @@ namespace TrueTally.Data.Migrations
                     b.Property<DateOnly>("PeriodStart")
                         .HasColumnType("date")
                         .HasColumnName("period_start");
+
+                    b.Property<string>("RoundingAdjustmentsJson")
+                        .HasColumnType("nvarchar(4000)")
+                        .HasColumnName("rounding_adjustments_json");
 
                     b.Property<int>("SectionIndex")
                         .HasColumnType("int")

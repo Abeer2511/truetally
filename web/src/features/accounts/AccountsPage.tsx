@@ -13,6 +13,7 @@ import {
 } from "@/api/client";
 import { useLedgerFilters } from "@/app/LedgerFilterContext";
 import { formatDateOnly } from "@/lib/dates";
+import { toDisplayErrorMessage } from "@/lib/errors";
 import { formatMoney, isNegativeMoney, isValidMoneyString } from "@/lib/money";
 import { cn } from "@/lib/utils";
 import { Button } from "@/ui/button";
@@ -111,7 +112,7 @@ export function AccountsPage() {
       void queryClient.invalidateQueries({ queryKey: ["import-preview"] });
     },
     onError: (err) => {
-      setActionError(err instanceof ApiError ? err.message : "Could not create account.");
+      setActionError(toDisplayErrorMessage(err, "Could not create account."));
     },
   });
 
@@ -128,7 +129,7 @@ export function AccountsPage() {
       void queryClient.invalidateQueries({ queryKey: ["import-preview"] });
     },
     onError: (err) => {
-      setActionError(err instanceof ApiError ? err.message : "Could not update account.");
+      setActionError(toDisplayErrorMessage(err, "Could not update account."));
     },
   });
 
@@ -499,9 +500,7 @@ export function AccountsPage() {
         ) : accountsQuery.isError ? (
           <div className="text-sm text-destructive" role="alert">
             <p>
-              {accountsQuery.error instanceof ApiError
-                ? accountsQuery.error.message
-                : "Could not load accounts."}
+              {toDisplayErrorMessage(accountsQuery.error, "Could not load accounts.")}
             </p>
             {accountsQuery.error instanceof ApiError && accountsQuery.error.isSchemaBehind ? (
               <p className="mt-2">

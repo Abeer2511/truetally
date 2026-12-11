@@ -33,11 +33,7 @@ public static class JobEndpoints
         {
             if (status is not null && !JobStatuses.All.Contains(status))
             {
-                return TrueTallyProblem.Result(
-                    StatusCodes.Status400BadRequest,
-                    code: "validation_failed",
-                    title: "Validation failed",
-                    detail: "status must be pending, running, done, or failed.");
+                return ApiMessages.ValidationProblem("Job status filter must be pending, running, done, or failed.");
             }
 
             var query = db.Jobs.AsNoTracking();

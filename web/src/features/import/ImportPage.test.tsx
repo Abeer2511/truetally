@@ -300,6 +300,7 @@ describe("ImportPage", () => {
     // Check rejection details display (check, location, expected, found) and retry parse action.
     fireEvent.click(screen.getByRole("button", { name: "Details" }));
     expect(await screen.findByText("page 7, row 5")).toBeInTheDocument();
+    expect(screen.getByText(/balance or total check on the statement did not add up/)).toBeInTheDocument();
     expect(screen.getByText("26079.93")).toBeInTheDocument();
     expect(screen.getByText("26099.93")).toBeInTheDocument();
     expect(screen.getByText(/Document #2 \(sbi-broken\.pdf\) rejected/)).toBeInTheDocument();
@@ -594,5 +595,125 @@ describe("ImportPage", () => {
     expect(await screen.findByText("UPI/CR/111222333444/SALARY/ICIC/pay@ok")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Commit import" })).not.toBeInTheDocument();
     expect(screen.getByText("This account section has already been committed to the ledger.")).toBeInTheDocument();
+  });
+
+  it("displays bank rounding notice warning when preview includes rounding adjustments", async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input instanceof Request ? input.url : String(input);
+      const method = (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase();
+
+      if (url.includes("/api/accounts") && method === "GET") {
+        return jsonResponse([
+          {
+            id: 10,
+            kind: "savings",
+            name: "SBI Savings",
+            institution: "sbi",
+            maskedIdentifier: "5951",
+            currency: "INR",
+            openingDate: "2026-03-31",
+            openingBalance: "8779.61",
+            balance: "8779.61",
+            balanceAsOf: "2026-03-31",
+            coveredTo: null,
+            isSpendingAccount: true,
+            statementDueDay: null,
+            archived: false,
+          },
+        ]);
+      }
+
+      if (url.endsWith("/api/documents") && method === "GET") {
+        return jsonResponse([
+          {
+            id: 20,
+            docType: "sbi_statement",
+            accountId: 10,
+            originalFilename: "sbi-0526.pdf",
+            pageCount: 10,
+            status: "parsed",
+            rejectCode: null,
+            rejectDetail: null,
+            parserName: "sbi_statement",
+            parserVersion: "1.0.0",
+            receivedAt: "2026-12-11T06:00:00Z",
+            committedAt: null,
+            jobId: 12,
+          },
+        ]);
+      }
+
+      if (url.endsWith("/api/documents/20/preview") && method === "GET") {
+        return jsonResponse({
+          documentId: 20,
+          sectionIndex: 0,
+          docType: "sbi_statement",
+          accountId: 10,
+          candidateAccountIds: [10],
+          periodStart: "2026-04-01",
+          periodEnd: "2026-04-30",
+          openingBalance: "8779.61",
+          closingBalance: "2779.62",
+          totalLines: 1,
+          newLines: 1,
+          existingLines: 0,
+          possibleDuplicates: [],
+          lines: [
+            {
+              postingDate: "2026-04-01",
+              amount: "6000.00",
+              direction: "D",
+              reference: null,
+              description: "DIRECT DR",
+              runningBalance: "2779.62",
+              page: 8,
+              rowOnPage: 1,
+            },
+          ],
+          checks: [
+            { name: "running_balance", passed: true },
+            { name: "opening_closing", passed: true },
+          ],
+          roundingAdjustments: [
+            {
+              check: "running_balance",
+              location: "page 8, row 1",
+              postingDate: "2026-04-01",
+              expectedBalance: "2779.61",
+              foundBalance: "2779.62",
+              accountDelta: "0.01",
+            },
+          ],
+          overlapsClosedMonth: null,
+          committed: false,
+          sections: [],
+        });
+      }
+
+      throw new Error(`Unexpected request: ${method} ${url}`);
+    });
+
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(
+      <QueryClientProvider client={createAppQueryClient()}>
+        <MemoryRouter>
+          <ImportPage />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    const previewButtons = await screen.findAllByRole("button", { name: "Preview" });
+    fireEvent.click(previewButtons[0]);
+
+    expect(
+      await screen.findByText(/Bank rounding notice \(1 discrepancy within ₹0\.05 tolerance\)/),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/Committing will post a \+₹0\.01 rounding adjustment entry/),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/Running balance at page 8, row 1 \(01 Apr 2026\): expected ₹2,779\.61, printed ₹2,779\.62 \(\+₹0\.01\)/),
+    ).toBeInTheDocument();
   });
 });

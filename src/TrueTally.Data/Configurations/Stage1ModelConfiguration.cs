@@ -177,6 +177,7 @@ internal static class Stage1ModelConfiguration
             b.Property(x => x.PeriodEnd).HasColumnName("period_end").HasColumnType("date").IsRequired();
             b.Property(x => x.OpeningBalance).HasColumnName("opening_balance").HasColumnType("decimal(18,2)").IsRequired();
             b.Property(x => x.ClosingBalance).HasColumnName("closing_balance").HasColumnType("decimal(18,2)").IsRequired();
+            b.Property(x => x.RoundingAdjustmentsJson).HasColumnName("rounding_adjustments_json").HasColumnType("nvarchar(4000)");
             CheckSql.ConfigureCreatedAt(b, x => x.CreatedAt);
 
             b.HasIndex(x => new { x.DocumentId, x.SectionIndex }).IsUnique();
@@ -375,11 +376,13 @@ internal static class Stage1ModelConfiguration
             b.Property(x => x.StatementLineId).HasColumnName("statement_line_id").HasColumnType("bigint");
             b.Property(x => x.DocumentId).HasColumnName("document_id");
             b.Property(x => x.ReversesEntryId).HasColumnName("reverses_entry_id").HasColumnType("bigint");
+            b.Property(x => x.RoundingKey).HasColumnName("rounding_key").HasColumnType("varchar(128)");
             b.Property(x => x.Posted).HasColumnName("posted").HasColumnType("bit").HasDefaultValue(false).ValueGeneratedNever().IsRequired();
             b.Property(x => x.PostedAt).HasColumnName("posted_at").HasColumnType("datetimeoffset(3)");
             CheckSql.ConfigureTimestamps(b, x => x.CreatedAt, x => x.UpdatedAt);
 
             b.HasIndex(x => x.StatementLineId).IsUnique().HasFilter("[statement_line_id] IS NOT NULL");
+            b.HasIndex(x => x.RoundingKey).IsUnique().HasFilter("[rounding_key] IS NOT NULL");
             b.HasIndex(x => x.EntryDate);
             b.HasOne<StatementLineEntity>()
                 .WithMany()

@@ -2,7 +2,6 @@ import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link2, X } from "lucide-react";
 import {
-  ApiError,
   createTransferLink,
   type Account,
   type LineItem,
@@ -10,6 +9,7 @@ import {
 } from "@/api/client";
 import { normalizeQueryMoney } from "@/app/LedgerFilterContext";
 import { formatDateOnly } from "@/lib/dates";
+import { toDisplayErrorMessage } from "@/lib/errors";
 import { formatInr, formatPaise, parsePaise, sumMoneyStrings } from "@/lib/money";
 import { Button } from "@/ui/button";
 
@@ -195,7 +195,7 @@ export function TransferPairingTray({
       onSuccess(`Confirmed ${count} transfer/loan link${count === 1 ? "" : "s"}.`);
     },
     onError: (err) => {
-      onError(err instanceof ApiError || err instanceof Error ? err.message : "Could not pair lines.");
+      onError(toDisplayErrorMessage(err, "Could not pair lines."));
     },
   });
 

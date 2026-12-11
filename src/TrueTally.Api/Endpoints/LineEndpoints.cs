@@ -44,36 +44,36 @@ public static class LineEndpoints
         {
             if (!TryParseOptionalDate(from, out var fromDate))
             {
-                return TrueTallyProblem.Result(StatusCodes.Status400BadRequest, "validation_failed", "Validation failed", "from must be yyyy-MM-dd.");
+                return ApiMessages.ValidationProblem("From date must be a valid date (YYYY-MM-DD).");
             }
 
             if (!TryParseOptionalDate(to, out var toDate))
             {
-                return TrueTallyProblem.Result(StatusCodes.Status400BadRequest, "validation_failed", "Validation failed", "to must be yyyy-MM-dd.");
+                return ApiMessages.ValidationProblem("To date must be a valid date (YYYY-MM-DD).");
             }
 
             var effectiveLabelState = string.IsNullOrEmpty(labelState) ? "any" : labelState;
             if (!ValidLabelStates.Contains(effectiveLabelState))
             {
-                return TrueTallyProblem.Result(StatusCodes.Status400BadRequest, "validation_failed", "Validation failed", "Invalid labelState.");
+                return ApiMessages.ValidationProblem("Please select a valid label state filter.");
             }
 
             var effectiveSortBy = string.IsNullOrEmpty(sortBy) ? "date" : sortBy;
             if (!ValidSortFields.Contains(effectiveSortBy))
             {
-                return TrueTallyProblem.Result(StatusCodes.Status400BadRequest, "validation_failed", "Validation failed", "Invalid sortBy.");
+                return ApiMessages.ValidationProblem("Please select a valid sort column.");
             }
 
             var effectiveSortDir = string.IsNullOrEmpty(sortDir) ? "desc" : sortDir;
             if (!ValidSortDirs.Contains(effectiveSortDir))
             {
-                return TrueTallyProblem.Result(StatusCodes.Status400BadRequest, "validation_failed", "Validation failed", "Invalid sortDir.");
+                return ApiMessages.ValidationProblem("Sort direction must be ascending or descending.");
             }
 
             var effectiveLimit = limit ?? 100;
             if (effectiveLimit is < 1 or > 500)
             {
-                return TrueTallyProblem.Result(StatusCodes.Status400BadRequest, "validation_failed", "Validation failed", "limit must be between 1 and 500.");
+                return ApiMessages.ValidationProblem("Page size must be between 1 and 500.");
             }
 
             try
@@ -108,7 +108,7 @@ public static class LineEndpoints
         {
             if (accountId <= 0)
             {
-                return TrueTallyProblem.Result(StatusCodes.Status400BadRequest, "validation_failed", "Validation failed", "accountId must be positive.");
+                return ApiMessages.ValidationProblem("Please select a valid account.");
             }
 
             JsonDocument json;
@@ -119,7 +119,7 @@ public static class LineEndpoints
             }
             catch (JsonException)
             {
-                return TrueTallyProblem.Result(StatusCodes.Status400BadRequest, "validation_failed", "Validation failed", "Request body must be valid JSON.");
+                return ApiMessages.ValidationProblem(ApiMessages.InvalidRequestFormat);
             }
 
             using (json)
@@ -145,7 +145,7 @@ public static class LineEndpoints
         {
             if (accountId <= 0)
             {
-                return TrueTallyProblem.Result(StatusCodes.Status400BadRequest, "validation_failed", "Validation failed", "accountId must be positive.");
+                return ApiMessages.ValidationProblem("Please select a valid account.");
             }
 
             try
@@ -173,7 +173,7 @@ public static class LineEndpoints
             }
             catch (JsonException)
             {
-                return TrueTallyProblem.Result(StatusCodes.Status400BadRequest, "validation_failed", "Validation failed", "Request body must be valid JSON.");
+                return ApiMessages.ValidationProblem(ApiMessages.InvalidRequestFormat);
             }
 
             using (json)
@@ -205,7 +205,7 @@ public static class LineEndpoints
         {
             if (!TryParseOptionalDate(from, out var fromDate) || !TryParseOptionalDate(to, out var toDate))
             {
-                return TrueTallyProblem.Result(StatusCodes.Status400BadRequest, "validation_failed", "Validation failed", "from and to must be yyyy-MM-dd.");
+                return ApiMessages.ValidationProblem("Filter dates must be valid dates (YYYY-MM-DD).");
             }
 
             try

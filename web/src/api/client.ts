@@ -1,5 +1,6 @@
 import createClient from "openapi-fetch";
 import type { components, paths } from "./schema";
+import { describeHttpStatus } from "@/lib/errors";
 
 export type ApiProblem = components["schemas"]["Problem"];
 export type SessionState = components["schemas"]["SessionState"];
@@ -136,9 +137,23 @@ function isProblem(value: unknown): value is ApiProblem {
   );
 }
 
+const GENERIC_TITLES = new Set([
+  "Validation failed",
+  "Conflict",
+  "Bad Request",
+  "Internal Server Error",
+  "Not Found",
+]);
+
 function toApiError(response: Response, error: unknown): ApiError {
   if (isProblem(error)) {
-    const message = error.detail ?? error.title;
+    const detail = error.detail?.trim();
+    const title = error.title.trim();
+    const message = detail
+      ? detail
+      : GENERIC_TITLES.has(title)
+        ? describeHttpStatus(response.status)
+        : title;
     const apiError = new ApiError(response.status, message, error.code, error);
     if (apiError.isLocked) {
       notifySessionLocked();
@@ -149,7 +164,7 @@ function toApiError(response: Response, error: unknown): ApiError {
   const fallbackCode = response.status === 401 ? "locked" : "request_failed";
   const apiError = new ApiError(
     response.status,
-    `Request failed with status ${response.status}.`,
+    describeHttpStatus(response.status),
     fallbackCode,
   );
   if (apiError.isLocked) {
@@ -164,7 +179,11 @@ function unwrap<T>(result: { data?: T; error?: unknown; response: Response }): T
   }
 
   if (result.data === undefined) {
-    throw new ApiError(result.response.status, "Unexpected empty API response.", "empty_response");
+    throw new ApiError(
+      result.response.status,
+      "TrueTally returned an empty response. Please try again.",
+      "empty_response",
+    );
   }
 
   return result.data;

@@ -9,13 +9,13 @@ import { Link } from "react-router";
 import { useSelectedMonth } from "@/app/MonthContext";
 import { MonthYearPicker } from "@/app/MonthYearPicker";
 import {
-  ApiError,
   fetchAggregateSpending,
   fetchMonthlySpending,
   fetchSpendingTrend,
   type SpendingTrendPoint,
 } from "@/api/client";
 import { formatDateOnly, formatYearMonthLabel, shiftYearMonth } from "@/lib/dates";
+import { toDisplayErrorMessage } from "@/lib/errors";
 import {
   formatInr,
   formatPaise,
@@ -227,9 +227,7 @@ export function SpendingPage() {
         </section>
       ) : spendingQuery.isError ? (
         <section className="rounded-lg border border-destructive bg-destructive-soft p-5 text-sm text-destructive" role="alert">
-          {spendingQuery.error instanceof ApiError
-            ? spendingQuery.error.message
-            : "Could not load monthly spending."}
+          {toDisplayErrorMessage(spendingQuery.error, "Could not load monthly spending.")}
         </section>
       ) : spending ? (
         <>

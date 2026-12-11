@@ -1037,6 +1037,8 @@ export interface components {
                 name: string;
                 passed: boolean;
             }[];
+            /** @description Tiny bank rounding discrepancies (up to 0.05) tolerated during parse and auto-posted on commit. */
+            roundingAdjustments?: components["schemas"]["RoundingAdjustment"][];
             /** @description YearMonth that would be marked changed_after_close (D-081) */
             overlapsClosedMonth: string | null;
             /** @description True when the selected statement section has already been committed. */
@@ -1055,6 +1057,18 @@ export interface components {
                 totalLines: number;
                 committed?: boolean;
             }[];
+        };
+        RoundingAdjustment: {
+            /** @description e.g. running_balance, opening_closing */
+            check: string;
+            /** @description e.g. page 8, row 1 */
+            location: string;
+            /** Format: date */
+            postingDate: string;
+            expectedBalance: components["schemas"]["Money"];
+            foundBalance: components["schemas"]["Money"];
+            /** @description Signed ledger adjustment posted on commit so the account balance matches the statement. */
+            accountDelta: components["schemas"]["Money"];
         };
         PreviewLine: {
             /** Format: date */

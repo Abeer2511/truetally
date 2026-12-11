@@ -451,4 +451,113 @@ describe("LinesPage", () => {
     fireEvent.change(screen.getByLabelText("Polarity"), { target: { value: "D" } });
     expect(await screen.findByRole("button", { name: "Paired (+)" })).toBeEnabled();
   });
+
+  it("hides Spend for credit lines in the label editor and explains bulk direction mismatches clearly", async () => {
+    const creditKey = "f".repeat(64);
+    const creditLine = {
+      accountId: 10,
+      lineKey: creditKey,
+      postingDate: "2026-12-03",
+      amount: "5000.00",
+      direction: "C" as const,
+      reference: "CR1",
+      description: "UPI/P2A/CR1/FRIEND",
+      runningBalance: "15000.00",
+      channel: "upi" as const,
+      upiKind: "P2A" as const,
+      counterpartyName: "FRIEND",
+      counterpartyVpa: null,
+      labelSource: "none" as const,
+      ruleId: null,
+      entryKind: "unclassified" as const,
+      counterpartyId: null,
+      categoryId: null,
+      bucket: null,
+      note: null,
+      decideLater: false,
+      splits: [],
+      entryId: 910,
+      transferState: null,
+    };
+
+    let bulkCalled = false;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = typeof input === "string" ? input : input instanceof Request ? input.url : String(input);
+        const method = (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase();
+
+        if (url.includes("/api/accounts") && method === "GET") {
+          return jsonResponse([
+            {
+              id: 10,
+              kind: "savings",
+              name: "Axis Savings",
+              institution: "axis",
+              maskedIdentifier: "3811",
+              currency: "INR",
+              openingDate: "2026-04-01",
+              openingBalance: "10000.00",
+              balance: "15000.00",
+              balanceAsOf: "2026-12-03",
+              coveredTo: "2026-12-31",
+              isSpendingAccount: true,
+              statementDueDay: null,
+              archived: false,
+            },
+          ]);
+        }
+
+        if (url.endsWith("/api/categories") && method === "GET") {
+          return jsonResponse([
+            { id: 21, kind: "expense", name: "Family support", parentId: null, defaultBucket: "need", isSystem: false, archived: false },
+            { id: 4, kind: "income", name: "Interest", parentId: null, defaultBucket: "none", isSystem: false, archived: false },
+          ]);
+        }
+
+        if (url.includes("/api/lines?") && method === "GET") {
+          return jsonResponse({ items: [creditLine], nextCursor: null });
+        }
+
+        if (url.endsWith("/api/labels/bulk") && method === "POST") {
+          bulkCalled = true;
+          return jsonResponse({ updated: 1 });
+        }
+
+        throw new Error(`Unexpected request: ${method} ${url}`);
+      }),
+    );
+
+    render(
+      <QueryClientProvider client={createAppQueryClient()}>
+        <MemoryRouter>
+          <LedgerFilterProvider>
+            <LinesPage />
+          </LedgerFilterProvider>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByText("UPI/P2A/CR1/FRIEND")).toBeInTheDocument();
+
+    // Open single-line editor on the credit row: Spend is omitted and Income is defaulted.
+    fireEvent.click(screen.getByRole("button", { name: "Label" }));
+    const entryKindSelect = screen.getByLabelText("Entry kind") as HTMLSelectElement;
+    const optionValues = Array.from(entryKindSelect.options).map((o) => o.value);
+    expect(optionValues).not.toContain("spend");
+    expect(optionValues).toContain("income");
+    expect(optionValues).toContain("refund");
+    expect(optionValues).toContain("transfer");
+    expect(entryKindSelect.value).toBe("income");
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+
+    // Bulk apply default "spend" to the selected credit row -> blocked client-side with clear message.
+    fireEvent.click(screen.getByLabelText("Select line UPI/P2A/CR1/FRIEND"));
+    fireEvent.click(screen.getByRole("button", { name: "Apply to selected" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Money coming in (+) cannot be labelled as Spend",
+    );
+    expect(bulkCalled).toBe(false);
+  });
 });

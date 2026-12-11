@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Security.Cryptography;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 using Microsoft.EntityFrameworkCore;
 using TrueTally.Api.Backups;
@@ -285,6 +286,7 @@ public sealed partial class DocumentImportService(
 
             int? documentLevelAccountId = null;
             var totalLines = 0;
+            var totalRoundingAdjustments = 0;
 
             foreach (var section in nonEmptySections)
             {
@@ -325,8 +327,10 @@ public sealed partial class DocumentImportService(
                     PeriodEnd = section.PeriodEnd,
                     OpeningBalance = section.OpeningBalance.Amount,
                     ClosingBalance = section.ClosingBalance.Amount,
+                    RoundingAdjustmentsJson = SerializeRoundingAdjustments(section.RoundingAdjustments),
                     CreatedAt = now,
                 };
+                totalRoundingAdjustments += section.RoundingAdjustments.Count;
 
                 db.StagedStatementSections.Add(stagedSection);
                 await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
@@ -383,12 +387,13 @@ public sealed partial class DocumentImportService(
             await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
 
             logger.Information(
-                "Event {EventCode} document {DocumentId} pages {PageCount} sections {SectionCount} lines {LineCount}",
+                "Event {EventCode} document {DocumentId} pages {PageCount} sections {SectionCount} lines {LineCount} roundingAdjustments {RoundingAdjustmentCount}",
                 LogEvents.DocumentParsed,
                 doc.Id,
                 parsed.PageCount,
                 nonEmptySections.Count,
-                totalLines);
+                totalLines,
+                totalRoundingAdjustments);
         }
         catch (PdfWordReadException ex)
         {
@@ -497,7 +502,7 @@ public sealed partial class DocumentImportService(
 
         if (sections.Count == 0)
         {
-            throw new DocumentImportProblemException(409, "not_parsed", "Document has no parsed sections");
+            throw new DocumentImportProblemException(409, "not_parsed", "No statement sections were found in this document.");
         }
 
         var lineCountsBySection = await db.StagedStatementLines
@@ -651,6 +656,8 @@ public sealed partial class DocumentImportService(
             .FirstOrDefaultAsync(cancellationToken)
             .ConfigureAwait(false);
 
+        var roundingAdjustments = ParseRoundingAdjustments(section.RoundingAdjustmentsJson);
+
         return new ImportPreviewDto(
             DocumentId: doc.Id,
             SectionIndex: section.SectionIndex,
@@ -671,6 +678,7 @@ public sealed partial class DocumentImportService(
                 new ImportCheckDto("running_balance", true),
                 new ImportCheckDto("opening_closing", true),
             ],
+            RoundingAdjustments: roundingAdjustments.Select(ToRoundingAdjustmentDto).ToList(),
             OverlapsClosedMonth: overlapsClosedMonth,
             Committed: matchedPeriodForSelected is not null,
             Sections: sectionDtos);
@@ -707,12 +715,12 @@ public sealed partial class DocumentImportService(
 
             if (doc.Status == DocumentStatuses.Committed && input?.SectionIndex is null)
             {
-                throw new DocumentImportProblemException(409, "already_committed", "Document is already committed");
+                throw new DocumentImportProblemException(409, "already_committed", "This document has already been committed.");
             }
 
             if (doc.Status is not (DocumentStatuses.Parsed or DocumentStatuses.Undone or DocumentStatuses.Committed))
             {
-                throw new DocumentImportProblemException(409, "not_parsed", "Document is not ready to commit");
+                throw new DocumentImportProblemException(409, "not_parsed", "Document is still parsing. Wait a moment before committing.");
             }
 
             var sections = await db.StagedStatementSections
@@ -724,7 +732,7 @@ public sealed partial class DocumentImportService(
 
             if (sections.Count == 0)
             {
-                throw new DocumentImportProblemException(409, "not_parsed", "Document has no parsed sections");
+                throw new DocumentImportProblemException(409, "not_parsed", "No statement sections were found in this document.");
             }
 
             section = SelectSection(sections, input?.SectionIndex, input?.AccountId);
@@ -742,18 +750,18 @@ public sealed partial class DocumentImportService(
                 throw new DocumentImportProblemException(
                     400,
                     "account_not_matched",
-                    "Account could not be matched automatically; specify accountId.");
+                    "Account could not be matched automatically. Select the account from the dropdown and commit again.");
             }
 
             targetAccount = await db.Accounts
                 .AsNoTracking()
                 .FirstOrDefaultAsync(a => a.Id == targetAccountId, cancellationToken)
                 .ConfigureAwait(false)
-                ?? throw new DocumentImportProblemException(400, "validation_failed", "Validation failed", "Account does not exist.");
+                ?? throw new DocumentImportProblemException(400, "validation_failed", "Validation failed", "The selected account could not be found.");
 
             if (targetAccount.ArchivedAt is not null || targetAccount.Kind == AccountKinds.Clearing)
             {
-                throw new DocumentImportProblemException(400, "validation_failed", "Validation failed", "Target account cannot receive imports.");
+                throw new DocumentImportProblemException(400, "validation_failed", "Validation failed", "Statements cannot be imported into an archived or clearing account.");
             }
 
             var periodExists = await db.StatementPeriods
@@ -763,7 +771,7 @@ public sealed partial class DocumentImportService(
 
             if (periodExists)
             {
-                throw new DocumentImportProblemException(409, "already_committed", "This account section has already been committed");
+                throw new DocumentImportProblemException(409, "already_committed", "This account section has already been committed.");
             }
 
             unclassifiedCategory = await db.Categories
@@ -785,7 +793,7 @@ public sealed partial class DocumentImportService(
                 {
                     if (!validLineIndices.Contains(decision.LineIndex))
                     {
-                        throw new DocumentImportProblemException(400, "validation_failed", "Validation failed", "Invalid lineIndex in duplicateDecisions.");
+                        throw new DocumentImportProblemException(400, "validation_failed", "Validation failed", "One of the duplicate selections is no longer valid. Refresh the preview and try again.");
                     }
 
                     if (decision.Decision == "skip")
@@ -794,7 +802,7 @@ public sealed partial class DocumentImportService(
                     }
                     else if (decision.Decision != "keep")
                     {
-                        throw new DocumentImportProblemException(400, "validation_failed", "Validation failed", "Duplicate decision must be keep or skip.");
+                        throw new DocumentImportProblemException(400, "validation_failed", "Validation failed", "Duplicate selection must be Keep or Skip.");
                     }
                 }
             }
@@ -965,6 +973,56 @@ public sealed partial class DocumentImportService(
             linesAdded++;
         }
 
+        var stagedAdjustments = ParseRoundingAdjustments(section.RoundingAdjustmentsJson);
+        if (stagedAdjustments.Count > 0)
+        {
+            var stagedLinesByIndex = stagedLines.ToDictionary(static l => l.LineIndex);
+            var existingKeys = (await writeDb.Entries
+                    .AsNoTracking()
+                    .Where(e => e.RoundingKey != null)
+                    .Select(static e => e.RoundingKey!)
+                    .ToListAsync(cancellationToken)
+                    .ConfigureAwait(false))
+                .ToHashSet(StringComparer.Ordinal);
+
+            foreach (var adjustment in stagedAdjustments)
+            {
+                var roundingKey = ComputeRoundingKey(
+                    targetAccountId,
+                    section.PeriodEnd,
+                    adjustment,
+                    stagedLinesByIndex);
+
+                if (!existingKeys.Add(roundingKey))
+                {
+                    continue;
+                }
+
+                var accountDelta = Money.FromDecimal(adjustment.AccountDelta);
+                var isCreditToAccount = accountDelta.IsPositive;
+                var category = isCreditToAccount
+                    ? ResolveRoundingIncomeCategory(classificationContext.CategoriesById.Values)
+                    : ResolveRoundingExpenseCategory(classificationContext.CategoriesById.Values);
+
+                var builtAdjustment = EntryBuilder.Create(
+                        adjustment.PostingDate,
+                        isCreditToAccount ? EntryKinds.Income : EntryKinds.Spend,
+                        EntryOrigins.Derived,
+                        Truncate($"Bank statement rounding adjustment ({adjustment.Location})", 200))
+                    .WithSourceDocument(documentId)
+                    .WithRoundingKey(roundingKey)
+                    .AddAccountPosting(targetAccountId, targetAccount.Kind, accountDelta)
+                    .AddCategoryPosting(category.Id, category.Kind, category.Name, -accountDelta)
+                    .Build();
+
+                await StatementImportDataOperations
+                    .InsertPostedDerivedEntryAsync(writeDb, builtAdjustment, now, cancellationToken)
+                    .ConfigureAwait(false);
+
+                addedLineMonths.Add(MonthCoverageService.FormatYearMonth(adjustment.PostingDate));
+            }
+        }
+
         writeDb.StatementPeriods.Add(new StatementPeriodEntity
         {
             AccountId = targetAccountId,
@@ -1119,6 +1177,34 @@ public sealed partial class DocumentImportService(
         }
 
         var now = timeProvider.GetUtcNow();
+        var docRoundingEntries = await db.Entries
+            .Where(e => e.DocumentId == documentId && e.RoundingKey != null)
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false);
+
+        if (docRoundingEntries.Count > 0)
+        {
+            var survivingOwners = await ResolveSurvivingRoundingKeyOwnersAsync(db, cancellationToken)
+                .ConfigureAwait(false);
+
+            foreach (var entry in docRoundingEntries)
+            {
+                if (entry.RoundingKey is not null
+                    && survivingOwners.TryGetValue(entry.RoundingKey, out var survivingDocId))
+                {
+                    entry.DocumentId = survivingDocId;
+                    entry.UpdatedAt = now;
+                    await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+                }
+                else
+                {
+                    await StatementImportDataOperations
+                        .DeleteDerivedEntryWithContextAsync(db, entry, cancellationToken)
+                        .ConfigureAwait(false);
+                }
+            }
+        }
+
         doc.Status = DocumentStatuses.Undone;
         doc.CommittedAt = null;
         doc.UpdatedAt = now;
@@ -1308,7 +1394,7 @@ public sealed partial class DocumentImportService(
 
         if (doc.Status is not (DocumentStatuses.Parsed or DocumentStatuses.Undone or DocumentStatuses.Committed))
         {
-            throw new DocumentImportProblemException(409, "not_parsed", "Document has not been parsed yet");
+            throw new DocumentImportProblemException(409, "not_parsed", "Document is still parsing. Wait a moment for it to finish.");
         }
     }
 
@@ -1401,7 +1487,7 @@ public sealed partial class DocumentImportService(
         if (requestedSectionIndex is int idx)
         {
             return sections.FirstOrDefault(s => s.SectionIndex == idx)
-                ?? throw new DocumentImportProblemException(400, "validation_failed", "Validation failed", "Requested sectionIndex was not found in document.");
+                ?? throw new DocumentImportProblemException(400, "validation_failed", "Validation failed", "The selected statement section was not found in this document.");
         }
 
         if (explicitAccountId is int reqAcctId)
@@ -1476,6 +1562,169 @@ public sealed partial class DocumentImportService(
             RunningBalance: line.RunningBalance is decimal rb ? Money.FromDecimal(rb).ToApiString() : null,
             Page: line.Page,
             RowOnPage: line.RowOnPage);
+
+    private static string? SerializeRoundingAdjustments(IReadOnlyList<StatementRoundingAdjustment> adjustments)
+    {
+        if (adjustments.Count == 0)
+        {
+            return null;
+        }
+
+        var records = adjustments.Select(static a => new StagedRoundingAdjustmentRecord(
+            a.Check,
+            a.Location,
+            a.PostingDate,
+            a.LineIndex,
+            a.ExpectedBalance.Amount,
+            a.FoundBalance.Amount,
+            a.AccountDelta.Amount)).ToList();
+
+        return JsonSerializer.Serialize(records);
+    }
+
+    private static IReadOnlyList<StagedRoundingAdjustmentRecord> ParseRoundingAdjustments(string? json)
+    {
+        if (string.IsNullOrWhiteSpace(json))
+        {
+            return [];
+        }
+
+        return JsonSerializer.Deserialize<List<StagedRoundingAdjustmentRecord>>(json) ?? [];
+    }
+
+    private static RoundingAdjustmentDto ToRoundingAdjustmentDto(StagedRoundingAdjustmentRecord record) =>
+        new(
+            Check: record.Check,
+            Location: record.Location,
+            PostingDate: record.PostingDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+            ExpectedBalance: Money.FromDecimal(record.ExpectedBalance).ToApiString(),
+            FoundBalance: Money.FromDecimal(record.FoundBalance).ToApiString(),
+            AccountDelta: Money.FromDecimal(record.AccountDelta).ToApiString());
+
+    private static string ComputeRoundingKey(
+        int accountId,
+        DateOnly periodEnd,
+        StagedRoundingAdjustmentRecord adjustment,
+        IReadOnlyDictionary<int, StagedStatementLineEntity> linesByIndex)
+    {
+        if (adjustment.LineIndex is int lineIndex && linesByIndex.TryGetValue(lineIndex, out var line))
+        {
+            var lineKey = LineKey.Compute(
+                accountId,
+                line.PostingDate,
+                Money.FromDecimal(line.Amount),
+                line.Direction,
+                line.Reference,
+                line.Occurrence);
+            return $"rb|{accountId}|{lineKey}";
+        }
+
+        return $"oc|{accountId}|{periodEnd:yyyy-MM-dd}";
+    }
+
+    private static CategoryEntity ResolveRoundingIncomeCategory(IEnumerable<CategoryEntity> categories) =>
+        categories.FirstOrDefault(static c => c.Kind == CategoryKinds.Income && c.Name == "Other income")
+        ?? categories.Where(static c => c.Kind == CategoryKinds.Income && c.ArchivedAt == null).OrderBy(static c => c.Id).FirstOrDefault()
+        ?? categories.Where(static c => c.Kind == CategoryKinds.Income).OrderBy(static c => c.Id).FirstOrDefault()
+        ?? throw new InvalidOperationException("No income category is available for bank rounding adjustments.");
+
+    private static CategoryEntity ResolveRoundingExpenseCategory(IEnumerable<CategoryEntity> categories) =>
+        categories.FirstOrDefault(static c => c.Kind == CategoryKinds.Expense && c.Name == "Bank and card fees")
+        ?? categories.Where(static c => c.Kind == CategoryKinds.Expense && c.ArchivedAt == null).OrderBy(static c => c.Id).FirstOrDefault()
+        ?? categories.Where(static c => c.Kind == CategoryKinds.Expense).OrderBy(static c => c.Id).FirstOrDefault()
+        ?? throw new InvalidOperationException("No expense category is available for bank rounding adjustments.");
+
+    private static async Task<Dictionary<string, int>> ResolveSurvivingRoundingKeyOwnersAsync(
+        TrueTallyDbContext db,
+        CancellationToken cancellationToken)
+    {
+        var remainingPeriods = await db.StatementPeriods
+            .AsNoTracking()
+            .OrderBy(static p => p.DocumentId)
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false);
+
+        if (remainingPeriods.Count == 0)
+        {
+            return new Dictionary<string, int>(StringComparer.Ordinal);
+        }
+
+        var remainingDocIds = remainingPeriods.Select(static p => p.DocumentId).Distinct().ToList();
+        var candidateSections = await db.StagedStatementSections
+            .AsNoTracking()
+            .Where(s => remainingDocIds.Contains(s.DocumentId) && s.RoundingAdjustmentsJson != null)
+            .OrderBy(static s => s.DocumentId)
+            .ThenBy(static s => s.SectionIndex)
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false);
+
+        if (candidateSections.Count == 0)
+        {
+            return new Dictionary<string, int>(StringComparer.Ordinal);
+        }
+
+        var candidateDocIds = candidateSections.Select(static s => s.DocumentId).Distinct().ToList();
+        var sectionCountsByDoc = await db.StagedStatementSections
+            .AsNoTracking()
+            .Where(s => candidateDocIds.Contains(s.DocumentId))
+            .GroupBy(static s => s.DocumentId)
+            .ToDictionaryAsync(static g => g.Key, static g => g.Count(), cancellationToken)
+            .ConfigureAwait(false);
+
+        var periodsByDoc = remainingPeriods
+            .GroupBy(static p => p.DocumentId)
+            .ToDictionary(static g => g.Key, static g => (IReadOnlyList<StatementPeriodEntity>)g.ToList());
+
+        var candidateSectionIds = candidateSections.Select(static s => s.Id).ToList();
+        var linesBySectionId = (await db.StagedStatementLines
+                .AsNoTracking()
+                .Where(l => candidateSectionIds.Contains(l.SectionId))
+                .ToListAsync(cancellationToken)
+                .ConfigureAwait(false))
+            .GroupBy(static l => l.SectionId)
+            .ToDictionary(
+                static g => g.Key,
+                static g => (IReadOnlyDictionary<int, StagedStatementLineEntity>)g.ToDictionary(static x => x.LineIndex));
+
+        var owners = new Dictionary<string, int>(StringComparer.Ordinal);
+        foreach (var section in candidateSections)
+        {
+            if (!periodsByDoc.TryGetValue(section.DocumentId, out var docPeriods))
+            {
+                continue;
+            }
+
+            var totalSections = sectionCountsByDoc.GetValueOrDefault(section.DocumentId, 1);
+            var matchedPeriod = FindCommittedPeriod(section, docPeriods, totalSections);
+            if (matchedPeriod is null)
+            {
+                continue;
+            }
+
+            var sectionLines = linesBySectionId.GetValueOrDefault(section.Id)
+                ?? new Dictionary<int, StagedStatementLineEntity>();
+            foreach (var adj in ParseRoundingAdjustments(section.RoundingAdjustmentsJson))
+            {
+                var key = ComputeRoundingKey(
+                    matchedPeriod.AccountId,
+                    section.PeriodEnd,
+                    adj,
+                    sectionLines);
+                owners.TryAdd(key, section.DocumentId);
+            }
+        }
+
+        return owners;
+    }
+
+    private sealed record StagedRoundingAdjustmentRecord(
+        string Check,
+        string Location,
+        DateOnly PostingDate,
+        int? LineIndex,
+        decimal ExpectedBalance,
+        decimal FoundBalance,
+        decimal AccountDelta);
 
     private static string Truncate(string value, int maxLength)
     {

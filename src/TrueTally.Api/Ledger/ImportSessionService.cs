@@ -40,7 +40,7 @@ public sealed partial class ImportSessionService(
     {
         if (targetMonth is not null && !YearMonthRegex().IsMatch(targetMonth))
         {
-            throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "targetMonth must use YYYY-MM format.");
+            throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Target month must be a valid month (YYYY-MM).");
         }
 
         await using var db = await dbFactory.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);

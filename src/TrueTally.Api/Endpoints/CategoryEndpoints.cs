@@ -49,7 +49,7 @@ public static class CategoryEndpoints
             }
             catch (JsonException)
             {
-                return TrueTallyProblem.Result(StatusCodes.Status400BadRequest, "validation_failed", "Validation failed", "Request body must be valid JSON.");
+                return ApiMessages.ValidationProblem(ApiMessages.InvalidRequestFormat);
             }
 
             using (doc)
@@ -57,7 +57,7 @@ public static class CategoryEndpoints
                 var root = doc.RootElement;
                 if (root.ValueKind != JsonValueKind.Object)
                 {
-                    return TrueTallyProblem.Result(StatusCodes.Status400BadRequest, "validation_failed", "Validation failed", "Category input must be a JSON object.");
+                    return ApiMessages.ValidationProblem(ApiMessages.InvalidRequestFormat);
                 }
 
                 if (!root.TryGetProperty("kind", out var kindEl)
@@ -65,7 +65,7 @@ public static class CategoryEndpoints
                     || kindEl.GetString() is not { } kind
                     || kind is not (CategoryKinds.Income or CategoryKinds.Expense))
                 {
-                    return TrueTallyProblem.Result(StatusCodes.Status400BadRequest, "validation_failed", "Validation failed", "kind must be 'income' or 'expense'.");
+                    return ApiMessages.ValidationProblem("Category type must be Income or Expense.");
                 }
 
                 if (!root.TryGetProperty("name", out var nameEl)
@@ -73,7 +73,7 @@ public static class CategoryEndpoints
                     || nameEl.GetString()?.Trim() is not { } name
                     || name.Length is < 1 or > 60)
                 {
-                    return TrueTallyProblem.Result(StatusCodes.Status400BadRequest, "validation_failed", "Validation failed", "name must be 1 to 60 characters.");
+                    return ApiMessages.ValidationProblem("Category name must be between 1 and 60 characters.");
                 }
 
                 if (!root.TryGetProperty("defaultBucket", out var bucketEl)
@@ -81,12 +81,12 @@ public static class CategoryEndpoints
                     || bucketEl.GetString() is not { } defaultBucket
                     || !Buckets.All.Contains(defaultBucket))
                 {
-                    return TrueTallyProblem.Result(StatusCodes.Status400BadRequest, "validation_failed", "Validation failed", "defaultBucket must be need, want, or none.");
+                    return ApiMessages.ValidationProblem("Default bucket must be Need, Want, or None.");
                 }
 
                 if (kind == CategoryKinds.Income && defaultBucket != Buckets.None)
                 {
-                    return TrueTallyProblem.Result(StatusCodes.Status400BadRequest, "validation_failed", "Validation failed", "Income categories must have defaultBucket 'none'.");
+                    return ApiMessages.ValidationProblem("Income categories cannot use a Need or Want bucket.");
                 }
 
                 int? parentId = null;
@@ -94,7 +94,7 @@ public static class CategoryEndpoints
                 {
                     if (parentEl.ValueKind != JsonValueKind.Number || !parentEl.TryGetInt32(out var pid))
                     {
-                        return TrueTallyProblem.Result(StatusCodes.Status400BadRequest, "validation_failed", "Validation failed", "parentId must be an integer.");
+                        return ApiMessages.ValidationProblem("Please select a valid parent category.");
                     }
 
                     var parent = await db.Categories
@@ -106,11 +106,7 @@ public static class CategoryEndpoints
                         || parent.Kind != kind
                         || parent.ParentId is not null)
                     {
-                        return TrueTallyProblem.Result(
-                            StatusCodes.Status400BadRequest,
-                            "validation_failed",
-                            "Validation failed",
-                            "parentId must reference a top-level category of the same kind.");
+                        return ApiMessages.ValidationProblem("Parent category must be a top-level category of the same type.");
                     }
 
                     parentId = pid;
@@ -170,7 +166,7 @@ public static class CategoryEndpoints
             }
             catch (JsonException)
             {
-                return TrueTallyProblem.Result(StatusCodes.Status400BadRequest, "validation_failed", "Validation failed", "Request body must be valid JSON.");
+                return ApiMessages.ValidationProblem(ApiMessages.InvalidRequestFormat);
             }
 
             using (doc)
@@ -178,7 +174,7 @@ public static class CategoryEndpoints
                 var root = doc.RootElement;
                 if (root.ValueKind != JsonValueKind.Object)
                 {
-                    return TrueTallyProblem.Result(StatusCodes.Status400BadRequest, "validation_failed", "Validation failed", "Patch body must be a JSON object.");
+                    return ApiMessages.ValidationProblem(ApiMessages.InvalidRequestFormat);
                 }
 
                 var now = timeProvider.GetUtcNow();
@@ -192,14 +188,14 @@ public static class CategoryEndpoints
                         || nameEl.GetString()?.Trim() is not { } newName
                         || newName.Length is < 1 or > 60)
                     {
-                        return TrueTallyProblem.Result(StatusCodes.Status400BadRequest, "validation_failed", "Validation failed", "name must be 1 to 60 characters.");
+                        return ApiMessages.ValidationProblem("Category name must be between 1 and 60 characters.");
                     }
 
                     if (!string.Equals(newName, category.Name, StringComparison.Ordinal))
                     {
                         if (category.IsSystem)
                         {
-                            return TrueTallyProblem.Result(StatusCodes.Status400BadRequest, "validation_failed", "Validation failed", "System categories cannot be renamed.");
+                            return ApiMessages.ValidationProblem("System categories cannot be renamed.");
                         }
 
                         var duplicate = await db.Categories
@@ -209,7 +205,7 @@ public static class CategoryEndpoints
 
                         if (duplicate)
                         {
-                            return TrueTallyProblem.Result(StatusCodes.Status400BadRequest, "validation_failed", "Validation failed", "Category name already exists.");
+                            return ApiMessages.ValidationProblem("Another category already uses that name.");
                         }
 
                         category.Name = newName;
@@ -220,13 +216,13 @@ public static class CategoryEndpoints
                 {
                     if (archivedEl.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
                     {
-                        return TrueTallyProblem.Result(StatusCodes.Status400BadRequest, "validation_failed", "Validation failed", "archived must be boolean.");
+                        return ApiMessages.ValidationProblem("Archived setting must be true or false.");
                     }
 
                     var archive = archivedEl.GetBoolean();
                     if (archive && category.IsSystem)
                     {
-                        return TrueTallyProblem.Result(StatusCodes.Status400BadRequest, "validation_failed", "Validation failed", "System categories cannot be archived.");
+                        return ApiMessages.ValidationProblem("System categories cannot be archived.");
                     }
 
                     category.ArchivedAt = archive ? (category.ArchivedAt ?? now) : null;
@@ -238,23 +234,19 @@ public static class CategoryEndpoints
                         || bucketEl.GetString() is not { } newBucket
                         || !Buckets.All.Contains(newBucket))
                     {
-                        return TrueTallyProblem.Result(StatusCodes.Status400BadRequest, "validation_failed", "Validation failed", "defaultBucket must be need, want, or none.");
+                        return ApiMessages.ValidationProblem("Default bucket must be Need, Want, or None.");
                     }
 
                     if (category.Kind != CategoryKinds.Expense && newBucket != Buckets.None)
                     {
-                        return TrueTallyProblem.Result(StatusCodes.Status400BadRequest, "validation_failed", "Validation failed", "Only expense categories can use need or want.");
+                        return ApiMessages.ValidationProblem("Only expense categories can use Need or Want.");
                     }
 
                     if (!string.Equals(newBucket, category.DefaultBucket, StringComparison.Ordinal))
                     {
                         if (!root.TryGetProperty("appliesFrom", out var appliesEl))
                         {
-                            return TrueTallyProblem.Result(
-                                StatusCodes.Status400BadRequest,
-                                "validation_failed",
-                                "Validation failed",
-                                "appliesFrom is required when changing defaultBucket (D-060).");
+                            return ApiMessages.ValidationProblem("Choose when this bucket change takes effect (all past data or a start date).");
                         }
 
                         if (appliesEl.ValueKind == JsonValueKind.Null)
@@ -269,11 +261,7 @@ public static class CategoryEndpoints
                         }
                         else
                         {
-                            return TrueTallyProblem.Result(
-                                StatusCodes.Status400BadRequest,
-                                "validation_failed",
-                                "Validation failed",
-                                "appliesFrom must be null or a YYYY-MM-DD date.");
+                            return ApiMessages.ValidationProblem("Effective date must be blank (all past data) or a valid date (YYYY-MM-DD).");
                         }
 
                         category.DefaultBucket = newBucket;

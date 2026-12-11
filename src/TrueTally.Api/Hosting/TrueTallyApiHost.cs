@@ -366,7 +366,8 @@ public static class TrueTallyApiHost
                         context,
                         StatusCodes.Status500InternalServerError,
                         code: "internal_error",
-                        title: "Internal server error",
+                        title: "Something went wrong",
+                        detail: ApiMessages.DefaultStatusDetail(StatusCodes.Status500InternalServerError),
                         cancellationToken: context.RequestAborted).ConfigureAwait(false);
                 }
                 else
@@ -395,6 +396,7 @@ public static class TrueTallyApiHost
                     httpContext,
                     status,
                     code: TrueTallyProblem.CodeForStatus(status),
+                    detail: ApiMessages.DefaultStatusDetail(status),
                     cancellationToken: httpContext.RequestAborted).ConfigureAwait(false);
             }
         });

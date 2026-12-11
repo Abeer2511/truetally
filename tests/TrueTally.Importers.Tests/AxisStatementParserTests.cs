@@ -159,6 +159,52 @@ public sealed class AxisStatementParserTests
         totalsEx.Found.ShouldBe("200.00");
     }
 
+    [Fact]
+    public void Tolerates_small_bank_rounding_jump_on_axis_and_records_adjustment()
+    {
+        var doc = BuildSyntheticAxisWordDoc(
+            opening: "5000.00",
+            rows:
+            [
+                ("01-11-2026", "UPI/P2A/111111111111/VENDOR/Food", "1000.00", "", "4000.01"),
+                ("15-11-2026", "NEFT/222222/SALARY", "", "200.00", "4200.01"),
+            ],
+            totalDebit: "1000.00",
+            totalCredit: "200.00",
+            closing: "4200.01");
+
+        var parsed = AxisStatementParser.Parse(doc);
+
+        var section = parsed.Sections[0];
+        section.Lines.Count.ShouldBe(2);
+        section.RoundingAdjustments.Count.ShouldBe(1);
+        var adj = section.RoundingAdjustments[0];
+        adj.Check.ShouldBe("running_balance");
+        adj.Location.ShouldBe("page 1, row 1");
+        adj.PostingDate.ShouldBe(new DateOnly(2026, 11, 1));
+        adj.ExpectedBalance.ShouldBe(Money.FromDecimal(4000.00m));
+        adj.FoundBalance.ShouldBe(Money.FromDecimal(4000.01m));
+        adj.AccountDelta.ShouldBe(Money.FromDecimal(0.01m));
+    }
+
+    [Fact]
+    public void Rejects_axis_balance_difference_exceeding_five_paise()
+    {
+        var doc = BuildSyntheticAxisWordDoc(
+            opening: "5000.00",
+            rows:
+            [
+                ("01-11-2026", "UPI/P2A/111111111111/VENDOR/Food", "1000.00", "", "4000.06"),
+            ],
+            totalDebit: "1000.00",
+            totalCredit: "0.00",
+            closing: "4000.06");
+
+        var ex = Should.Throw<StatementParseException>(() => AxisStatementParser.Parse(doc));
+        ex.Code.ShouldBe("balance_check_failed");
+        ex.Check.ShouldBe("running_balance");
+    }
+
     private static WordDocument BuildSyntheticAxisWordDoc(
         string opening,
         IReadOnlyList<(string Date, string Particulars, string Debit, string Credit, string Balance)> rows,
