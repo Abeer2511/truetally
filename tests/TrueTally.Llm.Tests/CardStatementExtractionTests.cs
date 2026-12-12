@@ -102,8 +102,8 @@ public sealed class CardStatementExtractionTests
               "periodEnd": "2026-10-10",
               "openingBalance": "17497.14",
               "closingBalance": "9722.28",
-              "totalDebits": "13611.15",
-              "totalCredits": "21386.01",
+              "summaryDebitParts": ["13097.85", "0.00", "513.30"],
+              "summaryCreditParts": ["17497.14", "3888.87"],
               "lines": [
                 { "postingDate": "2026-08-15", "amount": "824.25", "direction": "C", "reference": null, "description": "WAVERG,BRENDMEER HALON CRAVEN", "page": 1, "rowOnPage": 1 },
                 { "postingDate": "2026-09-10", "amount": "10596.60", "direction": "D", "reference": null, "description": "WAVERO PERONOR DRELKEL,STELANRAL HALON CRAVEN", "page": 1, "rowOnPage": 2 },
@@ -280,6 +280,32 @@ public sealed class CardStatementExtractionTests
         var badDebitResult = ExtractedStatementVerifier.Verify(DocTypes.AxisCard, badDebits);
         badDebitResult.Passed.ShouldBeFalse();
         badDebitResult.FailedCheck.ShouldBe("total_debits");
+
+        const string badSummaryParts = """
+            {
+              "accountType": "CREDIT CARD",
+              "maskedAccountNumber": "857385******5574",
+              "periodStart": "2026-09-12",
+              "periodEnd": "2026-10-10",
+              "openingBalance": "100.00",
+              "closingBalance": "150.00",
+              "summaryDebitParts": ["150.00", "0.00", "50.00"],
+              "summaryCreditParts": ["100.00", "10.00"],
+              "lines": [
+                { "postingDate": "2026-09-15", "amount": "100.00", "direction": "C", "reference": null, "description": "BBPS PAYMENT", "page": 1, "rowOnPage": 1 },
+                { "postingDate": "2026-09-20", "amount": "150.00", "direction": "D", "reference": null, "description": "PURCHASE", "page": 1, "rowOnPage": 2 },
+                { "postingDate": "2026-09-23", "amount": "50.00", "direction": "D", "reference": null, "description": "ANNUAL FEE", "page": 1, "rowOnPage": 3 }
+              ]
+            }
+            """;
+
+        var badCreditPartsResult = ExtractedStatementVerifier.Verify(DocTypes.AxisCard, badSummaryParts);
+        badCreditPartsResult.Passed.ShouldBeFalse();
+        badCreditPartsResult.FailedCheck.ShouldBe("total_credits");
+
+        var negDebitPart = ExtractedStatementVerifier.Verify(DocTypes.AxisCard, badSummaryParts.Replace("\"150.00\", \"0.00\"", "\"-150.00\", \"0.00\"", StringComparison.Ordinal));
+        negDebitPart.Passed.ShouldBeFalse();
+        negDebitPart.FailedCheck.ShouldBe("total_debits");
     }
 
     [Fact]
@@ -304,8 +330,8 @@ public sealed class CardStatementExtractionTests
                   "periodEnd": "2026-08-08",
                   "openingBalance": "9782.51",
                   "closingBalance": "16478.02",
-                  "totalDebits": "16478.02",
-                  "totalCredits": "9782.51",
+                  "summaryDebitParts": ["16478.02", "0.00"],
+                  "summaryCreditParts": ["9782.51"],
                   "lines": [
                     { "postingDate": "2026-07-25", "amount": "9782.51", "direction": "C", "reference": null, "description": "DIRECT DEBIT PAYMENT(ACH)", "page": 1, "rowOnPage": 1 },
                     { "postingDate": "2026-07-11", "amount": "3310.55", "direction": "D", "reference": null, "description": "NELIAMOR STORE", "page": 1, "rowOnPage": 2 },
@@ -400,8 +426,8 @@ public sealed class CardStatementExtractionTests
                   "periodEnd": "2026-10-12",
                   "openingBalance": "11584.56",
                   "closingBalance": "3527.82",
-                  "totalDebits": "3527.82",
-                  "totalCredits": "11584.56",
+                  "summaryDebitParts": ["3527.82", "0.00"],
+                  "summaryCreditParts": ["11584.56"],
                   "lines": [
                     { "postingDate": "2026-09-19", "amount": "11584.56", "direction": "C", "reference": "69539249968", "description": "ORVE Payment ulvertor", "page": 1, "rowOnPage": 1 },
                     { "postingDate": "2026-09-22", "amount": "98.28", "direction": "D", "reference": "50928063630", "description": "QUORIN SOV IN TARINVA SOVALMORI IN", "page": 1, "rowOnPage": 2 },

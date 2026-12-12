@@ -14,7 +14,9 @@ public sealed record ExtractedStatementPayload(
     [property: JsonPropertyName("closingBalance")] string ClosingBalance,
     [property: JsonPropertyName("totalDebits")] string? TotalDebits,
     [property: JsonPropertyName("totalCredits")] string? TotalCredits,
-    [property: JsonPropertyName("lines")] IReadOnlyList<ExtractedTransactionRow> Lines);
+    [property: JsonPropertyName("lines")] IReadOnlyList<ExtractedTransactionRow> Lines,
+    [property: JsonPropertyName("summaryDebitParts")] IReadOnlyList<string>? SummaryDebitParts = null,
+    [property: JsonPropertyName("summaryCreditParts")] IReadOnlyList<string>? SummaryCreditParts = null);
 
 public sealed record ExtractedTransactionRow(
     [property: JsonPropertyName("postingDate")] string PostingDate,
@@ -185,34 +187,14 @@ public static class ExtractedStatementVerifier
                 RowOnPage: (short)Math.Min(short.MaxValue, rowOnPage)));
         }
 
-        if (!string.IsNullOrWhiteSpace(payload.TotalDebits))
+        if (VerifySummaryTotal("total_debits", payload.SummaryDebitParts, payload.TotalDebits, totalDebits) is { } debitFailure)
         {
-            if (!Money.TryParse(payload.TotalDebits, out var expectedDebits))
-            {
-                return Fail("total_debits", "total_debits at document: invalid decimal amount");
-            }
-
-            if (totalDebits != expectedDebits)
-            {
-                return Fail(
-                    "total_debits",
-                    $"total_debits at document: expected {expectedDebits.ToApiString()}, found {totalDebits.ToApiString()}");
-            }
+            return debitFailure;
         }
 
-        if (!string.IsNullOrWhiteSpace(payload.TotalCredits))
+        if (VerifySummaryTotal("total_credits", payload.SummaryCreditParts, payload.TotalCredits, totalCredits) is { } creditFailure)
         {
-            if (!Money.TryParse(payload.TotalCredits, out var expectedCredits))
-            {
-                return Fail("total_credits", "total_credits at document: invalid decimal amount");
-            }
-
-            if (totalCredits != expectedCredits)
-            {
-                return Fail(
-                    "total_credits",
-                    $"total_credits at document: expected {expectedCredits.ToApiString()}, found {totalCredits.ToApiString()}");
-            }
+            return creditFailure;
         }
 
         if (running != closingBalance)
@@ -262,6 +244,53 @@ public static class ExtractedStatementVerifier
             Sections: [section]);
 
         return new ExtractionVerificationResult(true, null, null, parsedStatement);
+    }
+
+    private static ExtractionVerificationResult? VerifySummaryTotal(
+        string checkName,
+        IReadOnlyList<string>? summaryParts,
+        string? legacyTotal,
+        Money computedLineSum)
+    {
+        if (summaryParts is { Count: > 0 })
+        {
+            var expected = Money.Zero;
+            foreach (var rawPart in summaryParts)
+            {
+                if (!Money.TryParse(rawPart, out var part) || part.IsNegative)
+                {
+                    return Fail(checkName, $"{checkName} at document: invalid decimal amount");
+                }
+
+                expected += part;
+            }
+
+            if (computedLineSum != expected)
+            {
+                return Fail(
+                    checkName,
+                    $"{checkName} at document: expected {expected.ToApiString()}, found {computedLineSum.ToApiString()}");
+            }
+
+            return null;
+        }
+
+        if (!string.IsNullOrWhiteSpace(legacyTotal))
+        {
+            if (!Money.TryParse(legacyTotal, out var expected))
+            {
+                return Fail(checkName, $"{checkName} at document: invalid decimal amount");
+            }
+
+            if (computedLineSum != expected)
+            {
+                return Fail(
+                    checkName,
+                    $"{checkName} at document: expected {expected.ToApiString()}, found {computedLineSum.ToApiString()}");
+            }
+        }
+
+        return null;
     }
 
     private static ExtractionVerificationResult Fail(string check, string detail) =>

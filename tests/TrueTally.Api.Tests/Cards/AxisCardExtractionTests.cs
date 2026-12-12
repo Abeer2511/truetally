@@ -112,8 +112,8 @@ public sealed class AxisCardExtractionTests
               "periodEnd": "2026-10-31",
               "openingBalance": "538.86",
               "closingBalance": "48.75",
-              "totalDebits": "3186.30",
-              "totalCredits": "3676.41",
+              "summaryDebitParts": ["3186.30", "0.00", "0.00"],
+              "summaryCreditParts": ["538.86", "3137.55"],
               "lines": [
                 { "postingDate": "2026-09-14", "amount": "538.86", "direction": "C", "reference": null, "description": "XERO PAYMENT BRENDQUE - PQ543023DBWKNHU973EO", "page": 1, "rowOnPage": 1 },
                 { "postingDate": "2026-09-22", "amount": "3094.00", "direction": "D", "reference": null, "description": "FENDELSO STORE", "page": 1, "rowOnPage": 2 },
