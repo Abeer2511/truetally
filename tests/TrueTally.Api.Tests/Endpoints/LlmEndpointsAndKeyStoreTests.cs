@@ -35,12 +35,20 @@ public sealed class LlmEndpointsAndKeyStoreTests
         initialUsage.OpenAiKeyConfigured.ShouldBeFalse();
         initialUsage.CallCount.ShouldBe(0);
         initialUsage.TotalCostUsd.ShouldBe("0.000000");
+        initialUsage.LastCallOutcome.ShouldBeNull();
+        initialUsage.LastCallAt.ShouldBeNull();
+
+        var initialHealth = await harness.Client.GetFromJsonAsync<HealthDto>("/api/health");
+        initialHealth!.Components.Single(c => c.Name == "openai_key").Status.ShouldBe("warn");
 
         // Configure key through OpenAiKeyStore (DPAPI-compatible test protector in harness) and patch LLM settings.
         var keyStore = harness.Services.GetRequiredService<OpenAiKeyStore>();
         const string fakeApiKey = "sk-proj-fake-key-for-unit-test";
         keyStore.SaveApiKey(fakeApiKey);
         keyStore.TryReadApiKey().ShouldBe(fakeApiKey);
+
+        var keySetHealth = await harness.Client.GetFromJsonAsync<HealthDto>("/api/health");
+        keySetHealth!.Components.Single(c => c.Name == "openai_key").Status.ShouldBe("ok");
 
         using (var patchResp = await harness.Client.PatchAsJsonAsync("/api/settings", new
         {
@@ -87,7 +95,38 @@ public sealed class LlmEndpointsAndKeyStoreTests
         updatedUsage.TotalCostUsd.ShouldBe("1.600000");
         updatedUsage.SoftWarningUsd.ShouldBe("1.50");
         updatedUsage.SoftWarningTriggered.ShouldBeTrue();
+        updatedUsage.LastCallOutcome.ShouldBe(LlmCallOutcomes.Ok);
+        updatedUsage.LastCallAt.ShouldNotBeNull();
         updatedUsage.RecentCalls.Count.ShouldBe(1);
+
+        // If the most recent AI call failed, openai_key health switches to warn and /api/llm/usage surfaces it.
+        await using (var db = await dbFactory.CreateDbContextAsync())
+        {
+            db.LlmCalls.Add(new LlmCallEntity
+            {
+                Purpose = LlmCallPurposes.ExtractCard,
+                ModelRequested = "gpt-5-mini",
+                ModelReturned = null,
+                PromptVersion = "card-v3",
+                SchemaVersion = "1",
+                InputTokens = 100,
+                OutputTokens = 0,
+                CostUsd = 0m,
+                LatencyMs = 200,
+                Outcome = LlmCallOutcomes.HttpError,
+                Attempt = 1,
+                At = new DateTimeOffset(2026, 12, 11, 9, 45, 0, TimeSpan.Zero),
+            });
+            await db.SaveChangesAsync();
+        }
+
+        var failedHealth = await harness.Client.GetFromJsonAsync<HealthDto>("/api/health");
+        var openAiHealth = failedHealth!.Components.Single(c => c.Name == "openai_key");
+        openAiHealth.Status.ShouldBe("warn");
+        openAiHealth.Message.ShouldContain("last AI call failed");
+
+        var afterFailUsage = await harness.Client.GetFromJsonAsync<LlmUsageDto>("/api/llm/usage");
+        afterFailUsage!.LastCallOutcome.ShouldBe(LlmCallOutcomes.HttpError);
 
         // Verify bad month parameter returns 400 validation_failed.
         using (var badMonth = await harness.Client.GetAsync("/api/llm/usage?month=2026-13"))

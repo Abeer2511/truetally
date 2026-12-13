@@ -26,6 +26,7 @@ import {
 import { LineFilterBar } from "@/features/lines/LineFilterBar";
 import { LinesPage } from "@/features/lines/LinesPage";
 import { TransfersPanel } from "@/features/transfers/TransfersPanel";
+import { filterAccountOptions } from "@/lib/accountPickers";
 import { formatDateOnly } from "@/lib/dates";
 import { toDisplayErrorMessage } from "@/lib/errors";
 import { formatInr, parsePaise } from "@/lib/money";
@@ -123,6 +124,7 @@ export function ReviewPage({ initialTab = "unknown" }: { initialTab?: ReviewTab 
   const [rulePriority, setRulePriority] = useState("100");
   const [ruleAppliesAll, setRuleAppliesAll] = useState(true);
   const [ruleAppliesDate, setRuleAppliesDate] = useState("");
+  const [showAllRuleAccounts, setShowAllRuleAccounts] = useState(false);
   const [previewResult, setPreviewResult] = useState<RulePreview | null>(null);
 
   const [feedback, setFeedback] = useState<string | null>(null);
@@ -209,6 +211,27 @@ export function ReviewPage({ initialTab = "unknown" }: { initialTab?: ReviewTab 
   const visibleAccounts = useMemo(
     () => accounts.filter((a) => a.kind !== "clearing" && !a.archived),
     [accounts],
+  );
+
+  const filteredRuleScopeAccounts = useMemo(
+    () =>
+      filterAccountOptions(visibleAccounts, {
+        mode: "everyday",
+        showAll: showAllRuleAccounts,
+        selectedAccountIds: [ruleAccountId === "" ? null : ruleAccountId],
+      }),
+    [visibleAccounts, showAllRuleAccounts, ruleAccountId],
+  );
+
+  const filteredOwnTargetAccounts = useMemo(
+    () =>
+      filterAccountOptions(visibleAccounts, {
+        mode: "transfer",
+        showAll: showAllRuleAccounts,
+        transactionDate: ruleAppliesDate || null,
+        selectedAccountIds: [newCpOwnAccountId === "" ? null : newCpOwnAccountId],
+      }),
+    [visibleAccounts, showAllRuleAccounts, ruleAppliesDate, newCpOwnAccountId],
   );
 
   const compatibleCats = useMemo(
@@ -681,9 +704,20 @@ export function ReviewPage({ initialTab = "unknown" }: { initialTab?: ReviewTab 
 
               {newCpKind === "own_account" ? (
                 <div>
-                  <label htmlFor="new-cp-own-acc" className="block text-xs font-medium text-secondary-foreground">
-                    Own account
-                  </label>
+                  <div className="flex items-center justify-between gap-2">
+                    <label htmlFor="new-cp-own-acc" className="block text-xs font-medium text-secondary-foreground">
+                      Own account
+                    </label>
+                    {filteredOwnTargetAccounts.hiddenDepositCount > 0 ? (
+                      <button
+                        type="button"
+                        onClick={() => setShowAllRuleAccounts((prev) => !prev)}
+                        className="text-xs font-medium text-primary underline"
+                      >
+                        {showAllRuleAccounts ? "Hide deposit accounts" : "Show all accounts"}
+                      </button>
+                    ) : null}
+                  </div>
                   <select
                     id="new-cp-own-acc"
                     value={newCpOwnAccountId}
@@ -691,7 +725,7 @@ export function ReviewPage({ initialTab = "unknown" }: { initialTab?: ReviewTab 
                     className="mt-1 h-nav-row w-full rounded-md border border-border bg-card px-3 text-sm text-foreground"
                   >
                     <option value="">Select account...</option>
-                    {visibleAccounts.map((a) => (
+                    {filteredOwnTargetAccounts.visible.map((a) => (
                       <option key={a.id} value={a.id}>
                         {a.name}
                       </option>
@@ -738,9 +772,20 @@ export function ReviewPage({ initialTab = "unknown" }: { initialTab?: ReviewTab 
               />
             </div>
             <div>
-              <label htmlFor="rule-account" className="block text-xs font-medium text-secondary-foreground">
-                Account scope
-              </label>
+              <div className="flex items-center justify-between gap-2">
+                <label htmlFor="rule-account" className="block text-xs font-medium text-secondary-foreground">
+                  Account scope
+                </label>
+                {filteredRuleScopeAccounts.hiddenDepositCount > 0 ? (
+                  <button
+                    type="button"
+                    onClick={() => setShowAllRuleAccounts((prev) => !prev)}
+                    className="text-xs font-medium text-primary underline"
+                  >
+                    {showAllRuleAccounts ? "Hide deposit accounts" : "Show all accounts"}
+                  </button>
+                ) : null}
+              </div>
               <select
                 id="rule-account"
                 value={ruleAccountId}
@@ -748,7 +793,7 @@ export function ReviewPage({ initialTab = "unknown" }: { initialTab?: ReviewTab 
                 className="mt-1 h-nav-row w-full rounded-md border border-border bg-card px-3 text-sm text-foreground"
               >
                 <option value="">Any account</option>
-                {visibleAccounts.map((a) => (
+                {filteredRuleScopeAccounts.visible.map((a) => (
                   <option key={a.id} value={a.id}>
                     {a.name}
                   </option>

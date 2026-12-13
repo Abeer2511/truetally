@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { ChevronDown, Plus, RotateCcw, X } from "lucide-react";
 import type { Account } from "@/api/client";
 import type { PolarityFilter, SearchClauseItem } from "@/app/LedgerFilterContext";
+import { filterAccountOptions } from "@/lib/accountPickers";
 import { cn } from "@/lib/utils";
 import { Button } from "@/ui/button";
 
@@ -76,6 +77,7 @@ export function LineFilterBar({
   ariaLabel = "Filter statement lines",
 }: LineFilterBarProps) {
   const [accountsOpen, setAccountsOpen] = useState(false);
+  const [showAllAccounts, setShowAllAccounts] = useState(false);
   const accountsRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -114,6 +116,16 @@ export function LineFilterBar({
   }, [accountIds, accounts]);
 
   const booleanPreview = useMemo(() => formatBooleanPreview(searchClauses), [searchClauses]);
+
+  const filteredFilterAccounts = useMemo(
+    () =>
+      filterAccountOptions(accounts, {
+        mode: "everyday",
+        showAll: showAllAccounts,
+        selectedAccountIds: accountIds,
+      }),
+    [accounts, showAllAccounts, accountIds],
+  );
 
   function toggleAccount(id: number) {
     if (accountIds.includes(id)) {
@@ -186,11 +198,11 @@ export function LineFilterBar({
                   All accounts
                 </button>
               </div>
-              {accounts.length === 0 ? (
+              {filteredFilterAccounts.visible.length === 0 ? (
                 <p className="text-xs text-muted-foreground">No accounts available.</p>
               ) : (
                 <div className="flex max-h-56 flex-col gap-1 overflow-y-auto">
-                  {accounts.map((acc) => {
+                  {filteredFilterAccounts.visible.map((acc) => {
                     const checked = accountIds.includes(acc.id);
                     return (
                       <label
@@ -208,6 +220,17 @@ export function LineFilterBar({
                   })}
                 </div>
               )}
+              {filteredFilterAccounts.hiddenDepositCount > 0 ? (
+                <div className="mt-2 border-t border-border pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowAllAccounts((prev) => !prev)}
+                    className="text-xs font-medium text-primary hover:underline"
+                  >
+                    {showAllAccounts ? "Hide deposit accounts" : "Show all accounts"}
+                  </button>
+                </div>
+              ) : null}
             </div>
           ) : null}
         </div>

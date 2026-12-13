@@ -458,6 +458,45 @@ public sealed class OpenApiContractTests
                     return await harness.Client.GetAsync("/api/documents/999999");
                 },
             ],
+            ["retryDocument"] =
+            [
+                async () =>
+                {
+                    await harness.UnlockAsync();
+                    return await harness.Client.PostAsync($"/api/documents/{uploadedDocumentId!.Value}/retry", content: null);
+                },
+                async () =>
+                {
+                    await harness.UnlockAsync();
+                    var badPdf = DocumentEndpointsTests.BuildSyntheticSbiPdf(
+                        maskedAccount: "XXXXXXX7701",
+                        opening: 1000.00m,
+                        rows:
+                        [
+                            ("01-11-26", "UPI/DR/123456789012/VENDOR/SBIN/vendor@oksbi/Tea", "-", 0m, 100.00m, 500.00m),
+                        ],
+                        closingDate: "30-11-26",
+                        closing: 500.00m);
+
+                    using var form = new MultipartFormDataContent();
+                    form.Add(new ByteArrayContent(badPdf), "files", "contract-bad-sbi.pdf");
+                    using var uploadResp = await harness.Client.PostAsync("/api/documents", form);
+                    using var uploadJson = JsonDocument.Parse(await uploadResp.Content.ReadAsStringAsync());
+                    var rejectedDocId = uploadJson.RootElement[0].GetProperty("documentId").GetInt32();
+
+                    var runner = harness.Services.GetRequiredService<JobRunner>();
+                    while (await runner.ProcessNextPendingJobAsync())
+                    {
+                    }
+
+                    return await harness.Client.PostAsync($"/api/documents/{rejectedDocId}/retry", content: null);
+                },
+                async () =>
+                {
+                    await harness.UnlockAsync();
+                    return await harness.Client.PostAsync("/api/documents/999999/retry", content: null);
+                },
+            ],
             ["getImportPreview"] =
             [
                 async () =>

@@ -45,10 +45,12 @@ export type ImportSession = components["schemas"]["ImportSession"];
 export type MonthlySpending = components["schemas"]["MonthlySpending"];
 export type PeriodSpending = components["schemas"]["PeriodSpending"];
 export type SpendingTrendPoint = components["schemas"]["SpendingTrendPoint"];
+export type DocType = components["schemas"]["DocType"];
 export type ExtractionReview = components["schemas"]["ExtractionReview"];
 export type ExtractionReviewState = components["schemas"]["ExtractionReviewState"];
 export type ExtractionReviewUpdateInput = components["schemas"]["ExtractionReviewUpdateInput"];
 export type LlmUsage = components["schemas"]["LlmUsage"];
+export type Settings = components["schemas"]["Settings"];
 export type FixedDeposit = components["schemas"]["FixedDeposit"];
 export type FixedDepositInput = components["schemas"]["FixedDepositInput"];
 export type FixedDepositPatch = components["schemas"]["FixedDepositPatch"];
@@ -87,6 +89,10 @@ export type CreateTransferLinkInput = NonNullable<
 
 export type CommitImportInput = NonNullable<
   paths["/api/documents/{documentId}/commit"]["post"]["requestBody"]
+>["content"]["application/json"];
+
+export type RetryDocumentInput = NonNullable<
+  paths["/api/documents/{documentId}/retry"]["post"]["requestBody"]
 >["content"]["application/json"];
 
 function resolveBaseUrl(): string {
@@ -307,15 +313,39 @@ export async function fetchDocuments(status?: DocumentItem["status"]): Promise<D
   return unwrap(result);
 }
 
-export async function uploadDocuments(files: File[]): Promise<UploadResult[]> {
+export async function uploadDocuments(
+  files: File[],
+  options?: { docType?: DocType; accountId?: number },
+): Promise<UploadResult[]> {
   const formData = new FormData();
   for (const file of files) {
     formData.append("files", file);
   }
+  if (options?.docType) {
+    formData.append("docType", options.docType);
+  }
+  if (options?.accountId !== undefined) {
+    formData.append("accountId", String(options.accountId));
+  }
 
   const result = await api.POST("/api/documents", {
-    body: { files: files as unknown as string[] },
+    body: {
+      files: files as unknown as string[],
+      ...(options?.docType ? { docType: options.docType } : {}),
+      ...(options?.accountId !== undefined ? { accountId: options.accountId } : {}),
+    },
     bodySerializer: () => formData,
+  });
+  return unwrap(result);
+}
+
+export async function retryDocument(
+  documentId: number,
+  body?: RetryDocumentInput,
+): Promise<JobRef> {
+  const result = await api.POST("/api/documents/{documentId}/retry", {
+    params: { path: { documentId } },
+    ...(body ? { body } : {}),
   });
   return unwrap(result);
 }
@@ -604,6 +634,16 @@ export async function discardExtractionReview(reviewId: number): Promise<Extract
 
 export async function fetchLlmUsage(month?: string): Promise<LlmUsage> {
   const result = await api.GET("/api/llm/usage", month ? { params: { query: { month } } } : undefined);
+  return unwrap(result);
+}
+
+export async function fetchSettings(): Promise<Settings> {
+  const result = await api.GET("/api/settings");
+  return unwrap(result);
+}
+
+export async function updateSettings(body: Settings): Promise<Settings> {
+  const result = await api.PATCH("/api/settings", { body });
   return unwrap(result);
 }
 

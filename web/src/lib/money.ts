@@ -185,3 +185,39 @@ export function formatMoneyOrDash(
 
   return formatMoney(amount, currency, options);
 }
+
+const INPUT_MONEY_PATTERN = /^(-)?(\d{1,16})(?:\.(\d{1,2}))?$/;
+
+/**
+ * Normalizes a user-entered decimal money string to a canonical two-decimal API string
+ * using BigInt (never JS float arithmetic). Returns null when invalid.
+ */
+export function normalizeMoneyInput(
+  raw: string,
+  options: { allowNegative?: boolean } = {},
+): string | null {
+  const trimmed = raw.trim();
+  const match = INPUT_MONEY_PATTERN.exec(trimmed);
+  if (!match) {
+    return null;
+  }
+
+  const isNeg = Boolean(match[1]);
+  if (isNeg && options.allowNegative === false) {
+    return null;
+  }
+
+  const intPart = match[2];
+  const fracPart = (match[3] ?? "").padEnd(2, "0");
+  const normalized = `${isNeg ? "-" : ""}${intPart}.${fracPart}`;
+  return formatPaise(parsePaise(normalized));
+}
+
+export function negateMoneyString(value: string): string {
+  return formatPaise(-parsePaise(value));
+}
+
+export function absMoneyString(value: string): string {
+  const paise = parsePaise(value);
+  return formatPaise(paise < 0n ? -paise : paise);
+}

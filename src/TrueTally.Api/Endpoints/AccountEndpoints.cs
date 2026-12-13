@@ -20,6 +20,9 @@ public sealed record AccountDto(
     [property: JsonPropertyName("openingDate")] string OpeningDate,
     [property: JsonPropertyName("openingBalance")] string OpeningBalance,
     [property: JsonPropertyName("maturityDate")] string? MaturityDate,
+    [property: JsonPropertyName("annualRatePercent")] string? AnnualRatePercent,
+    [property: JsonPropertyName("principalOrInstalment")] string? PrincipalOrInstalment,
+    [property: JsonPropertyName("maturityAmount")] string? MaturityAmount,
     [property: JsonPropertyName("matured")] bool Matured,
     [property: JsonPropertyName("readyToArchive")] bool ReadyToArchive,
     [property: JsonPropertyName("balance")] string Balance,
@@ -132,6 +135,10 @@ public static partial class AccountEndpoints
                 }
 
                 DateOnly? maturityDate = null;
+                decimal? annualRatePercent = null;
+                decimal? principalOrInstalment = null;
+                decimal? maturityAmount = null;
+
                 if (kind is AccountKinds.Fd or AccountKinds.Rd)
                 {
                     if (!root.TryGetProperty("maturityDate", out var maturityEl)
@@ -153,10 +160,44 @@ public static partial class AccountEndpoints
                     }
 
                     maturityDate = parsedMaturity;
+
+                    if (TryParseOptionalDepositTerms(
+                        root,
+                        isDeposit: true,
+                        out annualRatePercent,
+                        out _,
+                        out principalOrInstalment,
+                        out _,
+                        out maturityAmount,
+                        out _,
+                        out var termsError))
+                    {
+                    }
+                    else
+                    {
+                        return ApiMessages.ValidationProblem(termsError!);
+                    }
                 }
-                else if (root.TryGetProperty("maturityDate", out var maturityEl) && maturityEl.ValueKind != JsonValueKind.Null)
+                else
                 {
-                    return ApiMessages.ValidationProblem("Maturity date can only be set for FD and RD accounts.");
+                    if (root.TryGetProperty("maturityDate", out var maturityEl) && maturityEl.ValueKind != JsonValueKind.Null)
+                    {
+                        return ApiMessages.ValidationProblem("Maturity date can only be set for FD and RD accounts.");
+                    }
+
+                    if (!TryParseOptionalDepositTerms(
+                        root,
+                        isDeposit: false,
+                        out _,
+                        out _,
+                        out _,
+                        out _,
+                        out _,
+                        out _,
+                        out var termsError))
+                    {
+                        return ApiMessages.ValidationProblem(termsError!);
+                    }
                 }
 
                 string? maskedIdentifier = null;
@@ -224,6 +265,9 @@ public static partial class AccountEndpoints
                     Currency = currency,
                     OpeningDate = openingDate,
                     MaturityDate = maturityDate,
+                    AnnualRatePercent = annualRatePercent,
+                    PrincipalOrInstalment = principalOrInstalment,
+                    MaturityAmount = maturityAmount,
                     OpeningBalance = openingBalance.Amount,
                     IsSpendingAccount = kind is AccountKinds.Savings or AccountKinds.CreditCard,
                     StatementDueDay = statementDueDay,
@@ -324,6 +368,10 @@ public static partial class AccountEndpoints
                 var oldOpening = account.OpeningBalance;
                 var oldMaturityDate = account.MaturityDate;
                 var maturityChanged = false;
+                var oldRate = account.AnnualRatePercent;
+                var oldPrincipalOrInstalment = account.PrincipalOrInstalment;
+                var oldMaturityAmount = account.MaturityAmount;
+                var termsChanged = false;
                 var wasArchived = account.ArchivedAt is not null;
                 var archiveChanged = false;
 
@@ -392,6 +440,38 @@ public static partial class AccountEndpoints
                         maturityChanged = true;
                         account.MaturityDate = newMaturity;
                     }
+                }
+
+                if (!TryParseOptionalDepositTerms(
+                    root,
+                    isDeposit: account.Kind is AccountKinds.Fd or AccountKinds.Rd,
+                    out var parsedRate,
+                    out var hasRate,
+                    out var parsedPrincipalOrInstalment,
+                    out var hasPrincipalOrInstalment,
+                    out var parsedMaturityAmount,
+                    out var hasMaturityAmount,
+                    out var patchTermsError))
+                {
+                    return ApiMessages.ValidationProblem(patchTermsError!);
+                }
+
+                if (hasRate && parsedRate != account.AnnualRatePercent)
+                {
+                    account.AnnualRatePercent = parsedRate;
+                    termsChanged = true;
+                }
+
+                if (hasPrincipalOrInstalment && parsedPrincipalOrInstalment != account.PrincipalOrInstalment)
+                {
+                    account.PrincipalOrInstalment = parsedPrincipalOrInstalment;
+                    termsChanged = true;
+                }
+
+                if (hasMaturityAmount && parsedMaturityAmount != account.MaturityAmount)
+                {
+                    account.MaturityAmount = parsedMaturityAmount;
+                    termsChanged = true;
                 }
 
                 if (root.TryGetProperty("statementDueDay", out var dueEl))
@@ -512,6 +592,31 @@ public static partial class AccountEndpoints
                             SubjectId = account.Id.ToString(CultureInfo.InvariantCulture),
                             BeforeJson = JsonSerializer.Serialize(new { maturityDate = oldMaturityDate?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) }),
                             AfterJson = JsonSerializer.Serialize(new { maturityDate = account.MaturityDate?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) }),
+                            CreatedAt = now,
+                        });
+                    }
+
+                    if (termsChanged)
+                    {
+                        db.AuditLog.Add(new AuditLogEntity
+                        {
+                            At = now,
+                            Actor = AuditActors.Owner,
+                            Action = "account.deposit_terms_changed",
+                            SubjectTable = "accounts",
+                            SubjectId = account.Id.ToString(CultureInfo.InvariantCulture),
+                            BeforeJson = JsonSerializer.Serialize(new
+                            {
+                                annualRatePercent = oldRate,
+                                principalOrInstalment = oldPrincipalOrInstalment,
+                                maturityAmount = oldMaturityAmount,
+                            }),
+                            AfterJson = JsonSerializer.Serialize(new
+                            {
+                                annualRatePercent = account.AnnualRatePercent,
+                                principalOrInstalment = account.PrincipalOrInstalment,
+                                maturityAmount = account.MaturityAmount,
+                            }),
                             CreatedAt = now,
                         });
                     }
@@ -645,6 +750,9 @@ public static partial class AccountEndpoints
                 OpeningDate: a.OpeningDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
                 OpeningBalance: Money.FromDecimal(a.OpeningBalance).ToApiString(),
                 MaturityDate: a.MaturityDate?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+                AnnualRatePercent: a.AnnualRatePercent?.ToString("0.####", CultureInfo.InvariantCulture),
+                PrincipalOrInstalment: a.PrincipalOrInstalment is decimal poi ? Money.FromDecimal(poi).ToApiString() : null,
+                MaturityAmount: a.MaturityAmount is decimal ma ? Money.FromDecimal(ma).ToApiString() : null,
                 Matured: matured,
                 ReadyToArchive: readyToArchive,
                 Balance: balance.ToApiString(),
@@ -672,9 +780,105 @@ public static partial class AccountEndpoints
         return false;
     }
 
+    private static bool TryParseOptionalDepositTerms(
+        JsonElement root,
+        bool isDeposit,
+        out decimal? annualRatePercent,
+        out bool hasRate,
+        out decimal? principalOrInstalment,
+        out bool hasPrincipalOrInstalment,
+        out decimal? maturityAmount,
+        out bool hasMaturityAmount,
+        out string? errorMessage)
+    {
+        annualRatePercent = null;
+        hasRate = false;
+        principalOrInstalment = null;
+        hasPrincipalOrInstalment = false;
+        maturityAmount = null;
+        hasMaturityAmount = false;
+        errorMessage = null;
+
+        hasRate = root.TryGetProperty("annualRatePercent", out var rateEl);
+        if (hasRate)
+        {
+            if (rateEl.ValueKind != JsonValueKind.Null)
+            {
+                if (!isDeposit)
+                {
+                    errorMessage = "Interest rate can only be set for FD and RD accounts.";
+                    return false;
+                }
+
+                if (rateEl.ValueKind != JsonValueKind.String
+                    || rateEl.GetString()?.Trim() is not { } rateStr
+                    || !RatePercentRegex().IsMatch(rateStr)
+                    || !decimal.TryParse(rateStr, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var parsedRate)
+                    || parsedRate is < 0m or > 100m)
+                {
+                    errorMessage = "Annual interest rate must be between 0 and 100 (up to 4 decimal places).";
+                    return false;
+                }
+
+                annualRatePercent = parsedRate;
+            }
+        }
+
+        hasPrincipalOrInstalment = root.TryGetProperty("principalOrInstalment", out var poiEl);
+        if (hasPrincipalOrInstalment)
+        {
+            if (poiEl.ValueKind != JsonValueKind.Null)
+            {
+                if (!isDeposit)
+                {
+                    errorMessage = "Principal or instalment can only be set for FD and RD accounts.";
+                    return false;
+                }
+
+                if (poiEl.ValueKind != JsonValueKind.String
+                    || !Money.TryParse(poiEl.GetString(), out var poiMoney)
+                    || !poiMoney.IsPositive)
+                {
+                    errorMessage = "Principal or monthly instalment must be greater than 0.00.";
+                    return false;
+                }
+
+                principalOrInstalment = poiMoney.Amount;
+            }
+        }
+
+        hasMaturityAmount = root.TryGetProperty("maturityAmount", out var matAmtEl);
+        if (hasMaturityAmount)
+        {
+            if (matAmtEl.ValueKind != JsonValueKind.Null)
+            {
+                if (!isDeposit)
+                {
+                    errorMessage = "Maturity amount can only be set for FD and RD accounts.";
+                    return false;
+                }
+
+                if (matAmtEl.ValueKind != JsonValueKind.String
+                    || !Money.TryParse(matAmtEl.GetString(), out var matMoney)
+                    || !matMoney.IsPositive)
+                {
+                    errorMessage = "Maturity amount must be greater than 0.00.";
+                    return false;
+                }
+
+                maturityAmount = matMoney.Amount;
+            }
+        }
+
+        return true;
+    }
+
     [GeneratedRegex(@"^\d{4}$", RegexOptions.CultureInvariant)]
     private static partial Regex MaskedDigitsRegex();
 
     [GeneratedRegex(@"^[A-Z]{3}$", RegexOptions.CultureInvariant)]
     private static partial Regex CurrencyRegex();
+
+    [GeneratedRegex(@"^\d{1,4}(?:\.\d{1,4})?$", RegexOptions.CultureInvariant)]
+    private static partial Regex RatePercentRegex();
 }

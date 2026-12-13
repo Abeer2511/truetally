@@ -218,7 +218,7 @@ export interface paths {
         };
         get: operations["listDocuments"];
         put?: never;
-        /** @description Drop zone; many files at once. A file whose SHA-256 is already stored is reported as duplicate_file and not stored again. A password-protected file is reported as password_protected and not stored (D-042). */
+        /** @description Drop zone; many files at once. A file whose SHA-256 is already stored is reported as duplicate_file and not stored again (unless undone or rejected, which re-queues it). A password-protected file is reported as password_protected and not stored (D-042). Optional docType and accountId default to auto-detect. */
         post: operations["uploadDocuments"];
         delete?: never;
         options?: never;
@@ -238,6 +238,25 @@ export interface paths {
         get: operations["getDocument"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/documents/{documentId}/retry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                documentId: components["parameters"]["DocumentId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Re-queues a rejected document for parsing/extraction using its stored bytes, discarding any stale open extraction review. Optional docType/accountId overrides replace the initial upload selection. */
+        post: operations["retryDocument"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1010,6 +1029,7 @@ export interface components {
          */
         Money: string;
         NullableMoney: string | null;
+        NullableRatePercent: string | null;
         YearMonth: string;
         LineKey: string;
         Currency: string;
@@ -1076,7 +1096,7 @@ export interface components {
         };
         HealthComponent: {
             /** @enum {string} */
-            name: "database" | "jobs" | "backups" | "external_drive" | "data_key" | "disk_space" | "restore_test";
+            name: "database" | "jobs" | "backups" | "external_drive" | "data_key" | "disk_space" | "restore_test" | "openai_key";
             /** @enum {string} */
             status: "ok" | "warn" | "down";
             message: string;
@@ -1153,6 +1173,9 @@ export interface components {
              * @description FD/RD only; null for other kinds and for FD/RD accounts created before D-115.
              */
             maturityDate: string | null;
+            annualRatePercent: components["schemas"]["NullableRatePercent"];
+            principalOrInstalment: components["schemas"]["NullableMoney"];
+            maturityAmount: components["schemas"]["NullableMoney"];
             /** @description True when kind is fd or rd, maturityDate is on or before today (Asia/Kolkata), and the account is not archived. */
             matured: boolean;
             /** @description True when matured is true and balance is exactly 0.00. */
@@ -1180,6 +1203,9 @@ export interface components {
              * @description Required when kind is fd or rd; not allowed for other kinds. Must be after openingDate.
              */
             maturityDate?: string;
+            annualRatePercent?: components["schemas"]["NullableRatePercent"];
+            principalOrInstalment?: components["schemas"]["NullableMoney"];
+            maturityAmount?: components["schemas"]["NullableMoney"];
             statementDueDay?: number;
         };
         AccountPatch: {
@@ -1191,6 +1217,9 @@ export interface components {
              * @description FD/RD only. Must be after the opening date. Cannot be cleared.
              */
             maturityDate?: string;
+            annualRatePercent?: components["schemas"]["NullableRatePercent"];
+            principalOrInstalment?: components["schemas"]["NullableMoney"];
+            maturityAmount?: components["schemas"]["NullableMoney"];
             statementDueDay?: number | null;
             /** @description true archives (balance must be exactly 0.00, else 409 account_balance_not_zero); false unarchives (always allowed). Cannot be combined with openingBalance in one request. */
             archived?: boolean;
@@ -1214,7 +1243,10 @@ export interface components {
         Document: {
             id: number;
             docType: components["schemas"]["DocType"];
+            selectedDocType: components["schemas"]["DocType"] | null;
+            detectedDocType: components["schemas"]["DocType"] | null;
             accountId: number | null;
+            selectedAccountId: number | null;
             originalFilename: string;
             pageCount: number | null;
             status: components["schemas"]["DocumentStatus"];
@@ -1223,6 +1255,7 @@ export interface components {
             rejectDetail: string | null;
             parserName: string | null;
             parserVersion: string | null;
+            mismatchWarnings: string[];
             /** Format: date-time */
             receivedAt: string;
             /** Format: date-time */
@@ -1267,6 +1300,8 @@ export interface components {
             roundingAdjustments?: components["schemas"]["RoundingAdjustment"][];
             /** @description YearMonth that would be marked changed_after_close (D-081) */
             overlapsClosedMonth: string | null;
+            /** @description Warnings when user-selected docType or accountId disagrees with what the file says. */
+            mismatchWarnings: string[];
             /** @description True when the selected statement section has already been committed. */
             committed?: boolean;
             sections?: {
@@ -1704,6 +1739,10 @@ export interface components {
             totalCostUsd: string;
             softWarningUsd: components["schemas"]["NullableMoney"];
             softWarningTriggered: boolean;
+            /** @enum {string|null} */
+            lastCallOutcome: "ok" | "invalid_json" | "refused_size" | "http_error" | null;
+            /** Format: date-time */
+            lastCallAt: string | null;
             recentCalls: components["schemas"]["LlmCallSummary"][];
         };
         /** @enum {string} */
@@ -2363,6 +2402,10 @@ export interface operations {
             content: {
                 "multipart/form-data": {
                     files: string[];
+                    /** @description Optional document type hint (or empty/auto for Auto-detect). */
+                    docType?: string;
+                    /** @description Optional account/card hint (omit for Auto-detect). */
+                    accountId?: number;
                 };
             };
         };
@@ -2403,6 +2446,39 @@ export interface operations {
             };
             401: components["responses"]["Problem"];
             404: components["responses"]["Problem"];
+        };
+    };
+    retryDocument: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                documentId: components["parameters"]["DocumentId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": {
+                    docType?: components["schemas"]["DocType"] | null;
+                    accountId?: number | null;
+                };
+            };
+        };
+        responses: {
+            /** @description Re-queued */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobRef"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
         };
     };
     getImportPreview: {

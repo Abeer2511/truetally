@@ -36,6 +36,8 @@ public sealed record LlmUsageDto(
     [property: JsonPropertyName("totalCostUsd")] string TotalCostUsd,
     [property: JsonPropertyName("softWarningUsd")] string? SoftWarningUsd,
     [property: JsonPropertyName("softWarningTriggered")] bool SoftWarningTriggered,
+    [property: JsonPropertyName("lastCallOutcome")] string? LastCallOutcome,
+    [property: JsonPropertyName("lastCallAt")] string? LastCallAt,
     [property: JsonPropertyName("recentCalls")] IReadOnlyList<LlmCallSummaryDto> RecentCalls);
 
 public static partial class LlmEndpoints
@@ -111,6 +113,14 @@ public static partial class LlmEndpoints
                     At: c.At.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture)))
                 .ToList();
 
+            var latestCallOverall = await db.LlmCalls
+                .AsNoTracking()
+                .OrderByDescending(static c => c.At)
+                .ThenByDescending(static c => c.Id)
+                .Select(static c => new { c.Outcome, c.At })
+                .FirstOrDefaultAsync(cancellationToken)
+                .ConfigureAwait(false);
+
             return Results.Ok(new LlmUsageDto(
                 Month: targetMonth,
                 Model: settings.LlmModel,
@@ -121,6 +131,8 @@ public static partial class LlmEndpoints
                 TotalCostUsd: totalCost.ToString("0.000000", CultureInfo.InvariantCulture),
                 SoftWarningUsd: settings.LlmSoftWarningUsd,
                 SoftWarningTriggered: warningTriggered,
+                LastCallOutcome: latestCallOverall?.Outcome,
+                LastCallAt: latestCallOverall?.At.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture),
                 RecentCalls: recent));
         });
 

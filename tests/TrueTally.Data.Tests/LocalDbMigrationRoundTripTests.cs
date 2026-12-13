@@ -35,6 +35,7 @@ public sealed class LocalDbMigrationRoundTripTests(LocalDbDatabaseFixture fixtur
         applied.ShouldContain(m => m.EndsWith("_AddStatementRoundingAdjustments", StringComparison.Ordinal));
         applied.ShouldContain(m => m.EndsWith("_Stage4Schema", StringComparison.Ordinal));
         applied.ShouldContain(m => m.EndsWith("_AccountMaturityDate", StringComparison.Ordinal));
+        applied.ShouldContain(m => m.EndsWith("_CardImportAndDepositUx", StringComparison.Ordinal));
         pending.ShouldBeEmpty();
     }
 
@@ -60,6 +61,7 @@ public sealed class LocalDbMigrationRoundTripTests(LocalDbDatabaseFixture fixtur
             var roundingAdjustments = allMigrations.Single(m => m.EndsWith("_AddStatementRoundingAdjustments", StringComparison.Ordinal));
             var stage4 = allMigrations.Single(m => m.EndsWith("_Stage4Schema", StringComparison.Ordinal));
             var accountMaturityDate = allMigrations.Single(m => m.EndsWith("_AccountMaturityDate", StringComparison.Ordinal));
+            var cardImportAndDepositUx = allMigrations.Single(m => m.EndsWith("_CardImportAndDepositUx", StringComparison.Ordinal));
 
             await migrator.MigrateAsync(initialEmpty);
             (await db.Database.GetAppliedMigrationsAsync()).ShouldBe([initialEmpty]);
@@ -99,11 +101,14 @@ public sealed class LocalDbMigrationRoundTripTests(LocalDbDatabaseFixture fixtur
             await migrator.MigrateAsync(accountMaturityDate);
             (await db.Database.GetAppliedMigrationsAsync()).ShouldBe([initialEmpty, stage1, triggers, simplify, backupMirror, staging, stage3, refineCred, ruleAmount, roundingAdjustments, stage4, accountMaturityDate]);
 
+            await migrator.MigrateAsync(cardImportAndDepositUx);
+            (await db.Database.GetAppliedMigrationsAsync()).ShouldBe([initialEmpty, stage1, triggers, simplify, backupMirror, staging, stage3, refineCred, ruleAmount, roundingAdjustments, stage4, accountMaturityDate, cardImportAndDepositUx]);
+
             await migrator.MigrateAsync("0");
             (await db.Database.GetAppliedMigrationsAsync()).ShouldBeEmpty();
 
             await migrator.MigrateAsync();
-            (await db.Database.GetAppliedMigrationsAsync()).ShouldBe([initialEmpty, stage1, triggers, simplify, backupMirror, staging, stage3, refineCred, ruleAmount, roundingAdjustments, stage4, accountMaturityDate]);
+            (await db.Database.GetAppliedMigrationsAsync()).ShouldBe([initialEmpty, stage1, triggers, simplify, backupMirror, staging, stage3, refineCred, ruleAmount, roundingAdjustments, stage4, accountMaturityDate, cardImportAndDepositUx]);
         }
         finally
         {
@@ -292,6 +297,7 @@ public sealed class LocalDbMigrationRoundTripTests(LocalDbDatabaseFixture fixtur
             var roundingAdjustments = allMigrations.Single(m => m.EndsWith("_AddStatementRoundingAdjustments", StringComparison.Ordinal));
             var stage4 = allMigrations.Single(m => m.EndsWith("_Stage4Schema", StringComparison.Ordinal));
             var accountMaturityDate = allMigrations.Single(m => m.EndsWith("_AccountMaturityDate", StringComparison.Ordinal));
+            var cardImportAndDepositUx = allMigrations.Single(m => m.EndsWith("_CardImportAndDepositUx", StringComparison.Ordinal));
 
             await migrator.MigrateAsync(backupMirror);
             await db.Database.ExecuteSqlRawAsync("""
@@ -306,8 +312,10 @@ public sealed class LocalDbMigrationRoundTripTests(LocalDbDatabaseFixture fixtur
             (await TableExistsAsync(db, "staged_statement_sections")).ShouldBeTrue();
             (await TableExistsAsync(db, "staged_statement_lines")).ShouldBeTrue();
 
-            var doc = await db.SourceDocuments.AsNoTracking().SingleAsync();
-            doc.RejectDetail.ShouldBeNull();
+            var nullRejectCount = await db.Database
+                .SqlQueryRaw<int>("SELECT COUNT(*) AS [Value] FROM [tt].[source_documents] WHERE [reject_detail] IS NULL")
+                .SingleAsync();
+            nullRejectCount.ShouldBe(1);
 
             await migrator.MigrateAsync(backupMirror);
             (await ColumnExistsAsync(db, "source_documents", "reject_detail")).ShouldBeFalse();
@@ -320,6 +328,77 @@ public sealed class LocalDbMigrationRoundTripTests(LocalDbDatabaseFixture fixtur
             countAfterDown.ShouldBe(1);
 
             await migrator.MigrateAsync(staging);
+            (await ColumnExistsAsync(db, "source_documents", "reject_detail")).ShouldBeTrue();
+            var countAfterUp = await db.Database
+                .SqlQueryRaw<int>("SELECT COUNT(*) AS [Value] FROM [tt].[source_documents]")
+                .SingleAsync();
+            countAfterUp.ShouldBe(1);
+        }
+        finally
+        {
+            await isolatedFixture.DisposeAsync();
+        }
+    }
+
+    [Fact]
+    public async Task CardImportAndDepositUx_migration_preserves_data_and_round_trips()
+    {
+        var isolatedFixture = new LocalDbDatabaseFixture();
+        try
+        {
+            await using var db = isolatedFixture.CreateDbContext();
+            var migrator = db.GetService<IMigrator>();
+
+            var allMigrations = db.Database.GetMigrations().ToList();
+            var accountMaturityDate = allMigrations.Single(m => m.EndsWith("_AccountMaturityDate", StringComparison.Ordinal));
+            var cardImportAndDepositUx = allMigrations.Single(m => m.EndsWith("_CardImportAndDepositUx", StringComparison.Ordinal));
+
+            await migrator.MigrateAsync(accountMaturityDate);
+            await db.Database.ExecuteSqlRawAsync("""
+                INSERT INTO [tt].[accounts]
+                    ([name], [kind], [institution], [currency], [opening_balance], [opening_date], [is_spending_account])
+                VALUES
+                    (N'HDFC FD', 'fd', 'self', 'INR', 100000.00, '2026-04-01', 0);
+
+                INSERT INTO [tt].[source_documents]
+                    ([sha256], [doc_type], [original_filename], [size_bytes], [status], [received_at])
+                VALUES
+                    (0x22334455, 'sbi_card', 'card.pdf', 2048, 'rejected', '2026-12-12T10:00:00Z');
+                """);
+
+            await migrator.MigrateAsync(cardImportAndDepositUx);
+            (await ColumnExistsAsync(db, "accounts", "annual_rate_percent")).ShouldBeTrue();
+            (await ColumnExistsAsync(db, "accounts", "principal_or_instalment")).ShouldBeTrue();
+            (await ColumnExistsAsync(db, "accounts", "maturity_amount")).ShouldBeTrue();
+            (await ColumnExistsAsync(db, "source_documents", "selected_doc_type")).ShouldBeTrue();
+            (await ColumnExistsAsync(db, "source_documents", "detected_doc_type")).ShouldBeTrue();
+            (await ColumnExistsAsync(db, "source_documents", "selected_account_id")).ShouldBeTrue();
+
+            var account = await db.Accounts.AsNoTracking().SingleAsync(a => a.Name == "HDFC FD");
+            account.AnnualRatePercent.ShouldBeNull();
+            account.PrincipalOrInstalment.ShouldBeNull();
+            account.MaturityAmount.ShouldBeNull();
+
+            var doc = await db.SourceDocuments.AsNoTracking().SingleAsync();
+            doc.SelectedDocType.ShouldBeNull();
+            doc.DetectedDocType.ShouldBeNull();
+            doc.SelectedAccountId.ShouldBeNull();
+
+            await migrator.MigrateAsync(accountMaturityDate);
+            (await ColumnExistsAsync(db, "accounts", "annual_rate_percent")).ShouldBeFalse();
+            (await ColumnExistsAsync(db, "accounts", "principal_or_instalment")).ShouldBeFalse();
+            (await ColumnExistsAsync(db, "accounts", "maturity_amount")).ShouldBeFalse();
+            (await ColumnExistsAsync(db, "source_documents", "selected_doc_type")).ShouldBeFalse();
+            (await ColumnExistsAsync(db, "source_documents", "detected_doc_type")).ShouldBeFalse();
+            (await ColumnExistsAsync(db, "source_documents", "selected_account_id")).ShouldBeFalse();
+
+            var fdCount = await db.Database
+                .SqlQueryRaw<int>("SELECT COUNT(*) AS [Value] FROM [tt].[accounts] WHERE [name] = N'HDFC FD'")
+                .SingleAsync();
+            fdCount.ShouldBe(1);
+
+            await migrator.MigrateAsync(cardImportAndDepositUx);
+            (await db.Accounts.AsNoTracking().CountAsync(a => a.Name == "HDFC FD")).ShouldBe(1);
             (await db.SourceDocuments.AsNoTracking().CountAsync()).ShouldBe(1);
         }
         finally

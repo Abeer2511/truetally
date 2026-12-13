@@ -10,6 +10,7 @@ import {
   LayoutDashboard,
   Lock,
   Menu,
+  Settings,
   Upload,
   X,
 } from "lucide-react";
@@ -26,6 +27,7 @@ const NAV_ITEMS = [
   { to: "/accounts", label: "Accounts", icon: Landmark, end: false },
   { to: "/months", label: "Months", icon: CalendarRange, end: false },
   { to: "/health", label: "Health", icon: HeartPulse, end: false },
+  { to: "/settings", label: "Settings", icon: Settings, end: false },
 ] as const;
 
 export function AppShell() {

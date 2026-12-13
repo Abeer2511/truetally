@@ -558,4 +558,174 @@ describe("AccountsPage create and edit", () => {
     const oldRdRow = oldRdHeading.closest("tr")!;
     expect(within(oldRdRow).getByText("Archived")).toBeInTheDocument();
   });
+
+  it("supports card-first add form, Deposits grouping, Status column, row Archive menu, and deposit Roll over", async () => {
+    const createdPayloads: Record<string, unknown>[] = [];
+    const archivedPayloads: Array<{ id: number; body: Record<string, unknown> }> = [];
+
+    const seededAccounts = [
+      {
+        id: 1,
+        kind: "savings",
+        name: "SBI Main",
+        institution: "sbi",
+        maskedIdentifier: "5951",
+        currency: "INR",
+        openingDate: "2026-04-01",
+        maturityDate: null,
+        annualRatePercent: null,
+        principalOrInstalment: null,
+        maturityAmount: null,
+        matured: false,
+        readyToArchive: false,
+        openingBalance: "25000.00",
+        balance: "25000.00",
+        balanceAsOf: "2026-10-31",
+        coveredTo: "2026-10-31",
+        isSpendingAccount: true,
+        statementDueDay: null,
+        archived: false,
+      },
+      {
+        id: 2,
+        kind: "fd",
+        name: "HDFC FD",
+        institution: "sbi",
+        maskedIdentifier: null,
+        currency: "INR",
+        openingDate: "2026-04-01",
+        maturityDate: "2027-04-01",
+        annualRatePercent: "7.2500",
+        principalOrInstalment: "100000.00",
+        maturityAmount: "107449.00",
+        matured: false,
+        readyToArchive: false,
+        openingBalance: "0.00",
+        balance: "100000.00",
+        balanceAsOf: "2026-10-31",
+        coveredTo: null,
+        isSpendingAccount: false,
+        statementDueDay: null,
+        archived: false,
+      },
+    ];
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = typeof input === "string" ? input : input instanceof Request ? input.url : String(input);
+        const method = (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase();
+
+        if (url.includes("/api/accounts") && method === "GET") {
+          return jsonResponse(seededAccounts);
+        }
+
+        if (
+          (url.includes("/api/fixed-deposits")
+            || url.includes("/api/insurance-policies")
+            || url.includes("/api/loans")
+            || url.includes("/api/valuations"))
+          && method === "GET"
+        ) {
+          return jsonResponse([]);
+        }
+
+        if (url.endsWith("/api/accounts") && method === "POST") {
+          const text = typeof init?.body === "string" ? init.body : await (input as Request).text();
+          const body = JSON.parse(text) as Record<string, unknown>;
+          createdPayloads.push(body);
+          return jsonResponse(
+            {
+              id: 99,
+              kind: body.kind,
+              name: body.name,
+              institution: body.institution,
+              maskedIdentifier: body.maskedIdentifier ?? null,
+              currency: body.currency ?? "INR",
+              openingDate: body.openingDate,
+              maturityDate: body.maturityDate ?? null,
+              annualRatePercent: body.annualRatePercent ?? null,
+              principalOrInstalment: body.principalOrInstalment ?? null,
+              maturityAmount: body.maturityAmount ?? null,
+              matured: false,
+              readyToArchive: false,
+              openingBalance: body.openingBalance,
+              balance: body.openingBalance,
+              balanceAsOf: null,
+              coveredTo: null,
+              isSpendingAccount: body.kind === "credit_card",
+              statementDueDay: body.statementDueDay ?? null,
+              archived: false,
+            },
+            201,
+          );
+        }
+
+        if (url.includes("/api/accounts/") && method === "PATCH") {
+          const id = Number(url.split("/").pop());
+          const text = typeof init?.body === "string" ? init.body : await (input as Request).text();
+          const body = JSON.parse(text) as Record<string, unknown>;
+          archivedPayloads.push({ id, body });
+          return jsonResponse({ ...seededAccounts[0], archived: Boolean(body.archived) });
+        }
+
+        throw new Error(`Unexpected request: ${method} ${url}`);
+      }),
+    );
+
+    render(
+      <QueryClientProvider client={createAppQueryClient()}>
+        <LedgerFilterProvider>
+          <MemoryRouter>
+            <AccountsPage />
+          </MemoryRouter>
+        </LedgerFilterProvider>
+      </QueryClientProvider>,
+    );
+
+    // Deposits section is grouped separately below main accounts.
+    expect(await screen.findByRole("heading", { name: "Deposits" })).toBeInTheDocument();
+    expect(screen.getByText(/7\.2500% p\.a\./)).toBeInTheDocument();
+
+    // Row actions menu triggers Archive confirmation directly without entering Edit.
+    fireEvent.click(screen.getByRole("button", { name: "Actions for SBI Main" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Archive" }));
+    expect(screen.getByRole("dialog")).toHaveTextContent("Archive SBI Main?");
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Archive" }));
+    await waitFor(() => {
+      expect(archivedPayloads).toContainEqual({ id: 1, body: { archived: true } });
+    });
+
+    // Roll over on HDFC FD pre-fills a new renewed deposit with 0.00 openingBalance and copied rate/maturityAmount.
+    fireEvent.click(screen.getByRole("button", { name: "Actions for HDFC FD" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Roll over" }));
+    expect((screen.getByLabelText("Account name") as HTMLInputElement).value).toBe("HDFC FD (renewed)");
+    expect((screen.getByLabelText("Opening date") as HTMLInputElement).value).toBe("2027-04-01");
+    expect((screen.getByLabelText(/Opening balance/) as HTMLInputElement).value).toBe("0.00");
+    expect((screen.getByLabelText(/Annual interest rate/) as HTMLInputElement).value).toBe("7.2500");
+    expect((screen.getByLabelText(/Principal/) as HTMLInputElement).value).toBe("107449.00");
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+
+    // Card-first add form computes negative openingBalance from You owe and openingDate = firstStatementStartsOn - 1 day.
+    fireEvent.click(screen.getByRole("button", { name: "Add account" }));
+    fireEvent.change(screen.getByLabelText("Account name"), { target: { value: "SBI Pulse" } });
+    fireEvent.change(screen.getByLabelText("Kind"), { target: { value: "credit_card" } });
+    fireEvent.change(screen.getByLabelText("Institution"), { target: { value: "sbi_card" } });
+    fireEvent.change(screen.getByLabelText("First statement starts on"), {
+      target: { value: "2026-07-09" },
+    });
+    fireEvent.change(screen.getByLabelText("You owe (₹)"), { target: { value: "9782.51" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save account" }));
+
+    await waitFor(() => {
+      expect(createdPayloads.length).toBe(1);
+    });
+    expect(createdPayloads[0]).toMatchObject({
+      kind: "credit_card",
+      name: "SBI Pulse",
+      institution: "sbi_card",
+      openingDate: "2026-07-08",
+      openingBalance: "-9782.51",
+    });
+  });
 });

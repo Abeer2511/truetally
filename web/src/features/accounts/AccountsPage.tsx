@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertCircle, CheckCircle2, Plus } from "lucide-react";
+import { AlertCircle, CheckCircle2, MoreHorizontal, Plus } from "lucide-react";
 import { Link, useNavigate } from "react-router";
 import {
   ApiError,
@@ -12,20 +12,72 @@ import {
   type AccountPatch,
 } from "@/api/client";
 import { useLedgerFilters } from "@/app/LedgerFilterContext";
-import { formatDateOnly } from "@/lib/dates";
+import { isDepositKind } from "@/lib/accountPickers";
+import { formatDateOnly, shiftIsoDate } from "@/lib/dates";
 import { toDisplayErrorMessage } from "@/lib/errors";
-import { formatMoney, isNegativeMoney, isValidMoneyString } from "@/lib/money";
+import {
+  absMoneyString,
+  formatMoney,
+  isNegativeMoney,
+  negateMoneyString,
+  normalizeMoneyInput,
+  parsePaise,
+} from "@/lib/money";
 import { cn } from "@/lib/utils";
 import { Button } from "@/ui/button";
 import { StatusBadge } from "@/ui/status-badge";
 import { PortfolioSections } from "./PortfolioSections";
 
-function isDepositKind(kind: Account["kind"]): boolean {
-  return kind === "fd" || kind === "rd";
-}
-
 type CreatableAccountKind = Exclude<Account["kind"], "clearing">;
 type AccountInstitution = Account["institution"];
+
+const RATE_PERCENT_PATTERN = /^\d{1,3}(?:\.\d{1,4})?$/;
+
+function parseRateInput(raw: string): { value: string | null; valid: boolean } {
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    return { value: null, valid: true };
+  }
+
+  if (!RATE_PERCENT_PATTERN.test(trimmed)) {
+    return { value: null, valid: false };
+  }
+
+  const parsed = Number(trimmed);
+  if (!Number.isFinite(parsed) || parsed < 0 || parsed > 100) {
+    return { value: null, valid: false };
+  }
+
+  return { value: trimmed, valid: true };
+}
+
+function getCardOwedFormDefaults(openingBalance: string): {
+  owedAmount: string;
+  isOverpaid: boolean;
+} {
+  const paise = parsePaise(openingBalance);
+  if (paise > 0n) {
+    return {
+      owedAmount: absMoneyString(openingBalance),
+      isOverpaid: true,
+    };
+  }
+  return {
+    owedAmount: absMoneyString(openingBalance),
+    isOverpaid: false,
+  };
+}
+
+function resolveCardOpeningBalance(rawAmount: string, isOverpaid: boolean): string | null {
+  const positive = normalizeMoneyInput(rawAmount, { allowNegative: false });
+  if (!positive) {
+    return null;
+  }
+  if (parsePaise(positive) === 0n) {
+    return "0.00";
+  }
+  return isOverpaid ? positive : negateMoneyString(positive);
+}
 
 const ACCOUNT_KIND_OPTIONS: Array<{ value: CreatableAccountKind; label: string }> = [
   { value: "savings", label: "Savings" },
@@ -53,20 +105,6 @@ const INSTITUTION_OPTIONS: Array<{ value: AccountInstitution; label: string }> =
   { value: "self", label: "Self / Cash" },
 ];
 
-function normalizeMoneyInput(raw: string): string | null {
-  const trimmed = raw.trim();
-  if (!trimmed) {
-    return null;
-  }
-  if (/^-?\d{1,16}$/.test(trimmed)) {
-    return `${trimmed}.00`;
-  }
-  if (/^-?\d{1,16}\.\d$/.test(trimmed)) {
-    return `${trimmed}0`;
-  }
-  return isValidMoneyString(trimmed) ? trimmed : null;
-}
-
 export function AccountsPage() {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
@@ -78,18 +116,30 @@ export function AccountsPage() {
   const [newInstitution, setNewInstitution] = useState<AccountInstitution>("sbi");
   const [newMasked, setNewMasked] = useState("");
   const [newOpeningDate, setNewOpeningDate] = useState("2026-04-01");
+  const [newFirstStatementStart, setNewFirstStatementStart] = useState("2026-04-01");
   const [newMaturityDate, setNewMaturityDate] = useState("");
   const [newOpeningBalance, setNewOpeningBalance] = useState("0.00");
+  const [newCardOwed, setNewCardOwed] = useState("0.00");
+  const [newCardOverpaid, setNewCardOverpaid] = useState(false);
   const [newDueDay, setNewDueDay] = useState("");
+  const [newAnnualRatePercent, setNewAnnualRatePercent] = useState("");
+  const [newPrincipalOrInstalment, setNewPrincipalOrInstalment] = useState("");
+  const [newMaturityAmount, setNewMaturityAmount] = useState("");
 
   const [editingAccount, setEditingAccount] = useState<Account | null>(null);
   const [editName, setEditName] = useState("");
   const [editMasked, setEditMasked] = useState("");
   const [editOpeningBalance, setEditOpeningBalance] = useState("");
+  const [editCardOwed, setEditCardOwed] = useState("0.00");
+  const [editCardOverpaid, setEditCardOverpaid] = useState(false);
   const [editMaturityDate, setEditMaturityDate] = useState("");
   const [editDueDay, setEditDueDay] = useState("");
+  const [editAnnualRatePercent, setEditAnnualRatePercent] = useState("");
+  const [editPrincipalOrInstalment, setEditPrincipalOrInstalment] = useState("");
+  const [editMaturityAmount, setEditMaturityAmount] = useState("");
 
   const [showArchived, setShowArchived] = useState(false);
+  const [openMenuAccountId, setOpenMenuAccountId] = useState<number | null>(null);
   const [archiveConfirmAccount, setArchiveConfirmAccount] = useState<Account | null>(null);
 
   const [feedback, setFeedback] = useState<string | null>(null);
@@ -106,6 +156,74 @@ export function AccountsPage() {
     [accountsQuery.data],
   );
 
+  const nonDepositAccounts = useMemo(
+    () => accounts.filter((a) => !isDepositKind(a.kind)),
+    [accounts],
+  );
+
+  const depositAccounts = useMemo(
+    () => accounts.filter((a) => isDepositKind(a.kind)),
+    [accounts],
+  );
+
+  function resetAddFormFields() {
+    setNewName("");
+    setNewMasked("");
+    setNewMaturityDate("");
+    setNewOpeningBalance("0.00");
+    setNewCardOwed("0.00");
+    setNewCardOverpaid(false);
+    setNewFirstStatementStart("2026-04-01");
+    setNewDueDay("");
+    setNewAnnualRatePercent("");
+    setNewPrincipalOrInstalment("");
+    setNewMaturityAmount("");
+  }
+
+  function startEditAccount(account: Account) {
+    setOpenMenuAccountId(null);
+    setShowAddForm(false);
+    setEditingAccount(account);
+    setEditName(account.name);
+    setEditMasked(account.maskedIdentifier ?? "");
+    setEditOpeningBalance(account.openingBalance);
+    const cardDefaults = getCardOwedFormDefaults(account.openingBalance);
+    setEditCardOwed(cardDefaults.owedAmount);
+    setEditCardOverpaid(cardDefaults.isOverpaid);
+    setEditMaturityDate(account.maturityDate ?? "");
+    setEditDueDay(account.statementDueDay !== null ? String(account.statementDueDay) : "");
+    setEditAnnualRatePercent(account.annualRatePercent ?? "");
+    setEditPrincipalOrInstalment(account.principalOrInstalment ?? "");
+    setEditMaturityAmount(account.maturityAmount ?? "");
+    setActionError(null);
+  }
+
+  function startRolloverDeposit(account: Account) {
+    if (!isDepositKind(account.kind)) {
+      return;
+    }
+
+    setOpenMenuAccountId(null);
+    setEditingAccount(null);
+    setActionError(null);
+    setFeedback(null);
+    setNewKind(account.kind as CreatableAccountKind);
+    setNewInstitution(account.institution);
+    setNewName(`${account.name} (renewed)`);
+    setNewMasked("");
+    setNewOpeningDate(account.maturityDate ?? new Date().toISOString().slice(0, 10));
+    setNewMaturityDate("");
+    setNewOpeningBalance("0.00");
+    setNewAnnualRatePercent(account.annualRatePercent ?? "");
+    setNewPrincipalOrInstalment(
+      account.kind === "fd"
+        ? (account.maturityAmount ?? account.principalOrInstalment ?? "")
+        : (account.principalOrInstalment ?? ""),
+    );
+    setNewMaturityAmount("");
+    setShowAddForm(true);
+  }
+
   const createMutation = useMutation({
     mutationFn: createAccount,
     onMutate: () => {
@@ -114,11 +232,7 @@ export function AccountsPage() {
     },
     onSuccess: (created) => {
       setShowAddForm(false);
-      setNewName("");
-      setNewMasked("");
-      setNewMaturityDate("");
-      setNewOpeningBalance("0.00");
-      setNewDueDay("");
+      resetAddFormFields();
       setFeedback(`Added account "${created.name}".`);
       void queryClient.invalidateQueries({ queryKey: ["accounts"] });
       void queryClient.invalidateQueries({ queryKey: ["import-preview"] });
@@ -181,10 +295,26 @@ export function AccountsPage() {
       return;
     }
 
-    const normalizedBalance = normalizeMoneyInput(newOpeningBalance);
-    if (!normalizedBalance) {
-      setActionError("Opening balance must be a valid amount (e.g. 0.00 or 22592.51).");
-      return;
+    let resolvedOpeningDate = newOpeningDate;
+    let normalizedBalance: string | null;
+    if (newKind === "credit_card") {
+      const dayBefore = shiftIsoDate(newFirstStatementStart, -1);
+      if (!dayBefore) {
+        setActionError("First statement start date is required for credit cards.");
+        return;
+      }
+      resolvedOpeningDate = dayBefore;
+      normalizedBalance = resolveCardOpeningBalance(newCardOwed, newCardOverpaid);
+      if (!normalizedBalance) {
+        setActionError("Amount owed must be a non-negative amount (e.g. 0.00 or 22592.51).");
+        return;
+      }
+    } else {
+      normalizedBalance = normalizeMoneyInput(newOpeningBalance);
+      if (!normalizedBalance) {
+        setActionError("Opening balance must be a valid amount (e.g. 0.00 or 22592.51).");
+        return;
+      }
     }
 
     const trimmedMasked = newMasked.trim();
@@ -203,14 +333,43 @@ export function AccountsPage() {
       dueDayNum = parsed;
     }
 
+    let parsedRate: string | null = null;
+    let parsedPrincipalOrInstalment: string | null = null;
+    let parsedMaturityAmount: string | null = null;
+
     if (isDepositKind(newKind)) {
       if (!newMaturityDate) {
         setActionError("Maturity date is required for FD and RD accounts.");
         return;
       }
-      if (newMaturityDate <= newOpeningDate) {
+      if (newMaturityDate <= resolvedOpeningDate) {
         setActionError("Maturity date must be after the opening date.");
         return;
+      }
+
+      const rateCheck = parseRateInput(newAnnualRatePercent);
+      if (!rateCheck.valid) {
+        setActionError("Annual interest rate must be between 0 and 100 (up to 4 decimal places).");
+        return;
+      }
+      parsedRate = rateCheck.value;
+
+      if (newPrincipalOrInstalment.trim()) {
+        const poi = normalizeMoneyInput(newPrincipalOrInstalment, { allowNegative: false });
+        if (!poi || parsePaise(poi) <= 0n) {
+          setActionError("Principal or monthly instalment must be greater than 0.00.");
+          return;
+        }
+        parsedPrincipalOrInstalment = poi;
+      }
+
+      if (newMaturityAmount.trim()) {
+        const matAmt = normalizeMoneyInput(newMaturityAmount, { allowNegative: false });
+        if (!matAmt || parsePaise(matAmt) <= 0n) {
+          setActionError("Maturity amount must be greater than 0.00.");
+          return;
+        }
+        parsedMaturityAmount = matAmt;
       }
     }
 
@@ -219,9 +378,18 @@ export function AccountsPage() {
       name: trimmedName,
       institution: newInstitution,
       currency: newKind === "us_broker" ? "USD" : "INR",
-      openingDate: newOpeningDate,
+      openingDate: resolvedOpeningDate,
       openingBalance: normalizedBalance,
-      ...(isDepositKind(newKind) ? { maturityDate: newMaturityDate } : {}),
+      ...(isDepositKind(newKind)
+        ? {
+            maturityDate: newMaturityDate,
+            ...(parsedRate !== null ? { annualRatePercent: parsedRate } : {}),
+            ...(parsedPrincipalOrInstalment !== null
+              ? { principalOrInstalment: parsedPrincipalOrInstalment }
+              : {}),
+            ...(parsedMaturityAmount !== null ? { maturityAmount: parsedMaturityAmount } : {}),
+          }
+        : {}),
       ...(trimmedMasked ? { maskedIdentifier: trimmedMasked } : {}),
       ...(dueDayNum !== undefined ? { statementDueDay: dueDayNum } : {}),
     };
@@ -242,10 +410,19 @@ export function AccountsPage() {
       return;
     }
 
-    const normalizedBalance = normalizeMoneyInput(editOpeningBalance);
-    if (!normalizedBalance) {
-      setActionError("Opening balance must be a valid amount (e.g. 0.00 or 22592.51).");
-      return;
+    let normalizedBalance: string | null;
+    if (editingAccount.kind === "credit_card") {
+      normalizedBalance = resolveCardOpeningBalance(editCardOwed, editCardOverpaid);
+      if (!normalizedBalance) {
+        setActionError("Amount owed must be a non-negative amount (e.g. 0.00 or 22592.51).");
+        return;
+      }
+    } else {
+      normalizedBalance = normalizeMoneyInput(editOpeningBalance);
+      if (!normalizedBalance) {
+        setActionError("Opening balance must be a valid amount (e.g. 0.00 or 22592.51).");
+        return;
+      }
     }
 
     const trimmedMasked = editMasked.trim();
@@ -268,6 +445,7 @@ export function AccountsPage() {
       }
     }
 
+    let depositPatch: Partial<AccountPatch> = {};
     if (isDepositKind(editingAccount.kind)) {
       if (!editMaturityDate) {
         setActionError("Maturity date cannot be cleared.");
@@ -277,18 +455,56 @@ export function AccountsPage() {
         setActionError("Maturity date must be after the opening date.");
         return;
       }
+
+      const rateCheck = parseRateInput(editAnnualRatePercent);
+      if (!rateCheck.valid) {
+        setActionError("Annual interest rate must be between 0 and 100 (up to 4 decimal places).");
+        return;
+      }
+
+      let poiVal: string | null = null;
+      if (editPrincipalOrInstalment.trim()) {
+        const poi = normalizeMoneyInput(editPrincipalOrInstalment, { allowNegative: false });
+        if (!poi || parsePaise(poi) <= 0n) {
+          setActionError("Principal or monthly instalment must be greater than 0.00.");
+          return;
+        }
+        poiVal = poi;
+      }
+
+      let matAmtVal: string | null = null;
+      if (editMaturityAmount.trim()) {
+        const matAmt = normalizeMoneyInput(editMaturityAmount, { allowNegative: false });
+        if (!matAmt || parsePaise(matAmt) <= 0n) {
+          setActionError("Maturity amount must be greater than 0.00.");
+          return;
+        }
+        matAmtVal = matAmt;
+      }
+
+      depositPatch = {
+        maturityDate: editMaturityDate,
+        annualRatePercent: rateCheck.value,
+        principalOrInstalment: poiVal,
+        maturityAmount: matAmtVal,
+      };
     }
 
     const patch: AccountPatch = {
       name: trimmedName,
       openingBalance: normalizedBalance,
-      ...(isDepositKind(editingAccount.kind) ? { maturityDate: editMaturityDate } : {}),
+      ...depositPatch,
       ...(trimmedMasked ? { maskedIdentifier: trimmedMasked } : {}),
       ...(editingAccount.kind === "credit_card" ? { statementDueDay: dueDayVal } : {}),
     };
 
     updateMutation.mutate({ id: editingAccount.id, patch });
   }
+
+  const cardComputedOpeningDate =
+    newKind === "credit_card" ? shiftIsoDate(newFirstStatementStart, -1) : null;
+  const cardComputedOpeningBalance =
+    newKind === "credit_card" ? resolveCardOpeningBalance(newCardOwed, newCardOverpaid) : null;
 
   return (
     <div className="tt-reveal flex flex-col gap-6">
@@ -415,68 +631,166 @@ export function AccountsPage() {
                 />
               </div>
 
-              <div className="flex flex-col gap-1">
-                <label htmlFor="acc-opening-date" className="text-xs font-medium text-secondary-foreground">
-                  Opening date
-                </label>
-                <input
-                  id="acc-opening-date"
-                  type="date"
-                  value={newOpeningDate}
-                  onChange={(event) => setNewOpeningDate(event.target.value)}
-                  className="h-nav-row rounded-md border border-input bg-card px-3 text-sm text-foreground"
-                />
-                {isDepositKind(newKind) ? (
-                  <div className="mt-2 flex flex-col gap-1">
-                    <label htmlFor="acc-maturity-date" className="text-xs font-medium text-secondary-foreground">
-                      Maturity date
+              {newKind === "credit_card" ? (
+                <>
+                  <div className="flex flex-col gap-1">
+                    <label htmlFor="acc-first-statement-date" className="text-xs font-medium text-secondary-foreground">
+                      First statement starts on
                     </label>
                     <input
-                      id="acc-maturity-date"
+                      id="acc-first-statement-date"
                       type="date"
-                      required
-                      value={newMaturityDate}
-                      onChange={(event) => setNewMaturityDate(event.target.value)}
+                      value={newFirstStatementStart}
+                      onChange={(event) => setNewFirstStatementStart(event.target.value)}
                       className="h-nav-row rounded-md border border-input bg-card px-3 text-sm text-foreground"
                     />
-                    <p className="text-xs text-muted-foreground">
-                      The day the deposit pays out. A renewed deposit is a new account.
-                    </p>
+                    {cardComputedOpeningDate ? (
+                      <p className="text-xs text-muted-foreground tabular-nums">
+                        Opening date stored: {formatDateOnly(cardComputedOpeningDate)}
+                      </p>
+                    ) : null}
                   </div>
-                ) : null}
-              </div>
 
-              <div className="flex flex-col gap-1">
-                <label htmlFor="acc-opening-balance" className="text-xs font-medium text-secondary-foreground">
-                  Opening balance ({newKind === "loan" || newKind === "credit_card" ? "negative if owed" : "INR"})
-                </label>
-                <input
-                  id="acc-opening-balance"
-                  type="text"
-                  inputMode="decimal"
-                  value={newOpeningBalance}
-                  onChange={(event) => setNewOpeningBalance(event.target.value)}
-                  className="h-nav-row rounded-md border border-input bg-card px-3 text-sm text-foreground tabular-nums"
-                />
-              </div>
+                  <div className="flex flex-col gap-1">
+                    <label htmlFor="acc-card-owed" className="text-xs font-medium text-secondary-foreground">
+                      {newCardOverpaid ? "Credit balance (₹)" : "You owe (₹)"}
+                    </label>
+                    <input
+                      id="acc-card-owed"
+                      type="text"
+                      inputMode="decimal"
+                      value={newCardOwed}
+                      onChange={(event) => setNewCardOwed(event.target.value)}
+                      className="h-nav-row rounded-md border border-input bg-card px-3 text-sm text-foreground tabular-nums"
+                    />
+                    <label className="mt-1 inline-flex cursor-pointer items-center gap-1.5 text-xs text-secondary-foreground">
+                      <input
+                        id="acc-card-overpaid"
+                        type="checkbox"
+                        checked={newCardOverpaid}
+                        onChange={(event) => setNewCardOverpaid(event.target.checked)}
+                        className="h-3.5 w-3.5 rounded border border-input"
+                      />
+                      <span>Overpaid / credit balance instead</span>
+                    </label>
+                    {cardComputedOpeningBalance ? (
+                      <p className="text-xs text-muted-foreground tabular-nums">
+                        Stored opening balance: {formatMoney(cardComputedOpeningBalance)}
+                      </p>
+                    ) : null}
+                  </div>
 
-              {newKind === "credit_card" ? (
+                  <div className="flex flex-col gap-1">
+                    <label htmlFor="acc-due-day" className="text-xs font-medium text-secondary-foreground">
+                      Statement due day (1–31)
+                    </label>
+                    <input
+                      id="acc-due-day"
+                      type="number"
+                      min={1}
+                      max={31}
+                      value={newDueDay}
+                      onChange={(event) => setNewDueDay(event.target.value)}
+                      className="h-nav-row rounded-md border border-input bg-card px-3 text-sm text-foreground tabular-nums"
+                    />
+                  </div>
+                </>
+              ) : (
+                <>
+                  <div className="flex flex-col gap-1">
+                    <label htmlFor="acc-opening-date" className="text-xs font-medium text-secondary-foreground">
+                      Opening date
+                    </label>
+                    <input
+                      id="acc-opening-date"
+                      type="date"
+                      value={newOpeningDate}
+                      onChange={(event) => setNewOpeningDate(event.target.value)}
+                      className="h-nav-row rounded-md border border-input bg-card px-3 text-sm text-foreground"
+                    />
+                    {isDepositKind(newKind) ? (
+                      <div className="mt-2 flex flex-col gap-1">
+                        <label htmlFor="acc-maturity-date" className="text-xs font-medium text-secondary-foreground">
+                          Maturity date
+                        </label>
+                        <input
+                          id="acc-maturity-date"
+                          type="date"
+                          required
+                          value={newMaturityDate}
+                          onChange={(event) => setNewMaturityDate(event.target.value)}
+                          className="h-nav-row rounded-md border border-input bg-card px-3 text-sm text-foreground"
+                        />
+                        <p className="text-xs text-muted-foreground">
+                          The day the deposit pays out. A renewed deposit is a new account.
+                        </p>
+                      </div>
+                    ) : null}
+                  </div>
+
+                  <div className="flex flex-col gap-1">
+                    <label htmlFor="acc-opening-balance" className="text-xs font-medium text-secondary-foreground">
+                      Opening balance ({newKind === "loan" ? "negative if owed" : "INR"})
+                    </label>
+                    <input
+                      id="acc-opening-balance"
+                      type="text"
+                      inputMode="decimal"
+                      value={newOpeningBalance}
+                      onChange={(event) => setNewOpeningBalance(event.target.value)}
+                      className="h-nav-row rounded-md border border-input bg-card px-3 text-sm text-foreground tabular-nums"
+                    />
+                  </div>
+                </>
+              )}
+            </div>
+
+            {isDepositKind(newKind) ? (
+              <div className="grid grid-cols-1 gap-3 border-t border-border pt-3 sm:grid-cols-3">
                 <div className="flex flex-col gap-1">
-                  <label htmlFor="acc-due-day" className="text-xs font-medium text-secondary-foreground">
-                    Statement due day (1–31)
+                  <label htmlFor="acc-rate" className="text-xs font-medium text-secondary-foreground">
+                    Annual interest rate % (optional)
                   </label>
                   <input
-                    id="acc-due-day"
-                    type="number"
-                    min={1}
-                    max={31}
-                    value={newDueDay}
-                    onChange={(event) => setNewDueDay(event.target.value)}
+                    id="acc-rate"
+                    type="text"
+                    inputMode="decimal"
+                    placeholder="e.g. 7.10"
+                    value={newAnnualRatePercent}
+                    onChange={(event) => setNewAnnualRatePercent(event.target.value)}
                     className="h-nav-row rounded-md border border-input bg-card px-3 text-sm text-foreground tabular-nums"
                   />
                 </div>
-              ) : null}
-            </div>
+                <div className="flex flex-col gap-1">
+                  <label htmlFor="acc-principal" className="text-xs font-medium text-secondary-foreground">
+                    {newKind === "rd" ? "Monthly instalment (₹, optional)" : "Principal (₹, optional)"}
+                  </label>
+                  <input
+                    id="acc-principal"
+                    type="text"
+                    inputMode="decimal"
+                    placeholder="e.g. 50000.00"
+                    value={newPrincipalOrInstalment}
+                    onChange={(event) => setNewPrincipalOrInstalment(event.target.value)}
+                    className="h-nav-row rounded-md border border-input bg-card px-3 text-sm text-foreground tabular-nums"
+                  />
+                </div>
+                <div className="flex flex-col gap-1">
+                  <label htmlFor="acc-maturity-amount" className="text-xs font-medium text-secondary-foreground">
+                    Expected maturity amount (₹, optional)
+                  </label>
+                  <input
+                    id="acc-maturity-amount"
+                    type="text"
+                    inputMode="decimal"
+                    placeholder="e.g. 53645.00"
+                    value={newMaturityAmount}
+                    onChange={(event) => setNewMaturityAmount(event.target.value)}
+                    className="h-nav-row rounded-md border border-input bg-card px-3 text-sm text-foreground tabular-nums"
+                  />
+                </div>
+              </div>
+            ) : null}
 
             <div className="flex gap-2">
               <Button type="submit" disabled={createMutation.isPending}>
@@ -529,19 +843,44 @@ export function AccountsPage() {
                 />
               </div>
 
-              <div className="flex flex-col gap-1">
-                <label htmlFor="edit-acc-opening" className="text-xs font-medium text-secondary-foreground">
-                  Opening balance
-                </label>
-                <input
-                  id="edit-acc-opening"
-                  type="text"
-                  inputMode="decimal"
-                  value={editOpeningBalance}
-                  onChange={(event) => setEditOpeningBalance(event.target.value)}
-                  className="h-nav-row rounded-md border border-input bg-card px-3 text-sm text-foreground tabular-nums"
-                />
-              </div>
+              {editingAccount.kind === "credit_card" ? (
+                <div className="flex flex-col gap-1">
+                  <label htmlFor="edit-acc-card-owed" className="text-xs font-medium text-secondary-foreground">
+                    {editCardOverpaid ? "Opening credit balance (₹)" : "Amount owed before first statement (₹)"}
+                  </label>
+                  <input
+                    id="edit-acc-card-owed"
+                    type="text"
+                    inputMode="decimal"
+                    value={editCardOwed}
+                    onChange={(event) => setEditCardOwed(event.target.value)}
+                    className="h-nav-row rounded-md border border-input bg-card px-3 text-sm text-foreground tabular-nums"
+                  />
+                  <label className="mt-1 inline-flex cursor-pointer items-center gap-1.5 text-xs text-secondary-foreground">
+                    <input
+                      type="checkbox"
+                      checked={editCardOverpaid}
+                      onChange={(event) => setEditCardOverpaid(event.target.checked)}
+                      className="h-3.5 w-3.5 rounded border border-input"
+                    />
+                    <span>Overpaid / credit balance instead</span>
+                  </label>
+                </div>
+              ) : (
+                <div className="flex flex-col gap-1">
+                  <label htmlFor="edit-acc-opening" className="text-xs font-medium text-secondary-foreground">
+                    Opening balance
+                  </label>
+                  <input
+                    id="edit-acc-opening"
+                    type="text"
+                    inputMode="decimal"
+                    value={editOpeningBalance}
+                    onChange={(event) => setEditOpeningBalance(event.target.value)}
+                    className="h-nav-row rounded-md border border-input bg-card px-3 text-sm text-foreground tabular-nums"
+                  />
+                </div>
+              )}
 
               {isDepositKind(editingAccount.kind) ? (
                 <div className="flex flex-col gap-1">
@@ -576,6 +915,50 @@ export function AccountsPage() {
                 </div>
               ) : null}
             </div>
+
+            {isDepositKind(editingAccount.kind) ? (
+              <div className="grid grid-cols-1 gap-3 border-t border-border pt-3 sm:grid-cols-3">
+                <div className="flex flex-col gap-1">
+                  <label htmlFor="edit-acc-rate" className="text-xs font-medium text-secondary-foreground">
+                    Annual interest rate % (optional)
+                  </label>
+                  <input
+                    id="edit-acc-rate"
+                    type="text"
+                    inputMode="decimal"
+                    value={editAnnualRatePercent}
+                    onChange={(event) => setEditAnnualRatePercent(event.target.value)}
+                    className="h-nav-row rounded-md border border-input bg-card px-3 text-sm text-foreground tabular-nums"
+                  />
+                </div>
+                <div className="flex flex-col gap-1">
+                  <label htmlFor="edit-acc-principal" className="text-xs font-medium text-secondary-foreground">
+                    {editingAccount.kind === "rd" ? "Monthly instalment (₹, optional)" : "Principal (₹, optional)"}
+                  </label>
+                  <input
+                    id="edit-acc-principal"
+                    type="text"
+                    inputMode="decimal"
+                    value={editPrincipalOrInstalment}
+                    onChange={(event) => setEditPrincipalOrInstalment(event.target.value)}
+                    className="h-nav-row rounded-md border border-input bg-card px-3 text-sm text-foreground tabular-nums"
+                  />
+                </div>
+                <div className="flex flex-col gap-1">
+                  <label htmlFor="edit-acc-maturity-amount" className="text-xs font-medium text-secondary-foreground">
+                    Expected maturity amount (₹, optional)
+                  </label>
+                  <input
+                    id="edit-acc-maturity-amount"
+                    type="text"
+                    inputMode="decimal"
+                    value={editMaturityAmount}
+                    onChange={(event) => setEditMaturityAmount(event.target.value)}
+                    className="h-nav-row rounded-md border border-input bg-card px-3 text-sm text-foreground tabular-nums"
+                  />
+                </div>
+              </div>
+            ) : null}
 
             <div className="flex flex-wrap items-center justify-between gap-4 border-t border-border pt-3">
               <label
@@ -651,118 +1034,317 @@ export function AccountsPage() {
             No personal accounts yet. Click <strong>Add account</strong> above before committing imported statements.
           </p>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full border-collapse text-left text-sm">
-              <thead>
-                <tr className="h-table-row-dense border-b border-border text-xs text-muted-foreground">
-                  <th className="pr-4 font-medium">Name</th>
-                  <th className="pr-4 font-medium">Kind</th>
-                  <th className="pr-4 font-medium">Institution</th>
-                  <th className="pr-4 text-right font-medium">Balance</th>
-                  <th className="pr-4 font-medium">As of</th>
-                  <th className="pr-4 font-medium">Covered to</th>
-                  <th className="text-right font-medium">Actions</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-border">
-                {accounts.map((account) => (
-                  <tr
-                    key={account.id}
-                    className="h-table-row cursor-pointer transition-colors hover:bg-muted/50"
-                    onClick={() => {
-                      openAccountInLedger(account.id);
-                      navigate("/ledger");
-                    }}
-                  >
-                    <td className="pr-4 font-medium text-foreground">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <Link
-                          to="/ledger"
-                          onClick={(event) => {
-                            event.stopPropagation();
-                            openAccountInLedger(account.id);
-                          }}
-                          className="text-foreground underline-offset-4 hover:text-primary hover:underline"
-                        >
-                          {account.name}
-                        </Link>
-                        {account.maskedIdentifier ? (
-                          <span className="text-xs font-normal text-muted-foreground tabular-nums">
-                            ••{account.maskedIdentifier}
-                          </span>
-                        ) : null}
-                        {account.readyToArchive ? (
-                          <button
-                            type="button"
-                            onClick={(event) => {
-                              event.stopPropagation();
-                              setActionError(null);
-                              setArchiveConfirmAccount(account);
-                            }}
-                            className="cursor-pointer rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                          >
-                            <StatusBadge tone="ok" label="Ready to archive" />
-                          </button>
-                        ) : account.matured ? (
-                          <span className="inline-flex flex-wrap items-center gap-2">
-                            <StatusBadge tone="warn" label="Matured, balance left" />
-                            <span className="text-xs font-normal text-muted-foreground">
-                              Label the maturity credit first
-                            </span>
-                          </span>
-                        ) : null}
-                        {account.archived ? (
-                          <StatusBadge tone="neutral" label="Archived" />
-                        ) : null}
-                      </div>
-                      {isDepositKind(account.kind) && account.maturityDate ? (
-                        <div className="mt-1 text-xs font-normal text-muted-foreground tabular-nums">
-                          Matures {formatDateOnly(account.maturityDate)}
-                        </div>
-                      ) : null}
-                    </td>
-                    <td className="pr-4 text-secondary-foreground">{account.kind}</td>
-                    <td className="pr-4 text-secondary-foreground">{account.institution}</td>
-                    <td
-                      className={cn(
-                        "pr-4 text-right font-medium tabular-nums",
-                        isNegativeMoney(account.balance) ? "text-destructive" : "text-foreground",
-                      )}
-                    >
-                      {formatMoney(account.balance, account.currency)}
-                    </td>
-                    <td className="pr-4 text-secondary-foreground tabular-nums">
-                      {formatDateOnly(account.balanceAsOf)}
-                    </td>
-                    <td className="pr-4 text-secondary-foreground tabular-nums">
-                      {formatDateOnly(account.coveredTo)}
-                    </td>
-                    <td className="text-right">
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="sm"
-                        onClick={(event) => {
-                          event.stopPropagation();
-                          setShowAddForm(false);
-                          setEditingAccount(account);
-                          setEditName(account.name);
-                          setEditMasked(account.maskedIdentifier ?? "");
-                          setEditOpeningBalance(account.openingBalance);
-                          setEditMaturityDate(account.maturityDate ?? "");
-                          setEditDueDay(
-                            account.statementDueDay !== null ? String(account.statementDueDay) : "",
-                          );
-                          setActionError(null);
+          <div className="space-y-6">
+            {nonDepositAccounts.length > 0 ? (
+              <div className="overflow-x-auto">
+                <table className="w-full border-collapse text-left text-sm">
+                  <thead>
+                    <tr className="h-table-row-dense border-b border-border text-xs text-muted-foreground">
+                      <th className="pr-4 font-medium">Name</th>
+                      <th className="pr-4 font-medium">Kind</th>
+                      <th className="pr-4 font-medium">Institution</th>
+                      <th className="pr-4 text-right font-medium">Balance</th>
+                      <th className="pr-4 font-medium">As of</th>
+                      <th className="pr-4 font-medium">Covered to</th>
+                      <th className="pr-4 font-medium">Status</th>
+                      <th className="text-right font-medium">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-border">
+                    {nonDepositAccounts.map((account) => (
+                      <tr
+                        key={account.id}
+                        className="h-table-row cursor-pointer transition-colors hover:bg-muted/50"
+                        onClick={() => {
+                          openAccountInLedger(account.id);
+                          navigate("/ledger");
                         }}
                       >
-                        Edit
-                      </Button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+                        <td className="pr-4 font-medium text-foreground">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <Link
+                              to="/ledger"
+                              onClick={(event) => {
+                                event.stopPropagation();
+                                openAccountInLedger(account.id);
+                              }}
+                              className="text-foreground underline-offset-4 hover:text-primary hover:underline"
+                            >
+                              {account.name}
+                            </Link>
+                            {account.maskedIdentifier ? (
+                              <span className="text-xs font-normal text-muted-foreground tabular-nums">
+                                ••{account.maskedIdentifier}
+                              </span>
+                            ) : null}
+                          </div>
+                        </td>
+                        <td className="pr-4 text-secondary-foreground">{account.kind}</td>
+                        <td className="pr-4 text-secondary-foreground">{account.institution}</td>
+                        <td
+                          className={cn(
+                            "pr-4 text-right font-medium tabular-nums",
+                            isNegativeMoney(account.balance) ? "text-destructive" : "text-foreground",
+                          )}
+                        >
+                          {formatMoney(account.balance, account.currency)}
+                        </td>
+                        <td className="pr-4 text-secondary-foreground tabular-nums">
+                          {formatDateOnly(account.balanceAsOf)}
+                        </td>
+                        <td className="pr-4 text-secondary-foreground tabular-nums">
+                          {formatDateOnly(account.coveredTo)}
+                        </td>
+                        <td className="pr-4">
+                          {account.archived ? (
+                            <StatusBadge tone="neutral" label="Archived" />
+                          ) : (
+                            <span className="text-xs text-muted-foreground">Active</span>
+                          )}
+                        </td>
+                        <td className="text-right">
+                          <div className="relative inline-flex items-center justify-end gap-1">
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="sm"
+                              onClick={(event) => {
+                                event.stopPropagation();
+                                startEditAccount(account);
+                              }}
+                            >
+                              Edit
+                            </Button>
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="sm"
+                              aria-label={`Actions for ${account.name}`}
+                              aria-expanded={openMenuAccountId === account.id}
+                              onClick={(event) => {
+                                event.stopPropagation();
+                                setOpenMenuAccountId((prev) =>
+                                  prev === account.id ? null : account.id,
+                                );
+                              }}
+                            >
+                              <MoreHorizontal className="h-icon-sm w-icon-sm" aria-hidden="true" />
+                            </Button>
+                            {openMenuAccountId === account.id ? (
+                              <div
+                                role="menu"
+                                aria-label={`Account menu for ${account.name}`}
+                                onClick={(event) => event.stopPropagation()}
+                                className="absolute right-0 top-full z-20 mt-1 min-w-36 rounded-md border border-border bg-card p-1 text-left shadow-sm"
+                              >
+                                <button
+                                  type="button"
+                                  role="menuitem"
+                                  className="block w-full rounded px-3 py-1.5 text-left text-xs text-foreground hover:bg-muted/50"
+                                  onClick={() => {
+                                    setOpenMenuAccountId(null);
+                                    if (account.archived) {
+                                      archiveMutation.mutate({ id: account.id, archived: false });
+                                    } else {
+                                      setActionError(null);
+                                      setArchiveConfirmAccount(account);
+                                    }
+                                  }}
+                                >
+                                  {account.archived ? "Unarchive" : "Archive"}
+                                </button>
+                              </div>
+                            ) : null}
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ) : null}
+
+            {depositAccounts.length > 0 ? (
+              <div className="space-y-3 border-t border-border pt-5">
+                <div>
+                  <h2 className="text-base font-medium text-foreground">Deposits</h2>
+                  <p className="text-xs text-muted-foreground">
+                    Fixed deposits (FD) and recurring deposits (RD) tracked with maturity dates.
+                  </p>
+                </div>
+                <div className="overflow-x-auto">
+                  <table className="w-full border-collapse text-left text-sm">
+                    <thead>
+                      <tr className="h-table-row-dense border-b border-border text-xs text-muted-foreground">
+                        <th className="pr-4 font-medium">Name</th>
+                        <th className="pr-4 font-medium">Kind</th>
+                        <th className="pr-4 font-medium">Institution</th>
+                        <th className="pr-4 font-medium">Terms &amp; maturity</th>
+                        <th className="pr-4 text-right font-medium">Balance</th>
+                        <th className="pr-4 font-medium">Status</th>
+                        <th className="text-right font-medium">Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-border">
+                      {depositAccounts.map((account) => (
+                        <tr
+                          key={account.id}
+                          className="h-table-row cursor-pointer transition-colors hover:bg-muted/50"
+                          onClick={() => {
+                            openAccountInLedger(account.id);
+                            navigate("/ledger");
+                          }}
+                        >
+                          <td className="pr-4 font-medium text-foreground">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <Link
+                                to="/ledger"
+                                onClick={(event) => {
+                                  event.stopPropagation();
+                                  openAccountInLedger(account.id);
+                                }}
+                                className="text-foreground underline-offset-4 hover:text-primary hover:underline"
+                              >
+                                {account.name}
+                              </Link>
+                              {account.maskedIdentifier ? (
+                                <span className="text-xs font-normal text-muted-foreground tabular-nums">
+                                  ••{account.maskedIdentifier}
+                                </span>
+                              ) : null}
+                            </div>
+                          </td>
+                          <td className="pr-4 text-secondary-foreground">{account.kind}</td>
+                          <td className="pr-4 text-secondary-foreground">{account.institution}</td>
+                          <td className="pr-4 text-xs text-secondary-foreground tabular-nums">
+                            {account.maturityDate ? (
+                              <div>Matures {formatDateOnly(account.maturityDate)}</div>
+                            ) : null}
+                            {account.annualRatePercent || account.principalOrInstalment || account.maturityAmount ? (
+                              <div className="text-muted-foreground">
+                                {[
+                                  account.annualRatePercent ? `${account.annualRatePercent}% p.a.` : null,
+                                  account.principalOrInstalment
+                                    ? `${account.kind === "rd" ? "Instalment" : "Principal"} ${formatMoney(account.principalOrInstalment, account.currency)}`
+                                    : null,
+                                  account.maturityAmount
+                                    ? `Maturity ${formatMoney(account.maturityAmount, account.currency)}`
+                                    : null,
+                                ]
+                                  .filter(Boolean)
+                                  .join(" · ")}
+                              </div>
+                            ) : null}
+                          </td>
+                          <td
+                            className={cn(
+                              "pr-4 text-right font-medium tabular-nums",
+                              isNegativeMoney(account.balance) ? "text-destructive" : "text-foreground",
+                            )}
+                          >
+                            {formatMoney(account.balance, account.currency)}
+                          </td>
+                          <td className="pr-4">
+                            <div className="flex flex-wrap items-center gap-2">
+                              {account.readyToArchive ? (
+                                <button
+                                  type="button"
+                                  onClick={(event) => {
+                                    event.stopPropagation();
+                                    setActionError(null);
+                                    setArchiveConfirmAccount(account);
+                                  }}
+                                  className="cursor-pointer rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                                >
+                                  <StatusBadge tone="ok" label="Ready to archive" />
+                                </button>
+                              ) : account.matured ? (
+                                <span className="inline-flex flex-wrap items-center gap-2">
+                                  <StatusBadge tone="warn" label="Matured, balance left" />
+                                  <span className="text-xs font-normal text-muted-foreground">
+                                    Label the maturity credit first
+                                  </span>
+                                </span>
+                              ) : !account.archived ? (
+                                <span className="text-xs text-muted-foreground">Active</span>
+                              ) : null}
+                              {account.archived ? (
+                                <StatusBadge tone="neutral" label="Archived" />
+                              ) : null}
+                            </div>
+                          </td>
+                          <td className="text-right">
+                            <div className="relative inline-flex items-center justify-end gap-1">
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="sm"
+                                onClick={(event) => {
+                                  event.stopPropagation();
+                                  startEditAccount(account);
+                                }}
+                              >
+                                Edit
+                              </Button>
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="sm"
+                                aria-label={`Actions for ${account.name}`}
+                                aria-expanded={openMenuAccountId === account.id}
+                                onClick={(event) => {
+                                  event.stopPropagation();
+                                  setOpenMenuAccountId((prev) =>
+                                    prev === account.id ? null : account.id,
+                                  );
+                                }}
+                              >
+                                <MoreHorizontal className="h-icon-sm w-icon-sm" aria-hidden="true" />
+                              </Button>
+                              {openMenuAccountId === account.id ? (
+                                <div
+                                  role="menu"
+                                  aria-label={`Account menu for ${account.name}`}
+                                  onClick={(event) => event.stopPropagation()}
+                                  className="absolute right-0 top-full z-20 mt-1 min-w-36 rounded-md border border-border bg-card p-1 text-left shadow-sm"
+                                >
+                                  {!account.archived ? (
+                                    <button
+                                      type="button"
+                                      role="menuitem"
+                                      className="block w-full rounded px-3 py-1.5 text-left text-xs text-foreground hover:bg-muted/50"
+                                      onClick={() => startRolloverDeposit(account)}
+                                    >
+                                      Roll over
+                                    </button>
+                                  ) : null}
+                                  <button
+                                    type="button"
+                                    role="menuitem"
+                                    className="block w-full rounded px-3 py-1.5 text-left text-xs text-foreground hover:bg-muted/50"
+                                    onClick={() => {
+                                      setOpenMenuAccountId(null);
+                                      if (account.archived) {
+                                        archiveMutation.mutate({ id: account.id, archived: false });
+                                      } else {
+                                        setActionError(null);
+                                        setArchiveConfirmAccount(account);
+                                      }
+                                    }}
+                                  >
+                                    {account.archived ? "Unarchive" : "Archive"}
+                                  </button>
+                                </div>
+                              ) : null}
+                            </div>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            ) : null}
           </div>
         )}
       </section>

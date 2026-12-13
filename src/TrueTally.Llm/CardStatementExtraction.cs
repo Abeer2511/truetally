@@ -9,7 +9,7 @@ namespace TrueTally.Llm;
 /// </summary>
 public static class CardStatementExtraction
 {
-    public const string PromptVersion = "card-v2";
+    public const string PromptVersion = "card-v3";
     public const string SchemaVersion = "2.0";
 
     private sealed record IssuerExtractionSpec(
@@ -49,7 +49,7 @@ public static class CardStatementExtraction
                 Issuer rules (SBI Card):
                 - Top `ACCOUNT SUMMARY` row columns: `Previous Balance`, `Payments, Credits & Adjustments` (or `Payments & Credits`), `Purchases & Other Debits`, `Fee, Tax & Interest Charges`, and `Total Outstanding` (alongside `*Total Amount Due` at top-left).
                 - `openingBalance`: copy `Previous Balance` verbatim as a decimal string (`Dr` positive, `Cr` negative, `0.00` if zero).
-                - `closingBalance`: copy `Total Outstanding` when it includes active statement + EMI/fee activity matching `Previous Balance - Payments/Credits + Purchases/Debits + Fee/Tax/Interest Charges` (otherwise `*Total Amount Due`). Do NOT use `Minimum Amount Due`, `Reward Points`, or `Credit Limit`.
+                - `closingBalance`: ALWAYS copy `Total Outstanding` verbatim from the `ACCOUNT SUMMARY` table (`Dr` positive, `Cr` negative, `0.00` if zero). NEVER use `*Total Amount Due` (SBI Card rounds `*Total Amount Due` to the nearest rupee), `Minimum Amount Due`, `Reward Points`, or `Credit Limit`.
                 - `summaryDebitParts`: copy `[ "<Purchases & Other Debits>", "<Fee, Tax & Interest Charges>" ]` verbatim (do NOT add them in your head).
                 - `summaryCreditParts`: copy `[ "<Payments, Credits & Adjustments>" ]` verbatim.
                 - `periodStart` and `periodEnd`: parse `for Statement Period: DD MMM YY to DD MMM YY` into `YYYY-MM-DD`.

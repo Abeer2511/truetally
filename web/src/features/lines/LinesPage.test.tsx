@@ -1,5 +1,5 @@
 import { QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { describe, expect, it, vi } from "vitest";
 import { createAppQueryClient } from "@/app/App";
@@ -721,5 +721,174 @@ describe("LinesPage", () => {
     fireEvent.click(screen.getByRole("button", { name: "Add split row" }));
     const debitCatSelect = screen.getByLabelText("Split 2 category") as HTMLSelectElement;
     expect(Array.from(debitCatSelect.options).map((o) => o.text)).toEqual(["Select category..."]);
+  });
+
+  it("hides FDs outside +/-7 days of opening and before maturity while always showing RDs and a Show all accounts link", async () => {
+    const lineMidYear = "a".repeat(64);
+    const lineNearOpen = "b".repeat(64);
+    const lineAtMaturity = "c".repeat(64);
+
+    const makeLine = (lineKey: string, postingDate: string, description: string) => ({
+      accountId: 10,
+      lineKey,
+      postingDate,
+      amount: "10000.00",
+      direction: "D" as const,
+      reference: "TX1",
+      description,
+      runningBalance: "90000.00",
+      channel: "neft" as const,
+      upiKind: null,
+      counterpartyName: null,
+      counterpartyVpa: null,
+      labelSource: "none" as const,
+      ruleId: null,
+      entryKind: "unclassified" as const,
+      counterpartyId: null,
+      categoryId: null,
+      bucket: null,
+      note: null,
+      decideLater: false,
+      splits: [],
+      entryId: null,
+      transferState: null,
+    });
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = typeof input === "string" ? input : input instanceof Request ? input.url : String(input);
+
+        if (url.includes("/api/accounts")) {
+          return jsonResponse([
+            {
+              id: 10,
+              kind: "savings",
+              name: "SBI Savings",
+              institution: "sbi",
+              maskedIdentifier: "5951",
+              currency: "INR",
+              openingDate: "2026-01-01",
+              openingBalance: "100000.00",
+              maturityDate: null,
+              matured: false,
+              readyToArchive: false,
+              balance: "100000.00",
+              balanceAsOf: "2026-06-01",
+              coveredTo: "2026-10-31",
+              isSpendingAccount: true,
+              statementDueDay: null,
+              archived: false,
+            },
+            {
+              id: 21,
+              kind: "rd",
+              name: "Monthly RD",
+              institution: "axis",
+              maskedIdentifier: null,
+              currency: "INR",
+              openingDate: "2026-01-01",
+              openingBalance: "0.00",
+              maturityDate: "2027-01-01",
+              matured: false,
+              readyToArchive: false,
+              balance: "0.00",
+              balanceAsOf: null,
+              coveredTo: null,
+              isSpendingAccount: false,
+              statementDueDay: null,
+              archived: false,
+            },
+            {
+              id: 22,
+              kind: "fd",
+              name: "One-Year FD",
+              institution: "sbi",
+              maskedIdentifier: null,
+              currency: "INR",
+              openingDate: "2026-04-01",
+              openingBalance: "0.00",
+              maturityDate: "2027-04-01",
+              matured: false,
+              readyToArchive: false,
+              balance: "0.00",
+              balanceAsOf: null,
+              coveredTo: null,
+              isSpendingAccount: false,
+              statementDueDay: null,
+              archived: false,
+            },
+          ]);
+        }
+
+        if (url.endsWith("/api/categories")) {
+          return jsonResponse([
+            { id: 1, kind: "expense", name: "Groceries", parentId: null, defaultBucket: "need", isSystem: false, archived: false },
+          ]);
+        }
+
+        if (url.includes("/api/lines?")) {
+          return jsonResponse({
+            items: [
+              makeLine(lineMidYear, "2026-06-15", "MID-YEAR LINE"),
+              makeLine(lineNearOpen, "2026-04-05", "NEAR-OPEN LINE"),
+              makeLine(lineAtMaturity, "2027-04-01", "AT-MATURITY LINE"),
+            ],
+            nextCursor: null,
+          });
+        }
+
+        throw new Error(`Unexpected request: ${url}`);
+      }),
+    );
+
+    render(
+      <QueryClientProvider client={createAppQueryClient()}>
+        <MemoryRouter>
+          <LedgerFilterProvider>
+            <LinesPage />
+          </LedgerFilterProvider>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByText("MID-YEAR LINE")).toBeInTheDocument();
+
+    // Filter bar hides both deposits until Show all accounts is clicked.
+    fireEvent.click(screen.getByRole("button", { name: "Filter accounts" }));
+    const dialog = screen.getByRole("dialog", { name: "Select accounts" });
+    expect(within(dialog).getByText("SBI Savings")).toBeInTheDocument();
+    expect(within(dialog).queryByText("Monthly RD")).not.toBeInTheDocument();
+    expect(within(dialog).queryByText("One-Year FD")).not.toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Show all accounts" }));
+    expect(within(dialog).getByText("Monthly RD")).toBeInTheDocument();
+    expect(within(dialog).getByText("One-Year FD")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Filter accounts" }));
+
+    // Mid-year transfer line (2026-06-15): Monthly RD shown, One-Year FD hidden until Show all accounts.
+    const labelButtons = screen.getAllByRole("button", { name: "Label" });
+    fireEvent.click(labelButtons[0]);
+    fireEvent.change(screen.getByLabelText("Entry kind"), { target: { value: "transfer" } });
+    const targetSelect = screen.getByLabelText("Target account (optional)") as HTMLSelectElement;
+    expect(Array.from(targetSelect.options).map((o) => o.text)).toContain("Monthly RD (rd)");
+    expect(Array.from(targetSelect.options).map((o) => o.text)).not.toContain("One-Year FD (fd)");
+    fireEvent.click(screen.getByRole("button", { name: "Show all accounts" }));
+    expect(Array.from(targetSelect.options).map((o) => o.text)).toContain("One-Year FD (fd)");
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+
+    // Line within +/-7 days of FD openingDate (2026-04-05): One-Year FD IS shown automatically.
+    fireEvent.click(screen.getAllByRole("button", { name: "Label" })[1]);
+    fireEvent.change(screen.getByLabelText("Entry kind"), { target: { value: "transfer" } });
+    expect(
+      Array.from((screen.getByLabelText("Target account (optional)") as HTMLSelectElement).options).map((o) => o.text),
+    ).toContain("One-Year FD (fd)");
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+
+    // Line on/after FD maturityDate (2027-04-01): One-Year FD IS shown automatically.
+    fireEvent.click(screen.getAllByRole("button", { name: "Label" })[2]);
+    fireEvent.change(screen.getByLabelText("Entry kind"), { target: { value: "transfer" } });
+    expect(
+      Array.from((screen.getByLabelText("Target account (optional)") as HTMLSelectElement).options).map((o) => o.text),
+    ).toContain("One-Year FD (fd)");
   });
 });

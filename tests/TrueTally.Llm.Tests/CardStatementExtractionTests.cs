@@ -15,6 +15,19 @@ namespace TrueTally.Llm.Tests;
 
 public sealed class CardStatementExtractionTests
 {
+    [Fact]
+    public void Sbi_card_prompt_instructs_Total_Outstanding_and_excludes_Total_Amount_Due()
+    {
+        CardStatementExtraction.PromptVersion.ShouldBe("card-v3");
+
+        var wordDoc = WordDocumentJson.ReadFromFile(LocateFixturePath("cards", "sbi", "sbi-pulse-0826.words.json"));
+        var req = CardStatementExtraction.BuildCardRequest(DocTypes.SbiCard, documentId: null, wordDoc);
+
+        req.SystemPrompt.ShouldContain("Total Outstanding");
+        req.SystemPrompt.ShouldContain("*Total Amount Due");
+        req.SystemPrompt.ShouldContain("NEVER");
+    }
+
     public static IEnumerable<object[]> AxisCardFixtureScenarios()
     {
         yield return

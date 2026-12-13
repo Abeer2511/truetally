@@ -15,7 +15,7 @@ function jsonResponse(body: unknown, status = 200): Response {
 describe("ImportPage", () => {
   it("uploads a file, switches preview section, submits duplicate decision, commits, undoes, and shows rejection detail", async () => {
     let docStatus: "received" | "parsed" | "committed" | "undone" = "parsed";
-    let retriedJobId: number | null = null;
+    let retriedDocumentId: number | null = null;
     let committedPayload: {
       accountId?: number;
       sectionIndex?: number;
@@ -65,6 +65,23 @@ describe("ImportPage", () => {
         ]);
       }
 
+      if (url.includes("/api/llm/usage") && method === "GET") {
+        return jsonResponse({
+          month: "2026-12",
+          model: "gpt-4o-mini",
+          openAiKeyConfigured: true,
+          callCount: 2,
+          inputTokens: 1200,
+          outputTokens: 300,
+          totalCostUsd: "0.001200",
+          softWarningUsd: "2.00",
+          softWarningTriggered: false,
+          lastCallOutcome: "ok",
+          lastCallAt: "2026-12-08T10:00:00Z",
+          recentCalls: [],
+        });
+      }
+
       if (url.includes("/api/extraction-reviews") && method === "GET") {
         return jsonResponse([]);
       }
@@ -82,6 +99,10 @@ describe("ImportPage", () => {
             rejectDetail: null,
             parserName: "sbi_statement",
             parserVersion: "1.0.0",
+            selectedDocType: null,
+            detectedDocType: "sbi_statement",
+            selectedAccountId: null,
+            mismatchWarnings: [],
             receivedAt: "2026-12-08T10:00:00Z",
             committedAt: docStatus === "committed" ? "2026-12-08T10:05:00Z" : null,
             jobId: 5,
@@ -97,6 +118,10 @@ describe("ImportPage", () => {
             rejectDetail: "running_balance at page 7, row 5: expected 26079.93, found 26099.93",
             parserName: "sbi_statement",
             parserVersion: "1.0.0",
+            selectedDocType: null,
+            detectedDocType: "sbi_statement",
+            selectedAccountId: null,
+            mismatchWarnings: [],
             receivedAt: "2026-12-08T09:00:00Z",
             committedAt: null,
             jobId: 4,
@@ -255,8 +280,8 @@ describe("ImportPage", () => {
         });
       }
 
-      if (url.endsWith("/api/jobs/4/retry") && method === "POST") {
-        retriedJobId = 4;
+      if (url.endsWith("/api/documents/2/retry") && method === "POST") {
+        retriedDocumentId = 2;
         return jsonResponse({ jobId: 4 }, 202);
       }
 
@@ -311,7 +336,7 @@ describe("ImportPage", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Retry parse" }));
     await waitFor(() => {
-      expect(retriedJobId).toBe(4);
+      expect(retriedDocumentId).toBe(2);
     });
 
     // Preview parsed multi-section document & keep duplicate decision -> commit -> undo.
@@ -378,7 +403,24 @@ describe("ImportPage", () => {
           ]);
         }
 
-        if (url.includes("/api/extraction-reviews") && method === "GET") {
+        if (url.includes("/api/llm/usage") && method === "GET") {
+        return jsonResponse({
+          month: "2026-12",
+          model: "gpt-4o-mini",
+          openAiKeyConfigured: true,
+          callCount: 2,
+          inputTokens: 1200,
+          outputTokens: 300,
+          totalCostUsd: "0.001200",
+          softWarningUsd: "2.00",
+          softWarningTriggered: false,
+          lastCallOutcome: "ok",
+          lastCallAt: "2026-12-08T10:00:00Z",
+          recentCalls: [],
+        });
+      }
+
+      if (url.includes("/api/extraction-reviews") && method === "GET") {
           return jsonResponse([]);
         }
 
@@ -631,6 +673,23 @@ describe("ImportPage", () => {
         ]);
       }
 
+      if (url.includes("/api/llm/usage") && method === "GET") {
+        return jsonResponse({
+          month: "2026-12",
+          model: "gpt-4o-mini",
+          openAiKeyConfigured: true,
+          callCount: 2,
+          inputTokens: 1200,
+          outputTokens: 300,
+          totalCostUsd: "0.001200",
+          softWarningUsd: "2.00",
+          softWarningTriggered: false,
+          lastCallOutcome: "ok",
+          lastCallAt: "2026-12-08T10:00:00Z",
+          recentCalls: [],
+        });
+      }
+
       if (url.includes("/api/extraction-reviews") && method === "GET") {
         return jsonResponse([]);
       }
@@ -763,6 +822,23 @@ describe("ImportPage", () => {
         ]);
       }
 
+      if (url.includes("/api/llm/usage") && method === "GET") {
+        return jsonResponse({
+          month: "2026-12",
+          model: "gpt-4o-mini",
+          openAiKeyConfigured: true,
+          callCount: 2,
+          inputTokens: 1200,
+          outputTokens: 300,
+          totalCostUsd: "0.001200",
+          softWarningUsd: "2.00",
+          softWarningTriggered: false,
+          lastCallOutcome: "ok",
+          lastCallAt: "2026-12-08T10:00:00Z",
+          recentCalls: [],
+        });
+      }
+
       if (url.includes("/api/extraction-reviews") && method === "GET") {
         return jsonResponse(
           reviewState === "open"
@@ -859,6 +935,8 @@ describe("ImportPage", () => {
     expect(screen.getByText(/Total Amount Due: 750\.00/)).toBeInTheDocument();
 
     const textarea = screen.getByLabelText("Extracted JSON (editable)") as HTMLTextAreaElement;
+    expect(textarea.value).toContain('\n  "closingBalance"');
+    expect((textarea.closest("details") as HTMLDetailsElement).open).toBe(false);
     fireEvent.change(textarea, {
       target: { value: '{"openingBalance":"500.00","closingBalance":"750.00","lines":[]}' },
     });
@@ -867,5 +945,196 @@ describe("ImportPage", () => {
     expect(
       await screen.findByText(/Document #30 passed checks and is now staged for Preview & Commit\./),
     ).toBeInTheDocument();
+  });
+
+  it("supports optional upload hints, retries extraction_review_required docs, shows mismatch warnings, and hides deposits until toggled", async () => {
+    let uploadedFormDocType: string | null = null;
+    let uploadedFormAccountId: string | null = null;
+    let retryBody: Record<string, unknown> | null = null;
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input instanceof Request ? input.url : String(input);
+      const method = (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase();
+
+      if (url.includes("/api/accounts") && method === "GET") {
+        return jsonResponse([
+          {
+            id: 10,
+            kind: "credit_card",
+            name: "SBI Pulse",
+            institution: "sbi_card",
+            maskedIdentifier: "9032",
+            currency: "INR",
+            openingDate: "2026-07-08",
+            openingBalance: "0.00",
+            balance: "0.00",
+            balanceAsOf: "2026-10-31",
+            coveredTo: "2026-10-31",
+            isSpendingAccount: true,
+            statementDueDay: 25,
+            archived: false,
+          },
+          {
+            id: 21,
+            kind: "fd",
+            name: "SBI FD",
+            institution: "sbi",
+            maskedIdentifier: null,
+            currency: "INR",
+            openingDate: "2026-04-01",
+            maturityDate: "2027-04-01",
+            openingBalance: "50000.00",
+            balance: "50000.00",
+            balanceAsOf: "2026-10-31",
+            coveredTo: null,
+            isSpendingAccount: false,
+            statementDueDay: null,
+            archived: false,
+          },
+        ]);
+      }
+
+      if (url.includes("/api/llm/usage") && method === "GET") {
+        return jsonResponse({
+          month: "2026-12",
+          model: "gpt-4o-mini",
+          openAiKeyConfigured: true,
+          callCount: 3,
+          inputTokens: 3000,
+          outputTokens: 600,
+          totalCostUsd: "0.004200",
+          softWarningUsd: "2.00",
+          softWarningTriggered: false,
+          lastCallOutcome: "ok",
+          lastCallAt: "2026-12-12T08:00:00Z",
+          recentCalls: [],
+        });
+      }
+
+      if (url.includes("/api/extraction-reviews") && method === "GET") {
+        return jsonResponse([]);
+      }
+
+      if (url.endsWith("/api/documents") && method === "GET") {
+        return jsonResponse([
+          {
+            id: 40,
+            docType: "sbi_card",
+            selectedDocType: "axis_card",
+            detectedDocType: "sbi_card",
+            accountId: 10,
+            selectedAccountId: 21,
+            mismatchWarnings: [
+              "You selected axis_card, but this file looks like sbi_card.",
+            ],
+            originalFilename: "sbi-pulse-nov.pdf",
+            pageCount: 2,
+            status: "rejected",
+            rejectCode: "extraction_review_required",
+            rejectDetail: "closing_balance at page 1, summary: expected 100.00, found 90.00",
+            parserName: "llm_extract",
+            parserVersion: "card-v3+1",
+            receivedAt: "2026-12-12T08:00:00Z",
+            committedAt: null,
+            jobId: 9,
+          },
+        ]);
+      }
+
+      if (url.endsWith("/api/documents") && method === "POST") {
+        if (init?.body instanceof FormData) {
+          uploadedFormDocType = init.body.get("docType") as string | null;
+          uploadedFormAccountId = init.body.get("accountId") as string | null;
+        } else if (input instanceof Request) {
+          const rawText = await input.text();
+          const docTypeMatch = /name="docType"\r?\n\r?\n([^\r\n]+)/.exec(rawText);
+          const accountIdMatch = /name="accountId"\r?\n\r?\n([^\r\n]+)/.exec(rawText);
+          uploadedFormDocType = docTypeMatch?.[1] ?? null;
+          uploadedFormAccountId = accountIdMatch?.[1] ?? null;
+        }
+        return jsonResponse(
+          [{ fileName: "pulse.pdf", outcome: "queued", documentId: 40, jobId: 9 }],
+          202,
+        );
+      }
+
+      if (url.endsWith("/api/documents/40/retry") && method === "POST") {
+        const bodyText =
+          typeof init?.body === "string"
+            ? init.body
+            : input instanceof Request
+              ? await input.text()
+              : "{}";
+        retryBody = JSON.parse(bodyText) as Record<string, unknown>;
+        return jsonResponse({ jobId: 12 }, 202);
+      }
+
+      if (url.includes("/api/jobs/") && method === "GET") {
+        return jsonResponse({
+          id: 12,
+          kind: "llm_extract",
+          subjectId: 40,
+          status: "done",
+          attempts: 1,
+          errorCode: null,
+          errorDetail: null,
+          startedAt: "2026-12-12T08:05:00Z",
+          finishedAt: "2026-12-12T08:05:02Z",
+        });
+      }
+
+      throw new Error(`Unexpected request: ${method} ${url}`);
+    });
+
+    vi.stubGlobal("fetch", fetchMock);
+
+    const { container } = render(
+      <QueryClientProvider client={createAppQueryClient()}>
+        <MemoryRouter>
+          <ImportPage />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByText(/3 calls · \$0\.004200 USD this month/)).toBeInTheDocument();
+
+    // Deposit FD is hidden by default until Show all accounts is clicked.
+    const accountSelect = screen.getByLabelText("Account / card (optional)") as HTMLSelectElement;
+    expect(Array.from(accountSelect.options).map((o) => o.text)).not.toContain("SBI FD");
+    fireEvent.click(screen.getByRole("button", { name: "Show all accounts" }));
+    expect(Array.from(accountSelect.options).map((o) => o.text)).toContain("SBI FD");
+
+    // Pick hints and drop/upload a file.
+    fireEvent.change(screen.getByLabelText("This is a… (optional)"), {
+      target: { value: "sbi_card" },
+    });
+    fireEvent.change(accountSelect, { target: { value: "10" } });
+
+    const fileInput = container.querySelector('input[type="file"]') as HTMLInputElement;
+    const file = new File(["%PDF-1.4"], "pulse.pdf", { type: "application/pdf" });
+    fireEvent.change(fileInput, { target: { files: [file] } });
+
+    await waitFor(() => {
+      expect(uploadedFormDocType).toBe("sbi_card");
+      expect(uploadedFormAccountId).toBe("10");
+    });
+
+    // Open rejected doc Details: sees mismatch warning & retries with corrected docType/accountId.
+    fireEvent.click(screen.getByRole("button", { name: "Details" }));
+    expect(
+      await screen.findByText("You selected axis_card, but this file looks like sbi_card."),
+    ).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText("Statement type for retry"), {
+      target: { value: "sbi_card" },
+    });
+    fireEvent.change(screen.getByLabelText("Account / card for retry"), {
+      target: { value: "10" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Retry parse" }));
+
+    await waitFor(() => {
+      expect(retryBody).toEqual({ docType: "sbi_card", accountId: 10 });
+    });
   });
 });

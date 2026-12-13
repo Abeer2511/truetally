@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { Link } from "react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, Download, HardDrive, RefreshCw, RotateCcw } from "lucide-react";
 import {
@@ -9,6 +10,7 @@ import {
   fetchHealth,
   fetchJob,
   fetchJobs,
+  fetchLlmUsage,
   resetImports,
   retryJob,
   startBackup,
@@ -20,6 +22,7 @@ import {
 import { formatBytes, formatTimestamp } from "@/lib/dates";
 import { describeDocumentError, toDisplayErrorMessage } from "@/lib/errors";
 import { downloadJsonFile } from "@/lib/download";
+import { describeOpenAiKeyStatus } from "@/lib/llmUsage";
 import { Button } from "@/ui/button";
 import { StatusBadge, type StatusTone } from "@/ui/status-badge";
 
@@ -31,6 +34,7 @@ const COMPONENT_LABELS: Record<HealthComponent["name"], string> = {
   data_key: "Backup encryption key",
   disk_space: "Disk space",
   restore_test: "Monthly restore test",
+  openai_key: "OpenAI API key",
 };
 
 const STATUS_LABELS: Record<HealthComponent["status"], string> = {
@@ -91,6 +95,16 @@ export function HealthPage() {
     queryFn: fetchBackups,
     retry: false,
   });
+
+  const llmUsageQuery = useQuery({
+    queryKey: ["llm-usage"],
+    queryFn: () => fetchLlmUsage(),
+    retry: false,
+  });
+
+  const llmUsageSummary = llmUsageQuery.data
+    ? describeOpenAiKeyStatus(llmUsageQuery.data)
+    : null;
 
   const jobsQuery = useQuery({
     queryKey: ["jobs"],
@@ -449,6 +463,69 @@ export function HealthPage() {
             ))}
           </ul>
         )}
+      </section>
+
+      {/* OpenAI key & local usage (Concern 5) */}
+      <section aria-labelledby="openai-usage-heading" className="rounded-lg border border-border bg-card p-5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <h2 id="openai-usage-heading" className="text-base font-medium text-foreground">
+              AI extraction &amp; local usage
+            </h2>
+            {llmUsageSummary ? (
+              <StatusBadge tone={llmUsageSummary.tone} label={llmUsageSummary.badgeLabel} />
+            ) : null}
+          </div>
+          <Link
+            to="/settings"
+            className="text-xs font-medium text-primary underline underline-offset-4"
+          >
+            AI &amp; app settings
+          </Link>
+        </div>
+
+        {llmUsageQuery.isLoading ? (
+          <p className="mt-3 text-sm text-muted-foreground">Loading AI usage...</p>
+        ) : llmUsageQuery.isError ? (
+          <p className="mt-3 text-sm text-destructive" role="alert">
+            Could not load local AI usage: {getErrorText(llmUsageQuery.error)}
+          </p>
+        ) : llmUsageQuery.data && llmUsageSummary ? (
+          <div className="mt-3 space-y-3">
+            <p className="text-sm text-secondary-foreground">{llmUsageSummary.summaryText}</p>
+            <dl className="grid grid-cols-2 gap-4 text-sm sm:grid-cols-4 tabular-nums">
+              <div>
+                <dt className="text-xs text-muted-foreground">Model</dt>
+                <dd className="mt-0.5 font-medium text-foreground">{llmUsageQuery.data.model}</dd>
+              </div>
+              <div>
+                <dt className="text-xs text-muted-foreground">Month ({llmUsageQuery.data.month})</dt>
+                <dd className="mt-0.5 font-medium text-foreground">
+                  {llmUsageQuery.data.callCount} {llmUsageQuery.data.callCount === 1 ? "call" : "calls"}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-xs text-muted-foreground">Tokens (in / out)</dt>
+                <dd className="mt-0.5 font-medium text-foreground">
+                  {llmUsageQuery.data.inputTokens} / {llmUsageQuery.data.outputTokens}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-xs text-muted-foreground">Estimated cost</dt>
+                <dd className="mt-0.5 font-medium text-foreground">
+                  ${llmUsageQuery.data.totalCostUsd} USD
+                </dd>
+              </div>
+            </dl>
+            {llmUsageQuery.data.softWarningTriggered ? (
+              <p className="rounded-md border border-warning bg-warning-soft px-3 py-2 text-xs text-warning">
+                Estimated spend for {llmUsageQuery.data.month} reached the soft warning threshold
+                {llmUsageQuery.data.softWarningUsd ? ` ($${llmUsageQuery.data.softWarningUsd} USD)` : ""}.
+                Calls are not blocked.
+              </p>
+            ) : null}
+          </div>
+        ) : null}
       </section>
 
       {/* Failed / active jobs */}

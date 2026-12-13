@@ -89,6 +89,55 @@ export function formatDateOnly(isoDate: string | null | undefined, emptyLabel = 
   return dateOnlyFormatter.format(utcDate);
 }
 
+export function parseIsoDateUtcMs(isoDate: string | null | undefined): number | null {
+  if (!isoDate) {
+    return null;
+  }
+
+  const match = ISO_DATE_PATTERN.exec(isoDate.trim());
+  if (!match) {
+    return null;
+  }
+
+  const year = Number(match[1]);
+  const month = Number(match[2]) - 1;
+  const day = Number(match[3]);
+  const utc = Date.UTC(year, month, day);
+  const check = new Date(utc);
+  if (
+    check.getUTCFullYear() !== year
+    || check.getUTCMonth() !== month
+    || check.getUTCDate() !== day
+  ) {
+    return null;
+  }
+
+  return utc;
+}
+
+export function shiftIsoDate(isoDate: string | null | undefined, deltaDays: number): string | null {
+  const utcMs = parseIsoDateUtcMs(isoDate);
+  if (utcMs === null) {
+    return null;
+  }
+
+  const shifted = new Date(utcMs + deltaDays * 86_400_000);
+  const year = shifted.getUTCFullYear();
+  const month = String(shifted.getUTCMonth() + 1).padStart(2, "0");
+  const day = String(shifted.getUTCDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
+export function diffIsoDays(a: string | null | undefined, b: string | null | undefined): number | null {
+  const msA = parseIsoDateUtcMs(a);
+  const msB = parseIsoDateUtcMs(b);
+  if (msA === null || msB === null) {
+    return null;
+  }
+
+  return Math.round((msA - msB) / 86_400_000);
+}
+
 export function formatTimestamp(
   isoTimestamp: string | null | undefined,
   emptyLabel = "None yet",

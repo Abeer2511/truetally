@@ -39,6 +39,7 @@ public static class LogEvents
     public const string AccountArchived = "account.archived";
     public const string AccountUnarchived = "account.unarchived";
     public const string CategoryUpdated = "category.updated";
+    public const string SettingsUpdated = "settings.updated";
 
     public const string DocumentUploaded = "document.uploaded";
     public const string DocumentDuplicateSkipped = "document.duplicate_skipped";
@@ -46,6 +47,7 @@ public static class LogEvents
     public const string DocumentRejected = "document.rejected";
     public const string DocumentCommitted = "document.committed";
     public const string DocumentUndone = "document.undone";
+    public const string DocumentRetried = "document.retried";
     public const string ImportsReset = "imports.reset";
 
     public const string DeriverEntryReplaced = "deriver.entry_replaced";

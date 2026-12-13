@@ -11,6 +11,47 @@ import { toDisplayErrorMessage } from "@/lib/errors";
 import { Button } from "@/ui/button";
 import { StatusBadge } from "@/ui/status-badge";
 
+function formatPrettyJson(raw: string): string {
+  try {
+    return JSON.stringify(JSON.parse(raw), null, 2);
+  } catch {
+    return raw;
+  }
+}
+
+interface ExtractionSummary {
+  maskedAccountNumber: string | null;
+  periodStart: string | null;
+  periodEnd: string | null;
+  openingBalance: string | null;
+  closingBalance: string | null;
+  lineCount: number | null;
+}
+
+function summarizeExtraction(raw: string): ExtractionSummary | null {
+  try {
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    if (!parsed || typeof parsed !== "object") {
+      return null;
+    }
+
+    const lines = Array.isArray(parsed.lines) ? parsed.lines : null;
+    return {
+      maskedAccountNumber:
+        typeof parsed.maskedAccountNumber === "string" ? parsed.maskedAccountNumber : null,
+      periodStart: typeof parsed.periodStart === "string" ? parsed.periodStart : null,
+      periodEnd: typeof parsed.periodEnd === "string" ? parsed.periodEnd : null,
+      openingBalance:
+        typeof parsed.openingBalance === "string" ? parsed.openingBalance : null,
+      closingBalance:
+        typeof parsed.closingBalance === "string" ? parsed.closingBalance : null,
+      lineCount: lines ? lines.length : null,
+    };
+  } catch {
+    return null;
+  }
+}
+
 export function ExtractionReviewPanel({
   onPromotedToStaged,
 }: {
@@ -38,8 +79,10 @@ export function ExtractionReviewPanel({
     }
 
     setSelectedId(activeReview.id);
-    setEditedJson(activeReview.extractedJson);
+    setEditedJson(formatPrettyJson(activeReview.extractedJson));
   }, [activeReview?.id, activeReview?.extractedJson]);
+
+  const summary = activeReview ? summarizeExtraction(editedJson) : null;
 
   const updateMutation = useMutation({
     mutationFn: ({ reviewId, extractedJson }: { reviewId: number; extractedJson: string }) =>
@@ -167,19 +210,56 @@ export function ExtractionReviewPanel({
             </div>
 
             <div className="flex flex-col gap-2">
-              <label
-                htmlFor={`extraction-json-${activeReview.id}`}
-                className="text-xs font-medium text-secondary-foreground"
-              >
-                Extracted JSON (editable)
-              </label>
-              <textarea
-                id={`extraction-json-${activeReview.id}`}
-                rows={12}
-                value={editedJson}
-                onChange={(event) => setEditedJson(event.target.value)}
-                className="w-full rounded-md border border-input bg-card p-3 font-mono text-xs text-foreground"
-              />
+              {summary ? (
+                <div className="rounded-md border border-border bg-background p-3 text-xs text-foreground">
+                  <p className="font-medium text-secondary-foreground">Extracted summary</p>
+                  <dl className="mt-2 grid grid-cols-2 gap-x-4 gap-y-1 tabular-nums">
+                    <div>
+                      <dt className="text-muted-foreground">Card / Account</dt>
+                      <dd className="font-medium">{summary.maskedAccountNumber ?? "—"}</dd>
+                    </div>
+                    <div>
+                      <dt className="text-muted-foreground">Lines</dt>
+                      <dd className="font-medium">{summary.lineCount ?? "—"}</dd>
+                    </div>
+                    <div>
+                      <dt className="text-muted-foreground">Period</dt>
+                      <dd className="font-medium">
+                        {summary.periodStart && summary.periodEnd
+                          ? `${summary.periodStart} to ${summary.periodEnd}`
+                          : "—"}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-muted-foreground">Opening → Closing</dt>
+                      <dd className="font-medium">
+                        {summary.openingBalance ?? "—"} → {summary.closingBalance ?? "—"}
+                      </dd>
+                    </div>
+                  </dl>
+                </div>
+              ) : null}
+
+              <details className="rounded-md border border-border bg-background p-3">
+                <summary className="cursor-pointer select-none text-xs font-medium text-secondary-foreground">
+                  Extracted JSON (click to expand &amp; edit)
+                </summary>
+                <div className="mt-2 flex flex-col gap-1.5">
+                  <label
+                    htmlFor={`extraction-json-${activeReview.id}`}
+                    className="text-xs font-medium text-secondary-foreground"
+                  >
+                    Extracted JSON (editable)
+                  </label>
+                  <textarea
+                    id={`extraction-json-${activeReview.id}`}
+                    rows={12}
+                    value={editedJson}
+                    onChange={(event) => setEditedJson(event.target.value)}
+                    className="w-full rounded-md border border-input bg-card p-3 font-mono text-xs text-foreground"
+                  />
+                </div>
+              </details>
               <div className="flex flex-wrap justify-end gap-2">
                 <Button
                   type="button"

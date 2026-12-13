@@ -48,6 +48,15 @@ internal static class Stage1ModelConfiguration
                 t.HasCheckConstraint(
                     "CK_accounts_maturity_date_after_opening",
                     "[maturity_date] IS NULL OR [maturity_date] > [opening_date]");
+                t.HasCheckConstraint(
+                    "CK_accounts_annual_rate_kind",
+                    "[annual_rate_percent] IS NULL OR ([kind] IN ('fd', 'rd') AND [annual_rate_percent] >= 0 AND [annual_rate_percent] <= 100)");
+                t.HasCheckConstraint(
+                    "CK_accounts_principal_or_instalment_kind",
+                    "[principal_or_instalment] IS NULL OR ([kind] IN ('fd', 'rd') AND [principal_or_instalment] > 0)");
+                t.HasCheckConstraint(
+                    "CK_accounts_maturity_amount_kind",
+                    "[maturity_amount] IS NULL OR ([kind] IN ('fd', 'rd') AND [maturity_amount] > 0)");
             });
 
             b.HasKey(x => x.Id);
@@ -59,6 +68,9 @@ internal static class Stage1ModelConfiguration
             b.Property(x => x.Currency).HasColumnName("currency").HasColumnType("char(3)").HasDefaultValue("INR").ValueGeneratedNever().IsRequired();
             b.Property(x => x.OpeningDate).HasColumnName("opening_date").HasColumnType("date").IsRequired();
             b.Property(x => x.MaturityDate).HasColumnName("maturity_date").HasColumnType("date");
+            b.Property(x => x.AnnualRatePercent).HasColumnName("annual_rate_percent").HasColumnType("decimal(7,4)");
+            b.Property(x => x.PrincipalOrInstalment).HasColumnName("principal_or_instalment").HasColumnType("decimal(18,2)");
+            b.Property(x => x.MaturityAmount).HasColumnName("maturity_amount").HasColumnType("decimal(18,2)");
             b.Property(x => x.OpeningBalance).HasColumnName("opening_balance").HasColumnType("decimal(18,2)").IsRequired();
             b.Property(x => x.IsSpendingAccount).HasColumnName("is_spending_account").HasColumnType("bit").IsRequired();
             b.Property(x => x.StatementDueDay).HasColumnName("statement_due_day").HasColumnType("tinyint");
@@ -113,6 +125,8 @@ internal static class Stage1ModelConfiguration
             b.ToTable("source_documents", t =>
             {
                 t.HasCheckConstraint("CK_source_documents_doc_type", CheckSql.InList("doc_type", DocTypes.All));
+                t.HasCheckConstraint("CK_source_documents_selected_doc_type", CheckSql.NullableInList("selected_doc_type", DocTypes.All));
+                t.HasCheckConstraint("CK_source_documents_detected_doc_type", CheckSql.NullableInList("detected_doc_type", DocTypes.All));
                 t.HasCheckConstraint("CK_source_documents_status", CheckSql.InList("status", DocumentStatuses.All));
                 t.HasCheckConstraint("CK_source_documents_size_bytes", "[size_bytes] >= 0");
                 t.HasCheckConstraint("CK_source_documents_page_count", "[page_count] IS NULL OR [page_count] > 0");
@@ -122,7 +136,10 @@ internal static class Stage1ModelConfiguration
             b.Property(x => x.Id).HasColumnName("id").UseIdentityColumn();
             b.Property(x => x.Sha256).HasColumnName("sha256").HasColumnType("binary(32)").IsRequired();
             b.Property(x => x.DocType).HasColumnName("doc_type").HasColumnType("varchar(30)").IsRequired();
+            b.Property(x => x.SelectedDocType).HasColumnName("selected_doc_type").HasColumnType("varchar(30)");
+            b.Property(x => x.DetectedDocType).HasColumnName("detected_doc_type").HasColumnType("varchar(30)");
             b.Property(x => x.AccountId).HasColumnName("account_id");
+            b.Property(x => x.SelectedAccountId).HasColumnName("selected_account_id");
             b.Property(x => x.OriginalFilename).HasColumnName("original_filename").HasColumnType("nvarchar(260)").IsRequired();
             b.Property(x => x.SizeBytes).HasColumnName("size_bytes").IsRequired();
             b.Property(x => x.PageCount).HasColumnName("page_count").HasColumnType("smallint");
@@ -136,9 +153,14 @@ internal static class Stage1ModelConfiguration
             CheckSql.ConfigureTimestamps(b, x => x.CreatedAt, x => x.UpdatedAt);
 
             b.HasIndex(x => x.Sha256).IsUnique();
+            b.HasIndex(x => x.SelectedAccountId);
             b.HasOne<AccountEntity>()
                 .WithMany()
                 .HasForeignKey(x => x.AccountId)
+                .OnDelete(DeleteBehavior.Restrict);
+            b.HasOne<AccountEntity>()
+                .WithMany()
+                .HasForeignKey(x => x.SelectedAccountId)
                 .OnDelete(DeleteBehavior.Restrict);
         });
     }

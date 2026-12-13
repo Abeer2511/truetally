@@ -61,6 +61,26 @@ public sealed class SettingsAccountsCategoriesTests
         cleared!.ExternalBackupPath.ShouldBeNull();
         cleared.SessionIdleMinutes.ShouldBe(45);
 
+        // Model with spaces is rejected.
+        using var badModel = await harness.Client.PatchAsJsonAsync("/api/settings", new
+        {
+            llmModel = "gpt 5 mini",
+        });
+        badModel.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+
+        // Patching settings logs setting key names via LogEvents.SettingsUpdated without values.
+        var settingsLogs = harness.LogSink.Entries
+            .Where(e => e.EventCode == LogEvents.SettingsUpdated
+                && e.JsonLine.Contains("externalBackupPath", StringComparison.Ordinal))
+            .ToList();
+        settingsLogs.Count.ShouldBe(2);
+        foreach (var entry in settingsLogs)
+        {
+            entry.JsonLine.ShouldNotContain("55");
+            entry.JsonLine.ShouldNotContain("45");
+            entry.JsonLine.ShouldNotContain(fakeDrivePath);
+        }
+
         LogScan.AssertClean(harness.LogSink, [fakeDrivePath]);
     }
 

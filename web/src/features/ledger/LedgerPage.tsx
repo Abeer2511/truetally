@@ -12,6 +12,7 @@ import {
   type EntriesQuery,
   type ManualEntryInput,
 } from "@/api/client";
+import { filterAccountOptions } from "@/lib/accountPickers";
 import { formatDateOnly } from "@/lib/dates";
 import { toDisplayErrorMessage } from "@/lib/errors";
 import { useLedgerFilters } from "@/app/LedgerFilterContext";
@@ -94,6 +95,7 @@ export function LedgerPage() {
   const [loadedExtraPages, setLoadedExtraPages] = useState<EntryItem[]>([]);
 
   const [showCreateForm, setShowCreateForm] = useState(false);
+  const [showAllManualAccounts, setShowAllManualAccounts] = useState(false);
   const [entryDate, setEntryDate] = useState("2026-12-10");
   const [manualKind, setManualKind] = useState<ManualKind>("adjustment");
   const [description, setDescription] = useState("");
@@ -175,6 +177,20 @@ export function LedgerPage() {
     () => accounts.filter((a) => !a.archived),
     [accounts],
   );
+  const filteredManualAccounts = useMemo(
+    () =>
+      filterAccountOptions(activeAccounts, {
+        mode: manualKind === "transfer" ? "transfer" : "everyday",
+        showAll: showAllManualAccounts,
+        transactionDate: entryDate,
+        selectedAccountIds: postingRows.map((row) =>
+          row.targetType === "account" && typeof row.accountId === "number" ? row.accountId : null,
+        ),
+      }),
+    [activeAccounts, manualKind, showAllManualAccounts, entryDate, postingRows],
+  );
+  const manualAccountOptions = filteredManualAccounts.visible;
+  const hiddenManualDepositCount = filteredManualAccounts.hiddenDepositCount;
   const activeCategories = useMemo(
     () => categories.filter((c) => !c.archived),
     [categories],
@@ -451,9 +467,20 @@ export function LedgerPage() {
                 </div>
 
                 <div className="md:col-span-2">
-                  <label className="block text-xs font-medium text-secondary-foreground">
-                    {row.targetType === "account" ? "Account" : "Category"}
-                  </label>
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="block text-xs font-medium text-secondary-foreground">
+                      {row.targetType === "account" ? "Account" : "Category"}
+                    </label>
+                    {row.targetType === "account" && hiddenManualDepositCount > 0 ? (
+                      <button
+                        type="button"
+                        onClick={() => setShowAllManualAccounts((prev) => !prev)}
+                        className="text-xs font-medium text-primary underline"
+                      >
+                        {showAllManualAccounts ? "Hide deposits" : "Show all accounts"}
+                      </button>
+                    ) : null}
+                  </div>
                   {row.targetType === "account" ? (
                     <select
                       aria-label={`Posting ${idx + 1} account`}
@@ -470,7 +497,7 @@ export function LedgerPage() {
                       className="mt-1 w-full rounded-md border border-border bg-card px-2 py-1.5 text-sm text-foreground"
                     >
                       <option value="">Select account...</option>
-                      {activeAccounts.map((a) => (
+                      {manualAccountOptions.map((a) => (
                         <option key={a.id} value={a.id}>
                           {a.name} ({a.kind})
                         </option>

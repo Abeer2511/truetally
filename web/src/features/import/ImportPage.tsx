@@ -1,6 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertCircle, CheckCircle2, FileUp, RotateCcw, Upload, X } from "lucide-react";
+import { AlertCircle, AlertTriangle, CheckCircle2, FileUp, RotateCcw, Upload, X } from "lucide-react";
 import { Link } from "react-router";
 import {
   commitImport,
@@ -8,16 +8,22 @@ import {
   fetchDocuments,
   fetchImportPreview,
   fetchJob,
+  fetchLlmUsage,
+  retryDocument,
   retryJob,
   undoImport,
   uploadDocuments,
+  type Account,
+  type DocType,
   type DocumentItem,
   type ImportResult,
   type PreviewLine,
   type UploadResult,
 } from "@/api/client";
+import { filterAccountOptions } from "@/lib/accountPickers";
 import { formatDateOnly, formatTimestamp } from "@/lib/dates";
 import { describeDocumentError, toDisplayErrorMessage } from "@/lib/errors";
+import { describeOpenAiKeyStatus } from "@/lib/llmUsage";
 import { formatMoney, isNegativeMoney, sumMoneyStrings } from "@/lib/money";
 import { cn } from "@/lib/utils";
 import { Button } from "@/ui/button";
@@ -65,6 +71,44 @@ function parseRejectDetail(detail: string | null | undefined, code: string | nul
     expected: null,
     found: detail ?? null,
   };
+}
+
+const UPLOAD_DOC_TYPE_OPTIONS: ReadonlyArray<{ value: DocType; label: string }> = [
+  { value: "sbi_statement", label: "SBI bank statement PDF" },
+  { value: "axis_statement", label: "Axis bank statement PDF" },
+  { value: "sbi_card", label: "SBI credit card statement PDF" },
+  { value: "axis_card", label: "Axis credit card statement PDF" },
+  { value: "icici_card", label: "ICICI credit card statement PDF" },
+  { value: "cdsl_cas", label: "CDSL CAS PDF" },
+  { value: "indmoney_lrs", label: "INDmoney LRS export" },
+  { value: "indmoney_wallet", label: "INDmoney wallet export" },
+  { value: "indmoney_holdings", label: "INDmoney holdings export" },
+  { value: "payslip", label: "Payslip PDF" },
+  { value: "form16", label: "Form 16 PDF" },
+  { value: "epf_passbook", label: "EPF passbook" },
+  { value: "ppf_statement", label: "PPF statement" },
+];
+
+const CARD_DOC_TYPES = new Set<DocType>(["sbi_card", "axis_card", "icici_card"]);
+const BANK_DOC_TYPES = new Set<DocType>(["sbi_statement", "axis_statement"]);
+
+function getLiveAccountMismatchWarning(
+  docType: DocType,
+  selectedAccount: Account | undefined,
+): string | null {
+  if (!selectedAccount) {
+    return null;
+  }
+
+  if (CARD_DOC_TYPES.has(docType) && selectedAccount.kind !== "credit_card") {
+    return `Selected account "${selectedAccount.name}" (${selectedAccount.kind}) is not a credit card, while this file is ${docType}.`;
+  }
+
+  if (BANK_DOC_TYPES.has(docType) && selectedAccount.kind === "credit_card") {
+    return `Selected account "${selectedAccount.name}" is a credit card, while this file is a bank statement (${docType}).`;
+  }
+
+  return null;
 }
 
 function docStatusTone(status: DocumentItem["status"]): "ok" | "warn" | "down" {
@@ -151,6 +195,11 @@ export function ImportPage() {
   const [activeTabKey, setActiveTabKey] = useState<string | null>(null);
   const [sectionByTabKey, setSectionByTabKey] = useState<Record<string, number | undefined>>({});
   const [watchedJobId, setWatchedJobId] = useState<number | null>(null);
+  const [uploadDocType, setUploadDocType] = useState<DocType | "">("");
+  const [uploadAccountId, setUploadAccountId] = useState<number | "">("");
+  const [showAllAccounts, setShowAllAccounts] = useState(false);
+  const [retryDocType, setRetryDocType] = useState<DocType | "">("");
+  const [retryAccountId, setRetryAccountId] = useState<number | "">("");
   const [selectedAccountId, setSelectedAccountId] = useState<number | "">("");
   const [duplicateDecisions, setDuplicateDecisions] = useState<Record<number, "keep" | "skip">>({});
   const [lastResult, setLastResult] = useState<ImportResult | null>(null);
@@ -173,6 +222,16 @@ export function ImportPage() {
     queryFn: () => fetchAccounts(false),
     retry: false,
   });
+
+  const llmUsageQuery = useQuery({
+    queryKey: ["llm-usage"],
+    queryFn: () => fetchLlmUsage(),
+    retry: false,
+  });
+
+  const llmUsageSummary = llmUsageQuery.data
+    ? describeOpenAiKeyStatus(llmUsageQuery.data)
+    : null;
 
   const documents = documentsQuery.data ?? [];
 
@@ -243,11 +302,23 @@ export function ImportPage() {
     activeSectionSelection ?? preview?.sectionIndex ?? preview?.sections?.[0]?.sectionIndex;
 
   useEffect(() => {
+    if (!activeDoc) {
+      setRetryDocType("");
+      setRetryAccountId("");
+      return;
+    }
+
+    setRetryDocType(activeDoc.selectedDocType ?? "");
+    setRetryAccountId(activeDoc.selectedAccountId ?? "");
+  }, [activeDoc?.id, activeDoc?.selectedDocType, activeDoc?.selectedAccountId]);
+
+  useEffect(() => {
     if (!preview) {
       return;
     }
 
-    const suggested = preview.accountId ?? preview.candidateAccountIds[0];
+    const suggested =
+      preview.accountId ?? preview.candidateAccountIds[0] ?? activeDoc?.selectedAccountId;
     setSelectedAccountId(suggested ?? "");
 
     const initialDecisions: Record<number, "keep" | "skip"> = {};
@@ -255,10 +326,18 @@ export function ImportPage() {
       initialDecisions[dup.lineIndex] = "skip";
     }
     setDuplicateDecisions(initialDecisions);
-  }, [preview]);
+  }, [preview, activeDoc?.selectedAccountId]);
 
   const uploadMutation = useMutation({
-    mutationFn: uploadDocuments,
+    mutationFn: ({
+      files,
+      docType,
+      accountId,
+    }: {
+      files: File[];
+      docType?: DocType;
+      accountId?: number;
+    }) => uploadDocuments(files, { docType, accountId }),
     onMutate: () => {
       setActionError(null);
       setLastResult(null);
@@ -333,6 +412,35 @@ export function ImportPage() {
   });
 
   const retryMutation = useMutation({
+    mutationFn: ({
+      documentId,
+      docType,
+      accountId,
+    }: {
+      documentId: number;
+      docType?: DocType | null;
+      accountId?: number | null;
+    }) =>
+      retryDocument(
+        documentId,
+        docType !== undefined || accountId !== undefined
+          ? { docType: docType ?? null, accountId: accountId ?? null }
+          : undefined,
+      ),
+    onSuccess: (ref) => {
+      setActionError(null);
+      setWatchedJobId(ref.jobId);
+      void queryClient.invalidateQueries({ queryKey: ["documents"] });
+      void queryClient.invalidateQueries({ queryKey: ["jobs"] });
+      void queryClient.invalidateQueries({ queryKey: ["extraction-reviews"] });
+      void queryClient.invalidateQueries({ queryKey: ["import-preview"] });
+    },
+    onError: (err) => {
+      setActionError(toDisplayErrorMessage(err, "Could not retry parse."));
+    },
+  });
+
+  const retryFailedJobMutation = useMutation({
     mutationFn: retryJob,
     onSuccess: (ref) => {
       setActionError(null);
@@ -345,16 +453,60 @@ export function ImportPage() {
     },
   });
 
-  const importableAccounts = useMemo(
+  const allPersonalAccounts = useMemo(
     () => (accountsQuery.data ?? []).filter((a) => a.kind !== "clearing" && !a.archived),
     [accountsQuery.data],
   );
+
+  const filteredUploadAccountPickers = useMemo(
+    () =>
+      filterAccountOptions(allPersonalAccounts, {
+        mode: "everyday",
+        showAll: showAllAccounts,
+        selectedAccountIds: [
+          uploadAccountId === "" ? null : uploadAccountId,
+          retryAccountId === "" ? null : retryAccountId,
+          selectedAccountId === "" ? null : selectedAccountId,
+        ],
+      }),
+    [allPersonalAccounts, showAllAccounts, uploadAccountId, retryAccountId, selectedAccountId],
+  );
+
+  const importableAccounts = filteredUploadAccountPickers.visible;
+  const hiddenDepositAccountCount = filteredUploadAccountPickers.hiddenDepositCount;
+
+  const accountById = useMemo(() => {
+    const map = new Map<number, Account>();
+    for (const acc of allPersonalAccounts) {
+      map.set(acc.id, acc);
+    }
+    return map;
+  }, [allPersonalAccounts]);
+
+  const previewMismatchWarnings = useMemo(() => {
+    if (!preview) {
+      return activeDoc?.mismatchWarnings ?? [];
+    }
+
+    const combined = [...(preview.mismatchWarnings ?? [])];
+    const selectedAccount =
+      typeof selectedAccountId === "number" ? accountById.get(selectedAccountId) : undefined;
+    const liveWarning = getLiveAccountMismatchWarning(preview.docType, selectedAccount);
+    if (liveWarning && !combined.includes(liveWarning)) {
+      combined.push(liveWarning);
+    }
+    return combined;
+  }, [preview, activeDoc?.mismatchWarnings, selectedAccountId, accountById]);
 
   function handleFiles(filesList: FileList | null) {
     if (!filesList || filesList.length === 0) {
       return;
     }
-    uploadMutation.mutate(Array.from(filesList));
+    uploadMutation.mutate({
+      files: Array.from(filesList),
+      docType: uploadDocType || undefined,
+      accountId: uploadAccountId === "" ? undefined : uploadAccountId,
+    });
   }
 
   function openDocumentTab(doc: DocumentItem) {
@@ -427,6 +579,31 @@ export function ImportPage() {
         </div>
       </header>
 
+      {llmUsageQuery.data && llmUsageSummary ? (
+        <section
+          aria-label="OpenAI key and monthly usage"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-card px-4 py-3 text-xs"
+        >
+          <div className="flex flex-wrap items-center gap-2">
+            <StatusBadge tone={llmUsageSummary.tone} label={llmUsageSummary.badgeLabel} />
+            <span className="font-medium text-foreground">AI card extraction:</span>
+            <span className="text-secondary-foreground">{llmUsageSummary.summaryText}</span>
+          </div>
+          <div className="flex flex-wrap items-center gap-3 tabular-nums text-secondary-foreground">
+            <span>
+              {llmUsageQuery.data.callCount} {llmUsageQuery.data.callCount === 1 ? "call" : "calls"} · $
+              {llmUsageQuery.data.totalCostUsd} USD this month ({llmUsageQuery.data.model})
+            </span>
+            <Link to="/health" className="font-medium text-primary underline">
+              Health
+            </Link>
+            <Link to="/settings" className="font-medium text-primary underline">
+              Settings
+            </Link>
+          </div>
+        </section>
+      ) : null}
+
       <section
         aria-label="Statement drop zone"
         onDragOver={(event) => {
@@ -450,8 +627,62 @@ export function ImportPage() {
             Drop unlocked statement PDFs here
           </p>
           <p className="mt-1 text-xs text-muted-foreground">
-            SBI and Axis statements parsed in code. Duplicate files are detected by SHA-256 before parsing.
+            Leave both pickers on Auto-detect or tell TrueTally which card/account a PDF belongs to before dropping.
           </p>
+        </div>
+
+        <div className="grid w-full max-w-xl grid-cols-1 gap-3 text-left sm:grid-cols-2">
+          <div className="flex flex-col gap-1">
+            <label htmlFor="upload-doc-type" className="text-xs font-medium text-secondary-foreground">
+              This is a… (optional)
+            </label>
+            <select
+              id="upload-doc-type"
+              value={uploadDocType}
+              onChange={(event) => setUploadDocType(event.target.value as DocType | "")}
+              className="h-nav-row rounded-md border border-input bg-card px-3 text-sm text-foreground"
+            >
+              <option value="">Auto-detect</option>
+              {UPLOAD_DOC_TYPE_OPTIONS.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="flex flex-col gap-1">
+            <div className="flex items-center justify-between gap-2">
+              <label htmlFor="upload-account-select" className="text-xs font-medium text-secondary-foreground">
+                Account / card (optional)
+              </label>
+              {hiddenDepositAccountCount > 0 ? (
+                <button
+                  type="button"
+                  onClick={() => setShowAllAccounts((prev) => !prev)}
+                  className="text-xs font-medium text-primary underline"
+                >
+                  {showAllAccounts ? "Hide deposit accounts" : "Show all accounts"}
+                </button>
+              ) : null}
+            </div>
+            <select
+              id="upload-account-select"
+              value={uploadAccountId}
+              onChange={(event) =>
+                setUploadAccountId(event.target.value ? Number(event.target.value) : "")
+              }
+              className="h-nav-row rounded-md border border-input bg-card px-3 text-sm text-foreground"
+            >
+              <option value="">Auto-detect</option>
+              {importableAccounts.map((account) => (
+                <option key={account.id} value={account.id}>
+                  {account.name}
+                  {account.maskedIdentifier ? ` (••${account.maskedIdentifier})` : ""}
+                </option>
+              ))}
+            </select>
+          </div>
         </div>
         <input
           ref={fileInputRef}
@@ -595,18 +826,73 @@ export function ImportPage() {
                     Document #{activeDoc.id} ({activeDoc.originalFilename}) rejected (
                     {activeDoc.rejectCode ?? "rejected"})
                   </h2>
-                  {activeDoc.jobId ? (
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      disabled={retryMutation.isPending}
-                      onClick={() => retryMutation.mutate(activeDoc.jobId!)}
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={retryMutation.isPending}
+                    onClick={() =>
+                      retryMutation.mutate({
+                        documentId: activeDoc.id,
+                        docType: retryDocType === "" ? null : retryDocType,
+                        accountId: retryAccountId === "" ? null : retryAccountId,
+                      })
+                    }
+                  >
+                    <RotateCcw className="h-icon-sm w-icon-sm" aria-hidden="true" />
+                    Retry parse
+                  </Button>
+                </div>
+                {(activeDoc.mismatchWarnings ?? []).length > 0 ? (
+                  <div className="mt-3 rounded-md border border-warning bg-warning-soft p-3 text-xs text-warning">
+                    <p className="font-medium">Selection check</p>
+                    <ul className="mt-1 list-disc space-y-0.5 pl-4">
+                      {(activeDoc.mismatchWarnings ?? []).map((warning) => (
+                        <li key={warning}>{warning}</li>
+                      ))}
+                    </ul>
+                  </div>
+                ) : null}
+                <div className="mt-3 grid grid-cols-1 gap-3 rounded-md border border-border bg-card p-3 text-foreground sm:grid-cols-2">
+                  <div className="flex flex-col gap-1">
+                    <label htmlFor="retry-doc-type" className="text-xs font-medium text-secondary-foreground">
+                      Statement type for retry
+                    </label>
+                    <select
+                      id="retry-doc-type"
+                      value={retryDocType}
+                      onChange={(event) => setRetryDocType(event.target.value as DocType | "")}
+                      className="h-nav-row rounded-md border border-input bg-background px-2 text-xs text-foreground"
                     >
-                      <RotateCcw className="h-icon-sm w-icon-sm" aria-hidden="true" />
-                      Retry parse
-                    </Button>
-                  ) : null}
+                      <option value="">Auto-detect</option>
+                      {UPLOAD_DOC_TYPE_OPTIONS.map((opt) => (
+                        <option key={opt.value} value={opt.value}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="flex flex-col gap-1">
+                    <label htmlFor="retry-account-select" className="text-xs font-medium text-secondary-foreground">
+                      Account / card for retry
+                    </label>
+                    <select
+                      id="retry-account-select"
+                      value={retryAccountId}
+                      onChange={(event) =>
+                        setRetryAccountId(event.target.value ? Number(event.target.value) : "")
+                      }
+                      className="h-nav-row rounded-md border border-input bg-background px-2 text-xs text-foreground"
+                    >
+                      <option value="">Auto-detect</option>
+                      {importableAccounts.map((account) => (
+                        <option key={account.id} value={account.id}>
+                          {account.name}
+                          {account.maskedIdentifier ? ` (••${account.maskedIdentifier})` : ""}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
                 </div>
                 {describeDocumentError(parsedRejection.check, activeDoc.rejectCode) ? (
                   <p className="mt-2 text-xs font-medium">
@@ -700,8 +986,14 @@ export function ImportPage() {
                         type="button"
                         variant="outline"
                         size="sm"
-                        disabled={retryMutation.isPending}
-                        onClick={() => retryMutation.mutate(activeJobQuery.data!.id)}
+                        disabled={retryMutation.isPending || retryFailedJobMutation.isPending}
+                        onClick={() => {
+                          if (activeDoc) {
+                            retryMutation.mutate({ documentId: activeDoc.id });
+                          } else {
+                            retryFailedJobMutation.mutate(activeJobQuery.data!.id);
+                          }
+                        }}
                       >
                         <RotateCcw className="h-icon-sm w-icon-sm" aria-hidden="true" />
                         Retry job
@@ -834,6 +1126,23 @@ export function ImportPage() {
                       </div>
                     </div>
 
+                    {previewMismatchWarnings.length > 0 ? (
+                      <div
+                        role="status"
+                        className="flex items-start gap-2 rounded-md border border-warning bg-warning-soft px-3 py-2 text-xs text-warning"
+                      >
+                        <AlertTriangle className="mt-0.5 h-icon-sm w-icon-sm shrink-0" aria-hidden="true" />
+                        <div>
+                          <p className="font-medium">Does this match what you picked?</p>
+                          <ul className="mt-1 list-disc space-y-0.5 pl-4">
+                            {previewMismatchWarnings.map((warning) => (
+                              <li key={warning}>{warning}</li>
+                            ))}
+                          </ul>
+                        </div>
+                      </div>
+                    ) : null}
+
                     {(preview.roundingAdjustments ?? []).length > 0 ? (
                       <div className="rounded-md border border-warning bg-warning-soft px-3 py-2 text-xs text-warning">
                         {(() => {
@@ -964,12 +1273,23 @@ export function ImportPage() {
                       ) : (
                         <>
                           <div className="flex flex-col gap-1">
-                            <label
-                              htmlFor="commit-account-select"
-                              className="text-xs font-medium text-secondary-foreground"
-                            >
-                              Target account
-                            </label>
+                            <div className="flex items-center justify-between gap-2">
+                              <label
+                                htmlFor="commit-account-select"
+                                className="text-xs font-medium text-secondary-foreground"
+                              >
+                                Target account
+                              </label>
+                              {hiddenDepositAccountCount > 0 ? (
+                                <button
+                                  type="button"
+                                  onClick={() => setShowAllAccounts((prev) => !prev)}
+                                  className="text-xs font-medium text-primary underline"
+                                >
+                                  {showAllAccounts ? "Hide deposit accounts" : "Show all accounts"}
+                                </button>
+                              ) : null}
+                            </div>
                             <select
                               id="commit-account-select"
                               value={selectedAccountId}
@@ -1119,7 +1439,7 @@ export function ImportPage() {
                             Undo
                           </Button>
                         ) : null}
-                        {doc.status === "rejected" && doc.jobId ? (
+                        {doc.status === "rejected" ? (
                           <Button
                             type="button"
                             variant="outline"
@@ -1127,7 +1447,7 @@ export function ImportPage() {
                             disabled={retryMutation.isPending}
                             onClick={() => {
                               openDocumentTab(doc);
-                              retryMutation.mutate(doc.jobId!);
+                              retryMutation.mutate({ documentId: doc.id });
                             }}
                           >
                             <RotateCcw className="h-icon-sm w-icon-sm" aria-hidden="true" />

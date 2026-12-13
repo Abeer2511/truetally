@@ -1125,6 +1125,109 @@ public sealed class DocumentEndpointsTests
         LogScan.AssertClean(harness.LogSink);
     }
 
+    [Fact]
+    public async Task Upload_and_retry_support_optional_docType_and_accountId_and_surface_mismatch_warnings()
+    {
+        await using var dbOwner = new TemporaryLocalDbDatabase();
+        await dbOwner.InitializeAsync();
+
+        var clock = new FakeTimeProvider(new DateTimeOffset(2026, 12, 12, 10, 0, 0, TimeSpan.Zero));
+        await using var harness = await ApiTestHostHarness.StartAsync(
+            connectionString: dbOwner.ConnectionString,
+            timeProvider: clock);
+        await harness.UnlockAsync();
+
+        var savingsId = await CreateSavingsAccountAsync(harness, "SBI Main Mismatch", "8957", "2026-09-01", "5000.00");
+
+        // Build an SBI savings PDF (auto-detected as sbi_statement / account 8957) and pick an account with different last 4 digits.
+        var otherAccountId = await CreateSavingsAccountAsync(harness, "SBI Wrong Account", "9999", "2026-09-01", "0.00");
+        var pdfBytes = BuildSyntheticSbiPdf(
+            "XXXXXXX8957",
+            5000.00m,
+            [("02-10-26", "UPI/DR/111111111111/SHOP/HDFC/shop@ok/Tea", "-", 0m, 100.00m, 4900.00m)],
+            "02-10-26",
+            4900.00m);
+
+        int docId;
+        using (var form = new MultipartFormDataContent())
+        {
+            form.Add(new ByteArrayContent(pdfBytes), "files", "sbi-mismatch.pdf");
+            form.Add(new StringContent(otherAccountId.ToString(CultureInfo.InvariantCulture)), "accountId");
+            using var resp = await harness.Client.PostAsync("/api/documents", form);
+            resp.StatusCode.ShouldBe(HttpStatusCode.Accepted);
+            var uploads = (await resp.Content.ReadFromJsonAsync<List<UploadResultDto>>())!;
+            uploads[0].Outcome.ShouldBe("queued");
+            docId = uploads[0].DocumentId!.Value;
+        }
+
+        var runner = harness.Services.GetRequiredService<JobRunner>();
+        (await runner.ProcessNextPendingJobAsync()).ShouldBeTrue();
+
+        var doc = (await harness.Client.GetFromJsonAsync<DocumentDto>($"/api/documents/{docId}"))!;
+        doc.SelectedDocType.ShouldBeNull();
+        doc.DetectedDocType.ShouldBe(DocTypes.SbiStatement);
+        doc.SelectedAccountId.ShouldBe(otherAccountId);
+        doc.MismatchWarnings.Count.ShouldBeGreaterThanOrEqualTo(1);
+        doc.MismatchWarnings.ShouldContain(w => w.Contains("8957", StringComparison.Ordinal));
+
+        var preview = (await harness.Client.GetFromJsonAsync<ImportPreviewDto>($"/api/documents/{docId}/preview"))!;
+        preview.AccountId.ShouldBe(savingsId);
+        preview.MismatchWarnings.Count.ShouldBeGreaterThanOrEqualTo(1);
+
+        // Retrying an already-parsed document returns 409 Conflict.
+        using (var parsedRetryResp = await harness.Client.PostAsJsonAsync($"/api/documents/{docId}/retry", new { }))
+        {
+            parsedRetryResp.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+        }
+
+        // Uploading an SBI PDF while selecting docType="axis_statement" fails Axis parsing cleanly,
+        // surfaces a docType mismatch warning, and recovers when retried with auto-detect (null).
+        var wrongTypePdf = BuildSyntheticSbiPdf(
+            "XXXXXXX8957",
+            4900.00m,
+            [("03-10-26", "UPI/DR/222222222222/BOOK/HDFC/book@ok/Book", "-", 0m, 200.00m, 4700.00m)],
+            "03-10-26",
+            4700.00m);
+        int wrongTypeDocId;
+        using (var form2 = new MultipartFormDataContent())
+        {
+            form2.Add(new ByteArrayContent(wrongTypePdf), "files", "sbi-wrong-type.pdf");
+            form2.Add(new StringContent(DocTypes.AxisStatement), "docType");
+            using var resp2 = await harness.Client.PostAsync("/api/documents", form2);
+            resp2.StatusCode.ShouldBe(HttpStatusCode.Accepted);
+            wrongTypeDocId = (await resp2.Content.ReadFromJsonAsync<List<UploadResultDto>>())![0].DocumentId!.Value;
+        }
+
+        (await runner.ProcessNextPendingJobAsync()).ShouldBeTrue();
+
+        var wrongTypeDoc = (await harness.Client.GetFromJsonAsync<DocumentDto>($"/api/documents/{wrongTypeDocId}"))!;
+        wrongTypeDoc.Status.ShouldBe(DocumentStatuses.Rejected);
+        wrongTypeDoc.SelectedDocType.ShouldBe(DocTypes.AxisStatement);
+        wrongTypeDoc.DetectedDocType.ShouldBe(DocTypes.SbiStatement);
+        wrongTypeDoc.MismatchWarnings.Count.ShouldBeGreaterThanOrEqualTo(1);
+        wrongTypeDoc.MismatchWarnings.ShouldContain(w => w.Contains("Axis", StringComparison.Ordinal));
+
+        // Retrying the rejected document with cleared selection clears warnings and parses cleanly.
+        using (var retryResp = await harness.Client.PostAsJsonAsync($"/api/documents/{wrongTypeDocId}/retry", new
+        {
+            docType = (string?)null,
+            accountId = (int?)null,
+        }))
+        {
+            retryResp.StatusCode.ShouldBe(HttpStatusCode.Accepted);
+        }
+
+        (await runner.ProcessNextPendingJobAsync()).ShouldBeTrue();
+
+        var retriedDoc = (await harness.Client.GetFromJsonAsync<DocumentDto>($"/api/documents/{wrongTypeDocId}"))!;
+        retriedDoc.Status.ShouldBe(DocumentStatuses.Parsed);
+        retriedDoc.SelectedDocType.ShouldBeNull();
+        retriedDoc.SelectedAccountId.ShouldBeNull();
+        retriedDoc.MismatchWarnings.ShouldBeEmpty();
+
+        LogScan.AssertClean(harness.LogSink, ["SBI Main Mismatch", "SBI Wrong Account"]);
+    }
+
     private static async Task AssertProblemCodeAsync(HttpResponseMessage response, string expectedCode)
     {
         using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync());

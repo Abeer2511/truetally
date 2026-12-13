@@ -22,6 +22,7 @@ import {
 } from "@/app/LedgerFilterContext";
 import { LineFilterBar } from "./LineFilterBar";
 import { TransferPairingTray } from "@/features/transfers/TransferPairingTray";
+import { filterAccountOptions } from "@/lib/accountPickers";
 import { formatDateOnly } from "@/lib/dates";
 import { toDisplayErrorMessage } from "@/lib/errors";
 import {
@@ -198,6 +199,7 @@ export function LinesPage({
   const [editNote, setEditNote] = useState("");
   const [editDecideLater, setEditDecideLater] = useState(false);
   const [splitRows, setSplitRows] = useState<DraftSplitRow[]>([]);
+  const [showAllTransferTargets, setShowAllTransferTargets] = useState(false);
 
   const [feedback, setFeedback] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -323,13 +325,36 @@ export function LinesPage({
     [moneyLentAccounts],
   );
 
-  const transferTargetAccounts = useMemo(
+  const eligibleTransferTargets = useMemo(
     () =>
       accounts.filter(
         (a) => a.kind !== "clearing" && (!a.archived || selectedLineAccountIds.has(a.id)),
       ),
     [accounts, selectedLineAccountIds],
   );
+
+  const filteredTransferTargets = useMemo(
+    () =>
+      filterAccountOptions(eligibleTransferTargets, {
+        mode: "transfer",
+        showAll: showAllTransferTargets,
+        transactionDate: editingLine?.postingDate,
+        selectedAccountIds: selectedLineAccountIds,
+      }),
+    [
+      eligibleTransferTargets,
+      showAllTransferTargets,
+      editingLine?.postingDate,
+      selectedLineAccountIds,
+    ],
+  );
+
+  const transferTargetAccounts = filteredTransferTargets.visible;
+  const hiddenDepositTransferCount = filteredTransferTargets.hiddenDepositCount;
+
+  useEffect(() => {
+    setShowAllTransferTargets(false);
+  }, [editingLine?.accountId, editingLine?.lineKey]);
 
   // Merge first page and any cursor-loaded pages without duplicating by ref key.
   const lines = useMemo(() => {
@@ -826,9 +851,20 @@ export function LinesPage({
           {editorMode === "single" &&
           (editEntryKind === "transfer" || editEntryKind === "investment") ? (
             <div className="flex flex-col gap-1">
-              <label htmlFor="edit-target-account" className="text-xs font-medium text-secondary-foreground">
-                Target account (optional)
-              </label>
+              <div className="flex items-center justify-between gap-2">
+                <label htmlFor="edit-target-account" className="text-xs font-medium text-secondary-foreground">
+                  Target account (optional)
+                </label>
+                {hiddenDepositTransferCount > 0 ? (
+                  <button
+                    type="button"
+                    onClick={() => setShowAllTransferTargets((prev) => !prev)}
+                    className="text-xs font-medium text-primary underline"
+                  >
+                    {showAllTransferTargets ? "Hide inactive FDs" : "Show all accounts"}
+                  </button>
+                ) : null}
+              </div>
               <select
                 id="edit-target-account"
                 value={editTargetAccountId}
@@ -879,7 +915,19 @@ export function LinesPage({
               <span className="text-xs font-medium text-foreground">
                 Split rows (line total: {formatInr(editingLine.amount)})
               </span>
-              <Button
+              <div className="flex flex-wrap items-center gap-2">
+                {hiddenDepositTransferCount > 0 &&
+                editEntryKind !== "spend" &&
+                splitRows.some((r) => r.targetType === "account") ? (
+                  <button
+                    type="button"
+                    onClick={() => setShowAllTransferTargets((prev) => !prev)}
+                    className="text-xs font-medium text-primary underline"
+                  >
+                    {showAllTransferTargets ? "Hide inactive FDs" : "Show all accounts"}
+                  </button>
+                ) : null}
+                <Button
                 type="button"
                 size="xs"
                 variant="outline"
@@ -908,6 +956,7 @@ export function LinesPage({
                 <Plus className="h-icon-sm w-icon-sm" aria-hidden="true" />
                 Add split row
               </Button>
+              </div>
             </div>
 
             {splitRows.map((row, idx) => (

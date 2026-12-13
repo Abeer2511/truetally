@@ -45,6 +45,7 @@ public static class SettingsEndpoints
             HttpContext context,
             TrueTallyDbContext db,
             DatabaseIdleTimeoutProvider idleTimeoutProvider,
+            Serilog.ILogger logger,
             TimeProvider timeProvider) =>
         {
             JsonDocument doc;
@@ -68,6 +69,8 @@ public static class SettingsEndpoints
                 var root = doc.RootElement;
                 var now = timeProvider.GetUtcNow();
                 var idleChanged = false;
+                var changedKeys = new List<string>();
+                var current = await ReadSettingsAsync(db, context.RequestAborted).ConfigureAwait(false);
 
                 if (root.TryGetProperty("split503020", out var splitEl))
                 {
@@ -83,7 +86,13 @@ public static class SettingsEndpoints
                         return ApiMessages.ValidationProblem("Need, Want, and Savings percentages must be whole numbers between 0 and 100 that add up to 100.");
                     }
 
-                    var serialized = JsonSerializer.Serialize(new Split503020Dto(need, want, savings));
+                    var newSplit = new Split503020Dto(need, want, savings);
+                    if (newSplit != current.Split503020)
+                    {
+                        changedKeys.Add("split503020");
+                    }
+
+                    var serialized = JsonSerializer.Serialize(newSplit);
                     await UpsertSettingAsync(db, SplitKey, serialized, now, context.RequestAborted).ConfigureAwait(false);
                 }
 
@@ -93,6 +102,11 @@ public static class SettingsEndpoints
                         || idleMinutes is < DatabaseIdleTimeoutProvider.MinIdleMinutes or > DatabaseIdleTimeoutProvider.MaxIdleMinutes)
                     {
                         return ApiMessages.ValidationProblem("Auto-lock timeout must be a whole number between 5 and 240 minutes.");
+                    }
+
+                    if (idleMinutes != current.SessionIdleMinutes)
+                    {
+                        changedKeys.Add("sessionIdleMinutes");
                     }
 
                     await UpsertSettingAsync(
@@ -124,6 +138,11 @@ public static class SettingsEndpoints
                         return ApiMessages.ValidationProblem("Backup mirror folder path must be text or left blank.");
                     }
 
+                    if (!string.Equals(externalPath, current.ExternalBackupPath, StringComparison.Ordinal))
+                    {
+                        changedKeys.Add("externalBackupPath");
+                    }
+
                     await UpsertSettingAsync(
                         db,
                         ExternalBackupPathKey,
@@ -140,9 +159,14 @@ public static class SettingsEndpoints
                     }
 
                     var llmModel = modelEl.GetString()?.Trim();
-                    if (string.IsNullOrEmpty(llmModel) || llmModel.Length > 60)
+                    if (string.IsNullOrEmpty(llmModel) || llmModel.Length > 60 || llmModel.Any(char.IsWhiteSpace))
                     {
-                        return ApiMessages.ValidationProblem("Model identifier must be between 1 and 60 characters.");
+                        return ApiMessages.ValidationProblem("Model identifier must be 1 to 60 characters with no spaces.");
+                    }
+
+                    if (!string.Equals(llmModel, current.LlmModel, StringComparison.Ordinal))
+                    {
+                        changedKeys.Add("llmModel");
                     }
 
                     await UpsertSettingAsync(
@@ -171,6 +195,11 @@ public static class SettingsEndpoints
                         return ApiMessages.ValidationProblem("Soft AI cost warning must be a non-negative two-decimal USD string (for example 2.00) or null.");
                     }
 
+                    if (!string.Equals(softWarn, current.LlmSoftWarningUsd, StringComparison.Ordinal))
+                    {
+                        changedKeys.Add("llmSoftWarningUsd");
+                    }
+
                     await UpsertSettingAsync(
                         db,
                         LlmGateway.SoftWarningUsdSettingKey,
@@ -185,6 +214,11 @@ public static class SettingsEndpoints
                         || maxTokens is < 1_000 or > 500_000)
                     {
                         return ApiMessages.ValidationProblem("Per-document input token limit must be a whole number between 1,000 and 500,000.");
+                    }
+
+                    if (maxTokens != current.LlmMaxInputTokensPerDoc)
+                    {
+                        changedKeys.Add("llmMaxInputTokensPerDoc");
                     }
 
                     await UpsertSettingAsync(
@@ -215,6 +249,11 @@ public static class SettingsEndpoints
                         return ApiMessages.ValidationProblem("Python executable path must be text or null.");
                     }
 
+                    if (!string.Equals(pythonPath, current.CasparserPythonPath, StringComparison.Ordinal))
+                    {
+                        changedKeys.Add("casparserPythonPath");
+                    }
+
                     await UpsertSettingAsync(
                         db,
                         CasparserPythonPathKey,
@@ -228,6 +267,15 @@ public static class SettingsEndpoints
                 if (idleChanged)
                 {
                     idleTimeoutProvider.InvalidateCache();
+                }
+
+                if (changedKeys.Count > 0)
+                {
+                    // D-063: log changed setting key names only, never their values (e.g. file paths or thresholds).
+                    logger.Information(
+                        "Event {EventCode} keys {SettingKeys}",
+                        LogEvents.SettingsUpdated,
+                        string.Join(",", changedKeys));
                 }
 
                 var updated = await ReadSettingsAsync(db, context.RequestAborted).ConfigureAwait(false);

@@ -35,12 +35,15 @@ Balance-sheet accounts: places money sits or is owed.
 | currency | char(3) not null default 'INR' | `USD` for `us_broker` |
 | opening_date | date not null | start of tracking for this account |
 | maturity_date | date null | `fd`/`rd` only; must be after `opening_date`; required by the API when creating an FD/RD account (D-115) |
+| annual_rate_percent | decimal(7,4) null | `fd`/`rd` only; optional annual interest rate percent (`0..100`) |
+| principal_or_instalment | decimal(18,2) null | `fd`/`rd` only; optional principal (FD) or monthly instalment (RD), `> 0` |
+| maturity_amount | decimal(18,2) null | `fd`/`rd` only; optional expected maturity payout amount, `> 0` |
 | opening_balance | decimal(18,2) not null | in the account's currency; sign per D-052 |
 | is_spending_account | bit not null | true for `savings`, `credit_card`; gates month closing (D-081) |
 | statement_due_day | tinyint null | cards only; for later reminders (D-006) |
 | archived_at | datetimeoffset(3) null | |
 
-CHECK: `maturity_date IS NULL OR kind IN ('fd','rd')`. CHECK: `maturity_date IS NULL OR maturity_date > opening_date`.
+CHECK: `maturity_date IS NULL OR kind IN ('fd','rd')`. CHECK: `maturity_date IS NULL OR maturity_date > opening_date`. CHECK: `annual_rate_percent IS NULL OR (kind IN ('fd','rd') AND annual_rate_percent >= 0 AND annual_rate_percent <= 100)`. CHECK: `principal_or_instalment IS NULL OR (kind IN ('fd','rd') AND principal_or_instalment > 0)`. CHECK: `maturity_amount IS NULL OR (kind IN ('fd','rd') AND maturity_amount > 0)`.
 
 Seed rows (migration): `Salary clearing`, `Card payments in transit`, `Transfers in transit`, all `kind = 'clearing'`, `institution = 'self'`, opening balance 0.
 
@@ -73,7 +76,10 @@ Layer 1 (D-053). One row per distinct file.
 | id | int identity PK | |
 | sha256 | binary(32) not null unique | of the original bytes |
 | doc_type | varchar(30) not null | `sbi_statement`, `axis_statement`, `axis_card`, `sbi_card`, `icici_card`, `cdsl_cas`, `payslip`, `form16`, `epf_passbook`, `ppf_statement`, `indmoney_lrs`, `indmoney_wallet`, `indmoney_holdings`, `unknown` |
+| selected_doc_type | varchar(30) null | optional owner-selected document type at upload (`null` = Auto-detect) |
+| detected_doc_type | varchar(30) null | document type detected from file bytes (`unknown` if indeterminate) |
 | account_id | int null FK accounts | set once the parser identifies the account |
+| selected_account_id | int null FK accounts | optional owner-selected account/card hint at upload (`null` = Auto-detect) |
 | original_filename | nvarchar(260) not null | stored only here; never logged |
 | size_bytes | int not null | |
 | page_count | smallint null | |

@@ -205,6 +205,13 @@ public sealed class Stage1SchemaTests(LocalDbDatabaseFixture fixture)
         await AssertInsertFailsAsync(db => db.Accounts.Add(NewAccount($"bad-mat-savings-{graph.Tag}", kind: AccountKinds.Savings, maturityDate: SampleDate.AddDays(30))));
         await AssertInsertFailsAsync(db => db.Accounts.Add(NewAccount($"bad-mat-eq-{graph.Tag}", kind: AccountKinds.Rd, maturityDate: SampleDate)));
         await AssertInsertFailsAsync(db => db.Accounts.Add(NewAccount($"bad-mat-lt-{graph.Tag}", kind: AccountKinds.Fd, maturityDate: SampleDate.AddDays(-1))));
+        await AssertInsertFailsAsync(db => db.Accounts.Add(NewAccount($"bad-rate-sav-{graph.Tag}", kind: AccountKinds.Savings, annualRatePercent: 7.0m)));
+        await AssertInsertFailsAsync(db => db.Accounts.Add(NewAccount($"bad-rate-hi-{graph.Tag}", kind: AccountKinds.Fd, maturityDate: SampleDate.AddDays(30), annualRatePercent: 100.01m)));
+        await AssertInsertFailsAsync(db => db.Accounts.Add(NewAccount($"bad-rate-neg-{graph.Tag}", kind: AccountKinds.Fd, maturityDate: SampleDate.AddDays(30), annualRatePercent: -0.01m)));
+        await AssertInsertFailsAsync(db => db.Accounts.Add(NewAccount($"bad-poi-sav-{graph.Tag}", kind: AccountKinds.Savings, principalOrInstalment: 1000m)));
+        await AssertInsertFailsAsync(db => db.Accounts.Add(NewAccount($"bad-poi-zero-{graph.Tag}", kind: AccountKinds.Rd, maturityDate: SampleDate.AddDays(30), principalOrInstalment: 0m)));
+        await AssertInsertFailsAsync(db => db.Accounts.Add(NewAccount($"bad-matamt-sav-{graph.Tag}", kind: AccountKinds.Savings, maturityAmount: 1000m)));
+        await AssertInsertFailsAsync(db => db.Accounts.Add(NewAccount($"bad-matamt-zero-{graph.Tag}", kind: AccountKinds.Fd, maturityDate: SampleDate.AddDays(30), maturityAmount: 0m)));
 
         // categories
         await AssertInsertFailsAsync(db => db.Categories.Add(new CategoryEntity
@@ -233,6 +240,8 @@ public sealed class Stage1SchemaTests(LocalDbDatabaseFixture fixture)
         await AssertInsertFailsAsync(db => db.SourceDocuments.Add(NewDocument(RandomSha(graph.Tag, 12), status: "bad")));
         await AssertInsertFailsAsync(db => db.SourceDocuments.Add(NewDocument(RandomSha(graph.Tag, 13), sizeBytes: -1)));
         await AssertInsertFailsAsync(db => db.SourceDocuments.Add(NewDocument(RandomSha(graph.Tag, 14), pageCount: 0)));
+        await AssertInsertFailsAsync(db => db.SourceDocuments.Add(NewDocument(RandomSha(graph.Tag, 15), selectedDocType: "bad")));
+        await AssertInsertFailsAsync(db => db.SourceDocuments.Add(NewDocument(RandomSha(graph.Tag, 16), detectedDocType: "bad")));
 
         // statement_periods
         await AssertInsertFailsAsync(db => db.StatementPeriods.Add(new StatementPeriodEntity
@@ -677,7 +686,10 @@ public sealed class Stage1SchemaTests(LocalDbDatabaseFixture fixture)
         string institution = Institutions.Sbi,
         string currency = "INR",
         byte? dueDay = null,
-        DateOnly? maturityDate = null) => new()
+        DateOnly? maturityDate = null,
+        decimal? annualRatePercent = null,
+        decimal? principalOrInstalment = null,
+        decimal? maturityAmount = null) => new()
         {
             Kind = kind,
             Name = name,
@@ -685,6 +697,9 @@ public sealed class Stage1SchemaTests(LocalDbDatabaseFixture fixture)
             Currency = currency,
             OpeningDate = SampleDate,
             MaturityDate = maturityDate,
+            AnnualRatePercent = annualRatePercent,
+            PrincipalOrInstalment = principalOrInstalment,
+            MaturityAmount = maturityAmount,
             OpeningBalance = 0m,
             IsSpendingAccount = kind is AccountKinds.Savings or AccountKinds.CreditCard,
             StatementDueDay = dueDay,
@@ -696,10 +711,14 @@ public sealed class Stage1SchemaTests(LocalDbDatabaseFixture fixture)
         int? accountId = null,
         string status = DocumentStatuses.Parsed,
         int sizeBytes = 1024,
-        short? pageCount = 1) => new()
+        short? pageCount = 1,
+        string? selectedDocType = null,
+        string? detectedDocType = null) => new()
         {
             Sha256 = sha,
             DocType = docType,
+            SelectedDocType = selectedDocType,
+            DetectedDocType = detectedDocType,
             AccountId = accountId,
             OriginalFilename = "fixture.pdf",
             SizeBytes = sizeBytes,

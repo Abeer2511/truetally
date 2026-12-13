@@ -32,6 +32,10 @@ namespace TrueTally.Data.Migrations
 
                     SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
 
+                    b.Property<decimal?>("AnnualRatePercent")
+                        .HasColumnType("decimal(7,4)")
+                        .HasColumnName("annual_rate_percent");
+
                     b.Property<DateTimeOffset?>("ArchivedAt")
                         .HasColumnType("datetimeoffset(3)")
                         .HasColumnName("archived_at");
@@ -66,6 +70,10 @@ namespace TrueTally.Data.Migrations
                         .HasColumnType("varchar(8)")
                         .HasColumnName("masked_identifier");
 
+                    b.Property<decimal?>("MaturityAmount")
+                        .HasColumnType("decimal(18,2)")
+                        .HasColumnName("maturity_amount");
+
                     b.Property<DateOnly?>("MaturityDate")
                         .HasColumnType("date")
                         .HasColumnName("maturity_date");
@@ -82,6 +90,10 @@ namespace TrueTally.Data.Migrations
                     b.Property<DateOnly>("OpeningDate")
                         .HasColumnType("date")
                         .HasColumnName("opening_date");
+
+                    b.Property<decimal?>("PrincipalOrInstalment")
+                        .HasColumnType("decimal(18,2)")
+                        .HasColumnName("principal_or_instalment");
 
                     b.Property<byte?>("StatementDueDay")
                         .HasColumnType("tinyint")
@@ -100,15 +112,21 @@ namespace TrueTally.Data.Migrations
 
                     b.ToTable("accounts", "tt", t =>
                         {
+                            t.HasCheckConstraint("CK_accounts_annual_rate_kind", "[annual_rate_percent] IS NULL OR ([kind] IN ('fd', 'rd') AND [annual_rate_percent] >= 0 AND [annual_rate_percent] <= 100)");
+
                             t.HasCheckConstraint("CK_accounts_currency", "LEN([currency]) = 3");
 
                             t.HasCheckConstraint("CK_accounts_institution", "[institution] IN ('sbi', 'axis', 'sbi_card', 'icici', 'indmoney', 'cdsl', 'epfo', 'ppf_bank', 'self')");
 
                             t.HasCheckConstraint("CK_accounts_kind", "[kind] IN ('savings', 'credit_card', 'cash', 'epf', 'ppf', 'fd', 'rd', 'investment', 'us_broker', 'loan', 'money_lent', 'clearing')");
 
+                            t.HasCheckConstraint("CK_accounts_maturity_amount_kind", "[maturity_amount] IS NULL OR ([kind] IN ('fd', 'rd') AND [maturity_amount] > 0)");
+
                             t.HasCheckConstraint("CK_accounts_maturity_date_after_opening", "[maturity_date] IS NULL OR [maturity_date] > [opening_date]");
 
                             t.HasCheckConstraint("CK_accounts_maturity_date_kind", "[maturity_date] IS NULL OR [kind] IN ('fd', 'rd')");
+
+                            t.HasCheckConstraint("CK_accounts_principal_or_instalment_kind", "[principal_or_instalment] IS NULL OR ([kind] IN ('fd', 'rd') AND [principal_or_instalment] > 0)");
 
                             t.HasCheckConstraint("CK_accounts_statement_due_day", "[statement_due_day] IS NULL OR ([statement_due_day] >= 1 AND [statement_due_day] <= 31)");
                         });
@@ -1883,6 +1901,10 @@ namespace TrueTally.Data.Migrations
                         .HasColumnName("created_at")
                         .HasDefaultValueSql("sysutcdatetime()");
 
+                    b.Property<string>("DetectedDocType")
+                        .HasColumnType("varchar(30)")
+                        .HasColumnName("detected_doc_type");
+
                     b.Property<string>("DocType")
                         .IsRequired()
                         .HasColumnType("varchar(30)")
@@ -1917,6 +1939,14 @@ namespace TrueTally.Data.Migrations
                         .HasColumnType("nvarchar(400)")
                         .HasColumnName("reject_detail");
 
+                    b.Property<int?>("SelectedAccountId")
+                        .HasColumnType("int")
+                        .HasColumnName("selected_account_id");
+
+                    b.Property<string>("SelectedDocType")
+                        .HasColumnType("varchar(30)")
+                        .HasColumnName("selected_doc_type");
+
                     b.Property<byte[]>("Sha256")
                         .IsRequired()
                         .HasColumnType("binary(32)")
@@ -1941,14 +1971,20 @@ namespace TrueTally.Data.Migrations
 
                     b.HasIndex("AccountId");
 
+                    b.HasIndex("SelectedAccountId");
+
                     b.HasIndex("Sha256")
                         .IsUnique();
 
                     b.ToTable("source_documents", "tt", t =>
                         {
+                            t.HasCheckConstraint("CK_source_documents_detected_doc_type", "[detected_doc_type] IS NULL OR [detected_doc_type] IN ('sbi_statement', 'axis_statement', 'axis_card', 'sbi_card', 'icici_card', 'cdsl_cas', 'payslip', 'form16', 'epf_passbook', 'ppf_statement', 'indmoney_lrs', 'indmoney_wallet', 'indmoney_holdings', 'unknown')");
+
                             t.HasCheckConstraint("CK_source_documents_doc_type", "[doc_type] IN ('sbi_statement', 'axis_statement', 'axis_card', 'sbi_card', 'icici_card', 'cdsl_cas', 'payslip', 'form16', 'epf_passbook', 'ppf_statement', 'indmoney_lrs', 'indmoney_wallet', 'indmoney_holdings', 'unknown')");
 
                             t.HasCheckConstraint("CK_source_documents_page_count", "[page_count] IS NULL OR [page_count] > 0");
+
+                            t.HasCheckConstraint("CK_source_documents_selected_doc_type", "[selected_doc_type] IS NULL OR [selected_doc_type] IN ('sbi_statement', 'axis_statement', 'axis_card', 'sbi_card', 'icici_card', 'cdsl_cas', 'payslip', 'form16', 'epf_passbook', 'ppf_statement', 'indmoney_lrs', 'indmoney_wallet', 'indmoney_holdings', 'unknown')");
 
                             t.HasCheckConstraint("CK_source_documents_size_bytes", "[size_bytes] >= 0");
 
@@ -2737,6 +2773,11 @@ namespace TrueTally.Data.Migrations
                     b.HasOne("TrueTally.Data.Entities.AccountEntity", null)
                         .WithMany()
                         .HasForeignKey("AccountId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("TrueTally.Data.Entities.AccountEntity", null)
+                        .WithMany()
+                        .HasForeignKey("SelectedAccountId")
                         .OnDelete(DeleteBehavior.Restrict);
                 });
 

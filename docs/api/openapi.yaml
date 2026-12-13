@@ -285,7 +285,7 @@ paths:
     post:
       tags: [documents]
       operationId: uploadDocuments
-      description: Drop zone; many files at once. A file whose SHA-256 is already stored is reported as duplicate_file and not stored again. A password-protected file is reported as password_protected and not stored (D-042).
+      description: Drop zone; many files at once. A file whose SHA-256 is already stored is reported as duplicate_file and not stored again (unless undone or rejected, which re-queues it). A password-protected file is reported as password_protected and not stored (D-042). Optional docType and accountId default to auto-detect.
       requestBody:
         required: true
         content:
@@ -297,6 +297,12 @@ paths:
                 files:
                   type: array
                   items: { type: string, format: binary }
+                docType:
+                  type: string
+                  description: Optional document type hint (or empty/auto for Auto-detect).
+                accountId:
+                  type: integer
+                  description: Optional account/card hint (omit for Auto-detect).
       responses:
         '202':
           description: One result per file
@@ -322,6 +328,36 @@ paths:
               schema: { $ref: '#/components/schemas/Document' }
         '401': { $ref: '#/components/responses/Problem' }
         '404': { $ref: '#/components/responses/Problem' }
+  /api/documents/{documentId}/retry:
+    parameters:
+      - $ref: '#/components/parameters/DocumentId'
+    post:
+      tags: [documents]
+      operationId: retryDocument
+      description: Re-queues a rejected document for parsing/extraction using its stored bytes, discarding any stale open extraction review. Optional docType/accountId overrides replace the initial upload selection.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                docType:
+                  anyOf:
+                    - $ref: '#/components/schemas/DocType'
+                    - type: 'null'
+                accountId:
+                  type: [integer, 'null']
+      responses:
+        '202':
+          description: Re-queued
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/JobRef' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
   /api/documents/{documentId}/preview:
     parameters:
       - $ref: '#/components/parameters/DocumentId'
@@ -1407,6 +1443,9 @@ components:
     NullableMoney:
       type: [string, 'null']
       pattern: '^-?\d{1,16}\.\d{2}$'
+    NullableRatePercent:
+      type: [string, 'null']
+      pattern: '^\d{1,4}(?:\.\d{1,4})?$'
     YearMonth:
       type: string
       pattern: '^\d{4}-(0[1-9]|1[0-2])$'
@@ -1499,7 +1538,7 @@ components:
       type: object
       required: [name, status, message, fix]
       properties:
-        name: { type: string, enum: [database, jobs, backups, external_drive, data_key, disk_space, restore_test] }
+        name: { type: string, enum: [database, jobs, backups, external_drive, data_key, disk_space, restore_test, openai_key] }
         status: { type: string, enum: [ok, warn, down] }
         message: { type: string }
         fix: { type: [string, 'null'], description: 'How to fix it, in plain words' }
@@ -1569,7 +1608,7 @@ components:
 
     Account:
       type: object
-      required: [id, kind, name, institution, maskedIdentifier, currency, openingDate, openingBalance, maturityDate, matured, readyToArchive, balance, balanceAsOf, isSpendingAccount, statementDueDay, coveredTo, archived]
+      required: [id, kind, name, institution, maskedIdentifier, currency, openingDate, openingBalance, maturityDate, annualRatePercent, principalOrInstalment, maturityAmount, matured, readyToArchive, balance, balanceAsOf, isSpendingAccount, statementDueDay, coveredTo, archived]
       properties:
         id: { type: integer }
         kind: { $ref: '#/components/schemas/AccountKind' }
@@ -1583,6 +1622,12 @@ components:
           type: [string, 'null']
           format: date
           description: FD/RD only; null for other kinds and for FD/RD accounts created before D-115.
+        annualRatePercent:
+          $ref: '#/components/schemas/NullableRatePercent'
+        principalOrInstalment:
+          $ref: '#/components/schemas/NullableMoney'
+        maturityAmount:
+          $ref: '#/components/schemas/NullableMoney'
         matured:
           type: boolean
           description: True when kind is fd or rd, maturityDate is on or before today (Asia/Kolkata), and the account is not archived.
@@ -1610,6 +1655,12 @@ components:
           type: string
           format: date
           description: Required when kind is fd or rd; not allowed for other kinds. Must be after openingDate.
+        annualRatePercent:
+          $ref: '#/components/schemas/NullableRatePercent'
+        principalOrInstalment:
+          $ref: '#/components/schemas/NullableMoney'
+        maturityAmount:
+          $ref: '#/components/schemas/NullableMoney'
         statementDueDay: { type: integer, minimum: 1, maximum: 31 }
     AccountPatch:
       type: object
@@ -1621,6 +1672,12 @@ components:
           type: string
           format: date
           description: FD/RD only. Must be after the opening date. Cannot be cleared.
+        annualRatePercent:
+          $ref: '#/components/schemas/NullableRatePercent'
+        principalOrInstalment:
+          $ref: '#/components/schemas/NullableMoney'
+        maturityAmount:
+          $ref: '#/components/schemas/NullableMoney'
         statementDueDay: { type: [integer, 'null'], minimum: 1, maximum: 31 }
         archived:
           type: boolean
@@ -1648,11 +1705,20 @@ components:
 
     Document:
       type: object
-      required: [id, docType, accountId, originalFilename, pageCount, status, rejectCode, rejectDetail, parserName, parserVersion, receivedAt, committedAt, jobId]
+      required: [id, docType, selectedDocType, detectedDocType, accountId, selectedAccountId, originalFilename, pageCount, status, rejectCode, rejectDetail, parserName, parserVersion, mismatchWarnings, receivedAt, committedAt, jobId]
       properties:
         id: { type: integer }
         docType: { $ref: '#/components/schemas/DocType' }
+        selectedDocType:
+          anyOf:
+            - $ref: '#/components/schemas/DocType'
+            - type: 'null'
+        detectedDocType:
+          anyOf:
+            - $ref: '#/components/schemas/DocType'
+            - type: 'null'
         accountId: { type: [integer, 'null'] }
+        selectedAccountId: { type: [integer, 'null'] }
         originalFilename: { type: string }
         pageCount: { type: [integer, 'null'] }
         status: { $ref: '#/components/schemas/DocumentStatus' }
@@ -1660,6 +1726,9 @@ components:
         rejectDetail: { type: [string, 'null'], description: 'Check, place and both values' }
         parserName: { type: [string, 'null'] }
         parserVersion: { type: [string, 'null'] }
+        mismatchWarnings:
+          type: array
+          items: { type: string }
         receivedAt: { type: string, format: date-time }
         committedAt: { type: [string, 'null'], format: date-time }
         jobId: { type: [integer, 'null'] }
@@ -1673,7 +1742,7 @@ components:
         jobId: { type: [integer, 'null'] }
     ImportPreview:
       type: object
-      required: [documentId, docType, accountId, candidateAccountIds, periodStart, periodEnd, openingBalance, closingBalance, totalLines, newLines, existingLines, possibleDuplicates, checks, overlapsClosedMonth]
+      required: [documentId, docType, accountId, candidateAccountIds, periodStart, periodEnd, openingBalance, closingBalance, totalLines, newLines, existingLines, possibleDuplicates, checks, overlapsClosedMonth, mismatchWarnings]
       properties:
         documentId: { type: integer }
         sectionIndex: { type: integer }
@@ -1719,6 +1788,10 @@ components:
         overlapsClosedMonth:
           type: [string, 'null']
           description: YearMonth that would be marked changed_after_close (D-081)
+        mismatchWarnings:
+          type: array
+          description: Warnings when user-selected docType or accountId disagrees with what the file says.
+          items: { type: string }
         committed:
           type: boolean
           description: True when the selected statement section has already been committed.
@@ -2231,7 +2304,7 @@ components:
         at: { type: string, format: date-time }
     LlmUsage:
       type: object
-      required: [month, model, openAiKeyConfigured, callCount, inputTokens, outputTokens, totalCostUsd, softWarningUsd, softWarningTriggered, recentCalls]
+      required: [month, model, openAiKeyConfigured, callCount, inputTokens, outputTokens, totalCostUsd, softWarningUsd, softWarningTriggered, lastCallOutcome, lastCallAt, recentCalls]
       properties:
         month: { $ref: '#/components/schemas/YearMonth' }
         model: { type: string }
@@ -2242,6 +2315,8 @@ components:
         totalCostUsd: { type: string, pattern: '^\d{1,8}\.\d{6}$' }
         softWarningUsd: { $ref: '#/components/schemas/NullableMoney' }
         softWarningTriggered: { type: boolean }
+        lastCallOutcome: { type: [string, 'null'], enum: [ok, invalid_json, refused_size, http_error, null] }
+        lastCallAt: { type: [string, 'null'], format: date-time }
         recentCalls:
           type: array
           items: { $ref: '#/components/schemas/LlmCallSummary' }

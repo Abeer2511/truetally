@@ -66,14 +66,43 @@ public sealed partial class DocumentImportService(
     private const int MaxAccountNameSafe = 100;
     private const int MaxRejectDetailLength = 400;
 
+    public Task<IReadOnlyList<UploadResultDto>> UploadDocumentsAsync(
+        IReadOnlyList<UploadedFilePayload> files,
+        CancellationToken cancellationToken) =>
+        UploadDocumentsAsync(files, selectedDocType: null, selectedAccountId: null, cancellationToken);
+
     public async Task<IReadOnlyList<UploadResultDto>> UploadDocumentsAsync(
         IReadOnlyList<UploadedFilePayload> files,
+        string? selectedDocType,
+        int? selectedAccountId,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(files);
 
+        if (selectedDocType is not null && (!DocTypes.All.Contains(selectedDocType) || selectedDocType == DocTypes.Unknown))
+        {
+            throw new DocumentImportProblemException(400, "validation_failed", "Validation failed", "Please select a valid document type or Auto-detect.");
+        }
+
         var results = new List<UploadResultDto>(files.Count);
         await using var db = await dbFactory.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
+
+        if (selectedAccountId is int selAcctId)
+        {
+            var selectedAccount = await db.Accounts
+                .AsNoTracking()
+                .FirstOrDefaultAsync(a => a.Id == selAcctId, cancellationToken)
+                .ConfigureAwait(false);
+
+            if (selectedAccount is null || selectedAccount.ArchivedAt is not null || selectedAccount.Kind == AccountKinds.Clearing)
+            {
+                throw new DocumentImportProblemException(
+                    400,
+                    "validation_failed",
+                    "Validation failed",
+                    "Selected account could not be found or cannot receive statement imports.");
+            }
+        }
 
         foreach (var file in files)
         {
@@ -87,14 +116,27 @@ public sealed partial class DocumentImportService(
 
             if (existing is not null)
             {
-                if (existing.Status == DocumentStatuses.Undone)
+                if (existing.Status is DocumentStatuses.Undone or DocumentStatuses.Rejected)
                 {
-                    // Re-uploading a previously undone document re-queues parsing while reusing the stored bytes (D-053).
-                    existing.Status = DocumentStatuses.Received;
-                    existing.RejectCode = null;
-                    existing.RejectDetail = null;
-                    existing.CommittedAt = null;
-                    existing.UpdatedAt = now;
+                    var reinspection = DocumentTypeDetector.InspectForUpload(safeFileName, file.Bytes);
+                    if (reinspection.Outcome == UploadInspectionOutcome.PasswordProtected)
+                    {
+                        results.Add(new UploadResultDto(safeFileName, "password_protected", null, null));
+                        continue;
+                    }
+
+                    var detectedType = reinspection.Outcome == UploadInspectionOutcome.Queued
+                        ? reinspection.DocType
+                        : existing.DetectedDocType ?? existing.DocType;
+
+                    await ResetDocumentForRequeueAsync(
+                        db,
+                        existing,
+                        selectedDocType,
+                        detectedType,
+                        selectedAccountId,
+                        now,
+                        cancellationToken).ConfigureAwait(false);
 
                     var targetJobKind = ResolveIngestionJobKind(existing.DocType);
                     var reparseJob = new JobEntity
@@ -153,11 +195,15 @@ public sealed partial class DocumentImportService(
 
             await using var tx = await db.Database.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
 
+            var effectiveDocType = selectedDocType ?? inspection.DocType;
             var doc = new SourceDocumentEntity
             {
                 Sha256 = sha256,
-                DocType = inspection.DocType,
+                DocType = effectiveDocType,
+                SelectedDocType = selectedDocType,
+                DetectedDocType = inspection.DocType,
                 AccountId = null,
+                SelectedAccountId = selectedAccountId,
                 OriginalFilename = safeFileName,
                 SizeBytes = file.Bytes.Length,
                 PageCount = inspection.WordDocument is { } wd ? (short)wd.Pages.Count : null,
@@ -204,6 +250,160 @@ public sealed partial class DocumentImportService(
         return results;
     }
 
+    public async Task<JobRefDto> RetryDocumentAsync(
+        int documentId,
+        bool hasDocTypeOverride,
+        string? docTypeOverride,
+        bool hasAccountIdOverride,
+        int? accountIdOverride,
+        CancellationToken cancellationToken)
+    {
+        await using var db = await dbFactory.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
+        var now = timeProvider.GetUtcNow();
+
+        var doc = await db.SourceDocuments
+            .FirstOrDefaultAsync(d => d.Id == documentId, cancellationToken)
+            .ConfigureAwait(false)
+            ?? throw new DocumentImportProblemException(404, "not_found", "Document not found");
+
+        if (doc.Status != DocumentStatuses.Rejected)
+        {
+            throw new DocumentImportProblemException(
+                409,
+                "conflict",
+                "Document is not rejected",
+                "Only rejected documents can be retried.");
+        }
+
+        if (hasDocTypeOverride && docTypeOverride is not null && (!DocTypes.All.Contains(docTypeOverride) || docTypeOverride == DocTypes.Unknown))
+        {
+            throw new DocumentImportProblemException(400, "validation_failed", "Validation failed", "Please select a valid document type or Auto-detect.");
+        }
+
+        if (hasAccountIdOverride && accountIdOverride is int newAcctId)
+        {
+            var selectedAccount = await db.Accounts
+                .AsNoTracking()
+                .FirstOrDefaultAsync(a => a.Id == newAcctId, cancellationToken)
+                .ConfigureAwait(false);
+
+            if (selectedAccount is null || selectedAccount.ArchivedAt is not null || selectedAccount.Kind == AccountKinds.Clearing)
+            {
+                throw new DocumentImportProblemException(
+                    400,
+                    "validation_failed",
+                    "Validation failed",
+                    "Selected account could not be found or cannot receive statement imports.");
+            }
+        }
+
+        var detectedType = doc.DetectedDocType;
+        if (string.IsNullOrWhiteSpace(detectedType))
+        {
+            var content = await db.SourceDocumentContents
+                .AsNoTracking()
+                .FirstOrDefaultAsync(c => c.SourceDocumentId == documentId, cancellationToken)
+                .ConfigureAwait(false);
+
+            if (content is not null)
+            {
+                var reinspection = DocumentTypeDetector.InspectForUpload(doc.OriginalFilename, content.Content);
+                if (reinspection.Outcome == UploadInspectionOutcome.Queued)
+                {
+                    detectedType = reinspection.DocType;
+                }
+            }
+
+            detectedType ??= doc.DocType;
+        }
+
+        var nextSelectedDocType = hasDocTypeOverride ? docTypeOverride : doc.SelectedDocType;
+        var nextSelectedAccountId = hasAccountIdOverride ? accountIdOverride : doc.SelectedAccountId;
+
+        await ResetDocumentForRequeueAsync(
+            db,
+            doc,
+            nextSelectedDocType,
+            detectedType,
+            nextSelectedAccountId,
+            now,
+            cancellationToken).ConfigureAwait(false);
+
+        var jobKind = ResolveIngestionJobKind(doc.DocType);
+        var retryJob = new JobEntity
+        {
+            Kind = jobKind,
+            SubjectId = doc.Id,
+            Status = JobStatuses.Pending,
+            Attempts = 0,
+            CreatedAt = now,
+            UpdatedAt = now,
+        };
+        db.Jobs.Add(retryJob);
+        await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+
+        logger.Information(
+            "Event {EventCode} document {DocumentId} job {JobId} docType {DocType}",
+            LogEvents.DocumentRetried,
+            doc.Id,
+            retryJob.Id,
+            doc.DocType);
+
+        return new JobRefDto(retryJob.Id);
+    }
+
+    private static async Task ResetDocumentForRequeueAsync(
+        TrueTallyDbContext db,
+        SourceDocumentEntity doc,
+        string? selectedDocType,
+        string detectedType,
+        int? selectedAccountId,
+        DateTimeOffset now,
+        CancellationToken cancellationToken)
+    {
+        var openReviews = await db.ExtractionReviews
+            .Where(r => r.DocumentId == doc.Id && r.State == ExtractionReviewStates.Open)
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false);
+
+        foreach (var review in openReviews)
+        {
+            review.State = ExtractionReviewStates.Discarded;
+            review.UpdatedAt = now;
+            db.AuditLog.Add(new AuditLogEntity
+            {
+                At = now,
+                Actor = AuditActors.Owner,
+                Action = "extraction_review.discard",
+                SubjectTable = "extraction_reviews",
+                SubjectId = review.Id.ToString(CultureInfo.InvariantCulture),
+                BeforeJson = JsonSerializer.Serialize(new { State = ExtractionReviewStates.Open }),
+                AfterJson = JsonSerializer.Serialize(new { State = ExtractionReviewStates.Discarded, DocumentId = doc.Id, Reason = "document_retried" }),
+                CreatedAt = now,
+            });
+        }
+
+        var staleSections = await db.StagedStatementSections
+            .Where(s => s.DocumentId == doc.Id)
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false);
+        if (staleSections.Count > 0)
+        {
+            db.StagedStatementSections.RemoveRange(staleSections);
+        }
+
+        doc.SelectedDocType = selectedDocType;
+        doc.DetectedDocType = detectedType;
+        doc.DocType = selectedDocType ?? detectedType;
+        doc.SelectedAccountId = selectedAccountId;
+        doc.AccountId = null;
+        doc.Status = DocumentStatuses.Received;
+        doc.RejectCode = null;
+        doc.RejectDetail = null;
+        doc.CommittedAt = null;
+        doc.UpdatedAt = now;
+    }
+
     public async Task ParseDocumentAsync(int documentId, CancellationToken cancellationToken)
     {
         await using var db = await dbFactory.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
@@ -240,12 +440,10 @@ public sealed partial class DocumentImportService(
         {
             var wordDocument = PdfWordReader.Read(content.Content);
             var detectedType = DocumentTypeDetector.DetectPdfDocType(wordDocument);
-            if (doc.DocType == DocTypes.Unknown && detectedType != DocTypes.Unknown)
-            {
-                doc.DocType = detectedType;
-            }
-
-            var effectiveType = doc.DocType != DocTypes.Unknown ? doc.DocType : detectedType;
+            doc.DetectedDocType = detectedType;
+            var effectiveType = doc.SelectedDocType
+                ?? (doc.DocType != DocTypes.Unknown ? doc.DocType : detectedType);
+            doc.DocType = effectiveType;
             ParsedStatement parsed;
 
             switch (effectiveType)
@@ -332,8 +530,25 @@ public sealed partial class DocumentImportService(
             .ToDictionaryAsync(static x => x.DocId, static x => (int?)x.JobId, cancellationToken)
             .ConfigureAwait(false);
 
+        var firstSectionsByDocId = (await db.StagedStatementSections
+                .AsNoTracking()
+                .Where(s => docIds.Contains(s.DocumentId))
+                .OrderBy(static s => s.SectionIndex)
+                .ToListAsync(cancellationToken)
+                .ConfigureAwait(false))
+            .GroupBy(static s => s.DocumentId)
+            .ToDictionary(static g => g.Key, static g => g.First());
+
+        var accountsById = await db.Accounts
+            .AsNoTracking()
+            .ToDictionaryAsync(static a => a.Id, cancellationToken)
+            .ConfigureAwait(false);
+
         return docs
-            .Select(d => ToDocumentDto(d, latestJobs.GetValueOrDefault(d.Id)))
+            .Select(d => ToDocumentDto(
+                d,
+                latestJobs.GetValueOrDefault(d.Id),
+                BuildMismatchWarnings(d, firstSectionsByDocId.GetValueOrDefault(d.Id), accountsById)))
             .ToList();
     }
 
@@ -360,7 +575,22 @@ public sealed partial class DocumentImportService(
             .FirstOrDefaultAsync(cancellationToken)
             .ConfigureAwait(false);
 
-        return ToDocumentDto(doc, jobId);
+        var firstSection = await db.StagedStatementSections
+            .AsNoTracking()
+            .Where(s => s.DocumentId == documentId)
+            .OrderBy(static s => s.SectionIndex)
+            .FirstOrDefaultAsync(cancellationToken)
+            .ConfigureAwait(false);
+
+        var accountsById = await db.Accounts
+            .AsNoTracking()
+            .ToDictionaryAsync(static a => a.Id, cancellationToken)
+            .ConfigureAwait(false);
+
+        return ToDocumentDto(
+            doc,
+            jobId,
+            BuildMismatchWarnings(doc, firstSection, accountsById));
     }
 
     public async Task<ImportPreviewDto> GetImportPreviewAsync(
@@ -420,7 +650,9 @@ public sealed partial class DocumentImportService(
             .ConfigureAwait(false);
 
         var matchedPeriodForSelected = FindCommittedPeriod(section, committedPeriods, sections.Count);
-        var effectiveSectionAccountId = section.MatchedAccountId ?? matchedPeriodForSelected?.AccountId;
+        var selectedHintAccountId = await ResolveActiveNonClearingAccountIdAsync(db, doc.SelectedAccountId, cancellationToken)
+            .ConfigureAwait(false);
+        var effectiveSectionAccountId = section.MatchedAccountId ?? matchedPeriodForSelected?.AccountId ?? selectedHintAccountId;
 
         var candidateAccountIds = await FindCandidateAccountIdsAsync(db, section, doc.DocType, cancellationToken)
             .ConfigureAwait(false);
@@ -546,6 +778,11 @@ public sealed partial class DocumentImportService(
             .ConfigureAwait(false);
 
         var roundingAdjustments = ParseRoundingAdjustments(section.RoundingAdjustmentsJson);
+        var accountsById = await db.Accounts
+            .AsNoTracking()
+            .ToDictionaryAsync(static a => a.Id, cancellationToken)
+            .ConfigureAwait(false);
+        var mismatchWarnings = BuildMismatchWarnings(doc, section, accountsById);
 
         return new ImportPreviewDto(
             DocumentId: doc.Id,
@@ -569,6 +806,7 @@ public sealed partial class DocumentImportService(
             ],
             RoundingAdjustments: roundingAdjustments.Select(ToRoundingAdjustmentDto).ToList(),
             OverlapsClosedMonth: overlapsClosedMonth,
+            MismatchWarnings: mismatchWarnings,
             Committed: matchedPeriodForSelected is not null,
             Sections: sectionDtos);
     }
@@ -633,6 +871,10 @@ public sealed partial class DocumentImportService(
             else if (section.MatchedAccountId is int matchedId)
             {
                 targetAccountId = matchedId;
+            }
+            else if (doc.SelectedAccountId is int selectedHintId)
+            {
+                targetAccountId = selectedHintId;
             }
             else
             {
@@ -1490,11 +1732,17 @@ public sealed partial class DocumentImportService(
         return (section.IsLiability ? AccountKinds.Loan : AccountKinds.Savings, [Institutions.Sbi]);
     }
 
-    private static DocumentDto ToDocumentDto(SourceDocumentEntity d, int? latestJobId) =>
+    private static DocumentDto ToDocumentDto(
+        SourceDocumentEntity d,
+        int? latestJobId,
+        IReadOnlyList<string> mismatchWarnings) =>
         new(
             Id: d.Id,
             DocType: d.DocType,
+            SelectedDocType: d.SelectedDocType,
+            DetectedDocType: d.DetectedDocType,
             AccountId: d.AccountId,
+            SelectedAccountId: d.SelectedAccountId,
             OriginalFilename: d.OriginalFilename,
             PageCount: d.PageCount,
             Status: d.Status,
@@ -1502,9 +1750,129 @@ public sealed partial class DocumentImportService(
             RejectDetail: d.RejectDetail,
             ParserName: d.ParserName,
             ParserVersion: d.ParserVersion,
+            MismatchWarnings: mismatchWarnings,
             ReceivedAt: d.ReceivedAt.ToString("O", CultureInfo.InvariantCulture),
             CommittedAt: d.CommittedAt?.ToString("O", CultureInfo.InvariantCulture),
             JobId: latestJobId);
+
+    private static async Task<int?> ResolveActiveNonClearingAccountIdAsync(
+        TrueTallyDbContext db,
+        int? accountId,
+        CancellationToken cancellationToken)
+    {
+        if (accountId is not int id)
+        {
+            return null;
+        }
+
+        var exists = await db.Accounts
+            .AsNoTracking()
+            .AnyAsync(a => a.Id == id && a.ArchivedAt == null && a.Kind != AccountKinds.Clearing, cancellationToken)
+            .ConfigureAwait(false);
+
+        return exists ? id : null;
+    }
+
+    private static IReadOnlyList<string> BuildMismatchWarnings(
+        SourceDocumentEntity doc,
+        StagedStatementSectionEntity? section,
+        IReadOnlyDictionary<int, AccountEntity> accountsById)
+    {
+        var warnings = new List<string>();
+
+        if (!string.IsNullOrWhiteSpace(doc.SelectedDocType)
+            && !string.IsNullOrWhiteSpace(doc.DetectedDocType)
+            && doc.DetectedDocType != DocTypes.Unknown
+            && !string.Equals(doc.SelectedDocType, doc.DetectedDocType, StringComparison.Ordinal))
+        {
+            warnings.Add(
+                $"You chose \"{FormatDocTypeLabel(doc.SelectedDocType)}\", but this file looks like \"{FormatDocTypeLabel(doc.DetectedDocType)}\".");
+        }
+
+        if (doc.SelectedAccountId is int selectedId && accountsById.TryGetValue(selectedId, out var selectedAccount))
+        {
+            var expectedType = !string.IsNullOrWhiteSpace(doc.DetectedDocType) && doc.DetectedDocType != DocTypes.Unknown
+                ? doc.DetectedDocType
+                : doc.DocType;
+
+            if (expectedType != DocTypes.Unknown)
+            {
+                var (expectedKind, expectedInstitutions) = ResolveExpectedAccountTargetsForType(expectedType, section);
+                var kindOk = expectedKind == AccountKinds.CreditCard
+                    ? selectedAccount.Kind == AccountKinds.CreditCard
+                    : selectedAccount.Kind is AccountKinds.Savings or AccountKinds.Loan or AccountKinds.Rd or AccountKinds.Fd;
+                var institutionOk = expectedInstitutions.Count == 0 || expectedInstitutions.Contains(selectedAccount.Institution);
+
+                if (!kindOk || !institutionOk)
+                {
+                    warnings.Add(
+                        $"You chose \"{selectedAccount.Name}\" ({selectedAccount.Institution} / {selectedAccount.Kind}), which does not match this {FormatDocTypeLabel(expectedType)} statement.");
+                }
+            }
+
+            if (section is not null)
+            {
+                var trailingDigits = ExtractedStatementVerifier.ExtractTrailingDigits(section.MaskedAccountNumber)
+                    ?? section.MaskedLast4;
+
+                if (!string.IsNullOrWhiteSpace(trailingDigits)
+                    && !string.IsNullOrWhiteSpace(selectedAccount.MaskedIdentifier)
+                    && !selectedAccount.MaskedIdentifier.EndsWith(trailingDigits, StringComparison.Ordinal))
+                {
+                    warnings.Add(
+                        $"You chose \"{selectedAccount.Name}\" (••{selectedAccount.MaskedIdentifier}), but the statement shows digits ending in {trailingDigits}.");
+                }
+                else if (section.MatchedAccountId is int matchedId
+                    && matchedId != selectedId
+                    && accountsById.TryGetValue(matchedId, out var matchedAccount))
+                {
+                    warnings.Add(
+                        $"You chose \"{selectedAccount.Name}\", but the statement matched \"{matchedAccount.Name}\".");
+                }
+            }
+        }
+
+        return warnings;
+    }
+
+    private static (string Kind, IReadOnlyList<string> InstitutionsList) ResolveExpectedAccountTargetsForType(
+        string docType,
+        StagedStatementSectionEntity? section)
+    {
+        if (section is not null)
+        {
+            return ResolveExpectedAccountTargets(docType, section);
+        }
+
+        return docType switch
+        {
+            DocTypes.AxisCard => (AccountKinds.CreditCard, [Institutions.Axis]),
+            DocTypes.SbiCard => (AccountKinds.CreditCard, [Institutions.SbiCard, Institutions.Sbi]),
+            DocTypes.IciciCard => (AccountKinds.CreditCard, [Institutions.Icici]),
+            DocTypes.AxisStatement => (AccountKinds.Savings, [Institutions.Axis]),
+            DocTypes.SbiStatement => (AccountKinds.Savings, [Institutions.Sbi]),
+            _ => (AccountKinds.Savings, []),
+        };
+    }
+
+    private static string FormatDocTypeLabel(string docType) =>
+        docType switch
+        {
+            DocTypes.SbiStatement => "SBI Bank statement",
+            DocTypes.AxisStatement => "Axis Bank statement",
+            DocTypes.AxisCard => "Axis Credit Card",
+            DocTypes.SbiCard => "SBI Card",
+            DocTypes.IciciCard => "ICICI Credit Card",
+            DocTypes.CdslCas => "CDSL CAS",
+            DocTypes.Payslip => "Payslip",
+            DocTypes.Form16 => "Form 16",
+            DocTypes.EpfPassbook => "EPF passbook",
+            DocTypes.PpfStatement => "PPF statement",
+            DocTypes.IndmoneyLrs => "INDmoney LRS",
+            DocTypes.IndmoneyWallet => "INDmoney wallet",
+            DocTypes.IndmoneyHoldings => "INDmoney holdings",
+            _ => docType,
+        };
 
     private static PreviewLineDto ToPreviewLineDto(StagedStatementLineEntity line) =>
         new(
@@ -1722,12 +2090,11 @@ public sealed partial class DocumentImportService(
         }
 
         var detectedType = DocumentTypeDetector.DetectPdfDocType(wordDocument);
-        if (doc.DocType == DocTypes.Unknown && detectedType != DocTypes.Unknown)
-        {
-            doc.DocType = detectedType;
-        }
+        doc.DetectedDocType = detectedType;
+        var effectiveType = doc.SelectedDocType
+            ?? (doc.DocType != DocTypes.Unknown ? doc.DocType : detectedType);
+        doc.DocType = effectiveType;
 
-        var effectiveType = doc.DocType != DocTypes.Unknown ? doc.DocType : detectedType;
         if (!CardStatementExtraction.IsSupportedCardDocType(effectiveType))
         {
             await RejectDocumentAsync(db, doc, "unknown_layout", "unknown_layout at document", "document", cancellationToken)
@@ -1856,7 +2223,11 @@ public sealed partial class DocumentImportService(
         foreach (var section in nonEmptySections)
         {
             int? matchedAccountId = null;
-            if (!string.IsNullOrEmpty(section.MaskedLast4))
+            var trailingDigits = !string.IsNullOrEmpty(section.MaskedLast4)
+                ? section.MaskedLast4
+                : ExtractedStatementVerifier.ExtractTrailingDigits(section.MaskedAccountNumber);
+
+            if (!string.IsNullOrEmpty(trailingDigits))
             {
                 var expectedKind = section.AccountType.Contains("CARD", StringComparison.OrdinalIgnoreCase)
                     || parsed.DocType is DocTypes.AxisCard or DocTypes.SbiCard or DocTypes.IciciCard
@@ -1865,9 +2236,14 @@ public sealed partial class DocumentImportService(
                             ? AccountKinds.Loan
                             : AccountKinds.Savings;
 
-                var matchingByDigits = activeAccounts
-                    .Where(a => string.Equals(a.MaskedIdentifier, section.MaskedLast4, StringComparison.Ordinal))
-                    .ToList();
+                var matchingByDigits = trailingDigits.Length == 4
+                    ? activeAccounts
+                        .Where(a => string.Equals(a.MaskedIdentifier, trailingDigits, StringComparison.Ordinal))
+                        .ToList()
+                    : activeAccounts
+                        .Where(a => !string.IsNullOrWhiteSpace(a.MaskedIdentifier)
+                            && a.MaskedIdentifier.EndsWith(trailingDigits, StringComparison.Ordinal))
+                        .ToList();
 
                 var kindPreferred = matchingByDigits.Where(a => a.Kind == expectedKind).ToList();
                 if (kindPreferred.Count == 1)
@@ -1950,7 +2326,7 @@ public sealed partial class DocumentImportService(
         doc.PageCount = (short)parsed.PageCount;
         doc.ParserName = parsed.ParserName;
         doc.ParserVersion = parsed.ParserVersion;
-        doc.AccountId = documentLevelAccountId;
+        doc.AccountId = documentLevelAccountId ?? doc.SelectedAccountId;
         doc.Status = DocumentStatuses.Parsed;
         doc.RejectCode = null;
         doc.RejectDetail = null;

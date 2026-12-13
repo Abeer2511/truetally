@@ -77,7 +77,7 @@ public sealed class HealthDiagnosticsAndSchemaGuardTests
         health.LastBackupAt.ShouldNotBeNull();
         health.LastExternalCopyAt.ShouldNotBeNull();
         health.LastRestoreVerifiedAt.ShouldNotBeNull();
-        health.Components.Count.ShouldBe(7);
+        health.Components.Count.ShouldBe(8);
 
         health.Components.Single(c => c.Name == "database").Status.ShouldBe("ok");
         health.Components.Single(c => c.Name == "jobs").Status.ShouldBe("warn");
@@ -86,6 +86,7 @@ public sealed class HealthDiagnosticsAndSchemaGuardTests
         health.Components.Single(c => c.Name == "data_key").Status.ShouldBe("ok");
         health.Components.Single(c => c.Name == "disk_space").Status.ShouldBe("ok");
         health.Components.Single(c => c.Name == "restore_test").Status.ShouldBe("ok");
+        health.Components.Single(c => c.Name == "openai_key").Status.ShouldBe("warn");
 
         // At 29 days, external_drive is still ok; past 30 days without a new external copy, it turns warn.
         clock.Advance(TimeSpan.FromDays(29));

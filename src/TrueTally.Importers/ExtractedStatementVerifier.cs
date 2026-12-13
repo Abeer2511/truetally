@@ -296,14 +296,38 @@ public static class ExtractedStatementVerifier
     private static ExtractionVerificationResult Fail(string check, string detail) =>
         new(false, check, detail, null);
 
-    private static string? ExtractLast4(string? maskedAccountNumber)
+    public static string? ExtractTrailingDigits(string? maskedAccountNumber)
     {
         if (string.IsNullOrWhiteSpace(maskedAccountNumber))
         {
             return null;
         }
 
-        var digits = new string(maskedAccountNumber.Where(char.IsAsciiDigit).ToArray());
-        return digits.Length >= 4 ? digits[^4..] : null;
+        var trimmed = maskedAccountNumber.Trim();
+        var end = trimmed.Length - 1;
+        while (end >= 0 && !char.IsAsciiDigit(trimmed[end]) && !char.IsAsciiLetter(trimmed[end]))
+        {
+            end--;
+        }
+
+        if (end < 0 || !char.IsAsciiDigit(trimmed[end]))
+        {
+            return null;
+        }
+
+        var start = end;
+        while (start > 0 && char.IsAsciiDigit(trimmed[start - 1]) && (end - start + 1) < 4)
+        {
+            start--;
+        }
+
+        var trailing = trimmed[start..(end + 1)];
+        return trailing.Length >= 2 ? trailing : null;
+    }
+
+    private static string? ExtractLast4(string? maskedAccountNumber)
+    {
+        var trailing = ExtractTrailingDigits(maskedAccountNumber);
+        return trailing is { Length: 4 } ? trailing : null;
     }
 }

@@ -9,6 +9,7 @@ import { LedgerPage } from "@/features/ledger/LedgerPage";
 import { LinesPage } from "@/features/lines/LinesPage";
 import { MonthsPage } from "@/features/months/MonthsPage";
 import { ReviewPage } from "@/features/review/ReviewPage";
+import { SettingsPage } from "@/features/settings/SettingsPage";
 import { SpendingPage } from "@/features/spending/SpendingPage";
 import { TransfersPanel } from "@/features/transfers/TransfersPanel";
 import { Button } from "@/ui/button";
@@ -79,6 +80,7 @@ function SessionGate() {
             <Route path="/accounts" element={<AccountsPage />} />
             <Route path="/months" element={<MonthsPage />} />
             <Route path="/health" element={<HealthPage />} />
+            <Route path="/settings" element={<SettingsPage />} />
             <Route path="*" element={<Navigate to="/" replace />} />
           </Route>
         </Routes>

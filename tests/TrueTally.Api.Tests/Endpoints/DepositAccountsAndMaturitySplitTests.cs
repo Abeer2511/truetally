@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Net;
 using System.Net.Http.Json;
+using System.Text;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -510,6 +511,74 @@ public sealed class DepositAccountsAndMaturitySplitTests
         harness.LogSink.Entries.ShouldContain(e => e.EventCode == LogEvents.AccountUnarchived);
 
         LogScan.AssertClean(harness.LogSink, ["SBI Savings Main", "Axis RD Maturing", "RD INSTALMENT APR", "RD MATURITY PAYOUT", "50000.00", "53000.00", "3000.00"]);
+    }
+
+    [Fact]
+    public async Task Creating_and_patching_deposit_terms_validates_bounds_clears_on_null_and_audits()
+    {
+        await using var dbOwner = new TemporaryLocalDbDatabase();
+        await dbOwner.InitializeAsync();
+        await using var harness = await ApiTestHostHarness.StartAsync(connectionString: dbOwner.ConnectionString);
+        await harness.UnlockAsync();
+
+        // Non-deposit account cannot take deposit terms.
+        using (var badSavings = await harness.Client.PostAsJsonAsync("/api/accounts", new
+        {
+            kind = AccountKinds.Savings,
+            name = "Bad Savings Terms",
+            institution = Institutions.Sbi,
+            openingDate = "2026-04-01",
+            openingBalance = "0.00",
+            annualRatePercent = "7.10",
+        }))
+        {
+            badSavings.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+        }
+
+        // FD accepts optional rate, principal, maturity amount.
+        using (var createFd = await harness.Client.PostAsJsonAsync("/api/accounts", new
+        {
+            kind = AccountKinds.Fd,
+            name = "SBI FD 1Y",
+            institution = Institutions.Sbi,
+            openingDate = "2026-04-01",
+            maturityDate = "2027-04-01",
+            openingBalance = "0.00",
+            annualRatePercent = "7.2500",
+            principalOrInstalment = "100000.00",
+            maturityAmount = "107449.00",
+        }))
+        {
+            createFd.StatusCode.ShouldBe(HttpStatusCode.Created);
+            var dto = (await createFd.Content.ReadFromJsonAsync<AccountDto>())!;
+            dto.AnnualRatePercent.ShouldBe("7.25");
+            dto.PrincipalOrInstalment.ShouldBe("100000.00");
+            dto.MaturityAmount.ShouldBe("107449.00");
+
+            // Out-of-bounds rate rejected
+            using var badRate = await harness.Client.PatchAsJsonAsync($"/api/accounts/{dto.Id}", new
+            {
+                annualRatePercent = "101.00",
+            });
+            badRate.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+
+            // Clearing deposit terms via null succeeds & writes audit log
+            using var clearResp = await harness.Client.PatchAsync(
+                $"/api/accounts/{dto.Id}",
+                new StringContent("""{"annualRatePercent":null,"principalOrInstalment":null,"maturityAmount":null}""", Encoding.UTF8, "application/json"));
+            clearResp.StatusCode.ShouldBe(HttpStatusCode.OK);
+            var cleared = (await clearResp.Content.ReadFromJsonAsync<AccountDto>())!;
+            cleared.AnnualRatePercent.ShouldBeNull();
+            cleared.PrincipalOrInstalment.ShouldBeNull();
+            cleared.MaturityAmount.ShouldBeNull();
+        }
+
+        await using (var db = dbOwner.CreateContext())
+        {
+            (await db.AuditLog.CountAsync(a => a.Action == "account.deposit_terms_changed")).ShouldBe(1);
+        }
+
+        LogScan.AssertClean(harness.LogSink, ["SBI FD 1Y", "100000.00", "107449.00", "7.2500"]);
     }
 
     private static async Task<int> CreateAccountAsync(

@@ -114,6 +114,7 @@ public sealed class SbiAndIciciCardExtractionTests
 
         var preview = await harness.Client.GetFromJsonAsync<ImportPreviewDto>($"/api/documents/{validDocId}/preview");
         preview!.DocType.ShouldBe(DocTypes.SbiCard);
+        preview.AccountId.ShouldBe(sbiCardAccountId);
         preview.CandidateAccountIds.ShouldContain(sbiCardAccountId);
         preview.ClosingBalance.ShouldBe("16478.02");
 
@@ -143,7 +144,95 @@ public sealed class SbiAndIciciCardExtractionTests
         reviews[0].DocumentId.ShouldBe(badDocId);
         reviews[0].FailedCheck.ShouldBe("closing_balance");
 
-        LogScan.AssertClean(harness.LogSink, ["PHARMACY STORE", "BOOKSHOP"]);
+        // Concern 9: Retrying a rejected extraction_review_required document via POST /api/documents/{id}/retry
+        // discards the open review and re-queues extraction cleanly.
+        replay.Enqueue("""
+            {
+              "accountType": "CREDIT CARD",
+              "maskedAccountNumber": "XXXX XXXX XXXX XX32",
+              "periodStart": "2026-09-01",
+              "periodEnd": "2026-09-30",
+              "openingBalance": "16478.02",
+              "closingBalance": "17978.02",
+              "totalDebits": "1500.00",
+              "totalCredits": "0.00",
+              "lines": [
+                { "postingDate": "2026-09-12", "amount": "1500.00", "direction": "D", "reference": null, "description": "BOOKSHOP", "page": 1, "rowOnPage": 1 }
+              ]
+            }
+            """);
+
+        using (var retryResp = await harness.Client.PostAsJsonAsync($"/api/documents/{badDocId}/retry", new { }))
+        {
+            retryResp.StatusCode.ShouldBe(HttpStatusCode.Accepted);
+        }
+
+        var openReviewsAfterRetry = await harness.Client.GetFromJsonAsync<List<ExtractionReviewDto>>("/api/extraction-reviews?state=open");
+        openReviewsAfterRetry!.ShouldBeEmpty();
+
+        while (await jobRunner.ProcessNextPendingJobAsync())
+        {
+        }
+
+        var retriedDoc = await harness.Client.GetFromJsonAsync<DocumentDto>($"/api/documents/{badDocId}");
+        retriedDoc!.Status.ShouldBe(DocumentStatuses.Parsed);
+
+        // Also test re-uploading a rejected file re-queues it as "queued" (not duplicate_file).
+        replay.Enqueue("""
+            {
+              "accountType": "CREDIT CARD",
+              "maskedAccountNumber": "XXXX XXXX XXXX XX32",
+              "periodStart": "2026-10-01",
+              "periodEnd": "2026-10-31",
+              "openingBalance": "17978.02",
+              "closingBalance": "19000.00",
+              "totalDebits": "100.00",
+              "totalCredits": "0.00",
+              "lines": [
+                { "postingDate": "2026-10-12", "amount": "100.00", "direction": "D", "reference": null, "description": "TEA SHOP", "page": 1, "rowOnPage": 1 }
+              ]
+            }
+            """);
+        var rejectThenReuploadPdf = BuildSyntheticSbiCardPdf("Oct 2026", "17,978.02", "18,078.02");
+        int thirdDocId;
+        using (var form = new MultipartFormDataContent())
+        {
+            form.Add(new ByteArrayContent(rejectThenReuploadPdf), "files", "sbi-pulse-oct-retry.pdf");
+            using var uResp = await harness.Client.PostAsync("/api/documents", form);
+            uResp.StatusCode.ShouldBe(HttpStatusCode.Accepted);
+            thirdDocId = (await uResp.Content.ReadFromJsonAsync<List<UploadResultDto>>())![0].DocumentId!.Value;
+        }
+        while (await jobRunner.ProcessNextPendingJobAsync()) { }
+        (await harness.Client.GetFromJsonAsync<DocumentDto>($"/api/documents/{thirdDocId}"))!.Status.ShouldBe(DocumentStatuses.Rejected);
+
+        replay.Enqueue("""
+            {
+              "accountType": "CREDIT CARD",
+              "maskedAccountNumber": "XXXX XXXX XXXX XX32",
+              "periodStart": "2026-10-01",
+              "periodEnd": "2026-10-31",
+              "openingBalance": "17978.02",
+              "closingBalance": "18078.02",
+              "totalDebits": "100.00",
+              "totalCredits": "0.00",
+              "lines": [
+                { "postingDate": "2026-10-12", "amount": "100.00", "direction": "D", "reference": null, "description": "TEA SHOP", "page": 1, "rowOnPage": 1 }
+              ]
+            }
+            """);
+        using (var reupForm = new MultipartFormDataContent())
+        {
+            reupForm.Add(new ByteArrayContent(rejectThenReuploadPdf), "files", "sbi-pulse-oct-retry.pdf");
+            using var uResp2 = await harness.Client.PostAsync("/api/documents", reupForm);
+            uResp2.StatusCode.ShouldBe(HttpStatusCode.Accepted);
+            var uRes2 = (await uResp2.Content.ReadFromJsonAsync<List<UploadResultDto>>())![0];
+            uRes2.Outcome.ShouldBe("queued");
+            uRes2.DocumentId.ShouldBe(thirdDocId);
+        }
+        while (await jobRunner.ProcessNextPendingJobAsync()) { }
+        (await harness.Client.GetFromJsonAsync<DocumentDto>($"/api/documents/{thirdDocId}"))!.Status.ShouldBe(DocumentStatuses.Parsed);
+
+        LogScan.AssertClean(harness.LogSink, ["PHARMACY STORE", "BOOKSHOP", "TEA SHOP"]);
     }
 
     [Fact]

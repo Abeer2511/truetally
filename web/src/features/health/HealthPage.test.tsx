@@ -432,4 +432,73 @@ describe("HealthPage", () => {
       { passphrase: "dev", confirmWipe: true },
     ]);
   });
+
+  it("renders openai_key component and AI extraction local usage summary", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = typeof input === "string" ? input : input instanceof Request ? input.url : String(input);
+
+        if (url.endsWith("/api/health")) {
+          return jsonResponse({
+            components: [
+              { name: "database", status: "ok", message: "Database connected.", fix: null },
+              {
+                name: "openai_key",
+                status: "warn",
+                message: "OpenAI API key is set, and last AI call failed (http_error).",
+                fix: "Check your key or OpenAI quota.",
+              },
+            ],
+            lastImportAt: null,
+            lastBackupAt: null,
+            lastExternalCopyAt: null,
+            lastRestoreVerifiedAt: null,
+            failedJobs: 0,
+            appVersion: "0.1.0",
+          });
+        }
+
+        if (url.endsWith("/api/backups") || url.endsWith("/api/jobs")) {
+          return jsonResponse([]);
+        }
+
+        if (url.includes("/api/llm/usage")) {
+          return jsonResponse({
+            month: "2026-12",
+            model: "gpt-4o-mini",
+            openAiKeyConfigured: true,
+            callCount: 4,
+            inputTokens: 12000,
+            outputTokens: 1800,
+            totalCostUsd: "0.024500",
+            softWarningUsd: "0.02",
+            softWarningTriggered: true,
+            lastCallOutcome: "http_error",
+            lastCallAt: "2026-12-12T10:00:00Z",
+            recentCalls: [],
+          });
+        }
+
+        throw new Error(`Unexpected request: ${url}`);
+      }),
+    );
+
+    render(
+      <QueryClientProvider client={createAppQueryClient()}>
+        <MemoryRouter>
+          <HealthPage />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByText("OpenAI API key")).toBeInTheDocument();
+    expect(screen.getByText("Last call failed")).toBeInTheDocument();
+    expect(screen.getByText("$0.024500 USD")).toBeInTheDocument();
+    expect(screen.getByText(/reached the soft warning threshold/)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "AI & app settings" })).toHaveAttribute(
+      "href",
+      "/settings",
+    );
+  });
 });

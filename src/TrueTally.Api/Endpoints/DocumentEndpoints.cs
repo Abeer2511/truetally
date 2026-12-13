@@ -10,7 +10,10 @@ namespace TrueTally.Api.Endpoints;
 public sealed record DocumentDto(
     [property: JsonPropertyName("id")] int Id,
     [property: JsonPropertyName("docType")] string DocType,
+    [property: JsonPropertyName("selectedDocType")] string? SelectedDocType,
+    [property: JsonPropertyName("detectedDocType")] string? DetectedDocType,
     [property: JsonPropertyName("accountId")] int? AccountId,
+    [property: JsonPropertyName("selectedAccountId")] int? SelectedAccountId,
     [property: JsonPropertyName("originalFilename")] string OriginalFilename,
     [property: JsonPropertyName("pageCount")] int? PageCount,
     [property: JsonPropertyName("status")] string Status,
@@ -18,6 +21,7 @@ public sealed record DocumentDto(
     [property: JsonPropertyName("rejectDetail")] string? RejectDetail,
     [property: JsonPropertyName("parserName")] string? ParserName,
     [property: JsonPropertyName("parserVersion")] string? ParserVersion,
+    [property: JsonPropertyName("mismatchWarnings")] IReadOnlyList<string> MismatchWarnings,
     [property: JsonPropertyName("receivedAt")] string ReceivedAt,
     [property: JsonPropertyName("committedAt")] string? CommittedAt,
     [property: JsonPropertyName("jobId")] int? JobId);
@@ -116,6 +120,7 @@ public sealed record ImportPreviewDto(
     [property: JsonPropertyName("checks")] IReadOnlyList<ImportCheckDto> Checks,
     [property: JsonPropertyName("roundingAdjustments")] IReadOnlyList<RoundingAdjustmentDto> RoundingAdjustments,
     [property: JsonPropertyName("overlapsClosedMonth")] string? OverlapsClosedMonth,
+    [property: JsonPropertyName("mismatchWarnings")] IReadOnlyList<string> MismatchWarnings,
     [property: JsonPropertyName("committed")] bool Committed,
     [property: JsonPropertyName("sections")] IReadOnlyList<ImportPreviewSectionDto> Sections);
 
@@ -183,6 +188,38 @@ public static class DocumentEndpoints
                 return ApiMessages.ValidationProblem("Choose at least one statement file to upload.");
             }
 
+            string? selectedDocType = null;
+            if (form.TryGetValue("docType", out var docTypeValues))
+            {
+                var rawDocType = docTypeValues.ToString().Trim();
+                if (!string.IsNullOrEmpty(rawDocType)
+                    && !string.Equals(rawDocType, "auto", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (!DocTypes.All.Contains(rawDocType) || rawDocType == DocTypes.Unknown)
+                    {
+                        return ApiMessages.ValidationProblem("Please select a valid document type or Auto-detect.");
+                    }
+
+                    selectedDocType = rawDocType;
+                }
+            }
+
+            int? selectedAccountId = null;
+            if (form.TryGetValue("accountId", out var accountValues))
+            {
+                var rawAccountId = accountValues.ToString().Trim();
+                if (!string.IsNullOrEmpty(rawAccountId)
+                    && !string.Equals(rawAccountId, "auto", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (!int.TryParse(rawAccountId, out var parsedAccountId) || parsedAccountId <= 0)
+                    {
+                        return ApiMessages.ValidationProblem("Please select a valid account or Auto-detect.");
+                    }
+
+                    selectedAccountId = parsedAccountId;
+                }
+            }
+
             long totalSize = 0;
             var payloads = new List<UploadedFilePayload>(files.Count);
             foreach (var formFile in files)
@@ -198,9 +235,111 @@ public static class DocumentEndpoints
                 payloads.Add(new UploadedFilePayload(formFile.FileName, ms.ToArray()));
             }
 
-            var results = await importService.UploadDocumentsAsync(payloads, cancellationToken)
-                .ConfigureAwait(false);
-            return Results.Accepted(value: results);
+            try
+            {
+                var results = await importService.UploadDocumentsAsync(
+                    payloads,
+                    selectedDocType,
+                    selectedAccountId,
+                    cancellationToken).ConfigureAwait(false);
+                return Results.Accepted(value: results);
+            }
+            catch (DocumentImportProblemException ex)
+            {
+                return ToProblemResult(ex);
+            }
+        });
+
+        endpoints.MapPost("/api/documents/{documentId:int}/retry", async (
+            int documentId,
+            HttpContext context,
+            DocumentImportService importService,
+            CancellationToken cancellationToken) =>
+        {
+            var hasDocType = false;
+            string? docTypeOverride = null;
+            var hasAccountId = false;
+            int? accountIdOverride = null;
+
+            if (context.Request.ContentLength is > 0 || context.Request.ContentType is not null)
+            {
+                try
+                {
+                    using var json = await JsonDocument.ParseAsync(context.Request.Body, cancellationToken: cancellationToken)
+                        .ConfigureAwait(false);
+
+                    if (json.RootElement.ValueKind != JsonValueKind.Object)
+                    {
+                        return ApiMessages.ValidationProblem(ApiMessages.InvalidRequestFormat);
+                    }
+
+                    if (json.RootElement.TryGetProperty("docType", out var dtEl))
+                    {
+                        hasDocType = true;
+                        if (dtEl.ValueKind == JsonValueKind.Null)
+                        {
+                            docTypeOverride = null;
+                        }
+                        else if (dtEl.ValueKind == JsonValueKind.String)
+                        {
+                            var rawDt = dtEl.GetString()?.Trim();
+                            if (string.IsNullOrEmpty(rawDt) || string.Equals(rawDt, "auto", StringComparison.OrdinalIgnoreCase))
+                            {
+                                docTypeOverride = null;
+                            }
+                            else if (!DocTypes.All.Contains(rawDt) || rawDt == DocTypes.Unknown)
+                            {
+                                return ApiMessages.ValidationProblem("Please select a valid document type or Auto-detect.");
+                            }
+                            else
+                            {
+                                docTypeOverride = rawDt;
+                            }
+                        }
+                        else
+                        {
+                            return ApiMessages.ValidationProblem("Document type must be a valid type or null.");
+                        }
+                    }
+
+                    if (json.RootElement.TryGetProperty("accountId", out var accEl))
+                    {
+                        hasAccountId = true;
+                        if (accEl.ValueKind == JsonValueKind.Null)
+                        {
+                            accountIdOverride = null;
+                        }
+                        else if (accEl.ValueKind == JsonValueKind.Number && accEl.TryGetInt32(out var aid) && aid > 0)
+                        {
+                            accountIdOverride = aid;
+                        }
+                        else
+                        {
+                            return ApiMessages.ValidationProblem("Selected account must be a valid account or null.");
+                        }
+                    }
+                }
+                catch (JsonException)
+                {
+                    return ApiMessages.ValidationProblem(ApiMessages.InvalidRequestFormat);
+                }
+            }
+
+            try
+            {
+                var jobRef = await importService.RetryDocumentAsync(
+                    documentId,
+                    hasDocType,
+                    docTypeOverride,
+                    hasAccountId,
+                    accountIdOverride,
+                    cancellationToken).ConfigureAwait(false);
+                return Results.Accepted($"/api/jobs/{jobRef.JobId}", jobRef);
+            }
+            catch (DocumentImportProblemException ex)
+            {
+                return ToProblemResult(ex);
+            }
         });
 
         endpoints.MapGet("/api/documents/{documentId:int}", async (

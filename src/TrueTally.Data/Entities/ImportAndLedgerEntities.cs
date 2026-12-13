@@ -5,7 +5,10 @@ public sealed class SourceDocumentEntity
     public int Id { get; set; }
     public byte[] Sha256 { get; set; } = [];
     public string DocType { get; set; } = string.Empty;
+    public string? SelectedDocType { get; set; }
+    public string? DetectedDocType { get; set; }
     public int? AccountId { get; set; }
+    public int? SelectedAccountId { get; set; }
     public string OriginalFilename { get; set; } = string.Empty;
     public int SizeBytes { get; set; }
     public short? PageCount { get; set; }

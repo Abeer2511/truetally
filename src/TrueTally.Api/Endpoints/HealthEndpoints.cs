@@ -31,6 +31,7 @@ public static class HealthEndpoints
             TrueTallyDbContext db,
             SchemaGuardService schemaGuard,
             DataKeyStore dataKeyStore,
+            OpenAiKeyStore openAiKeyStore,
             IConfiguration configuration,
             TimeProvider timeProvider,
             CancellationToken cancellationToken) =>
@@ -260,6 +261,11 @@ public static class HealthEndpoints
 
             var dataKeyComponent = CheckDataKeyHealth(dataKeyStore);
             var diskSpaceComponent = CheckDiskSpaceHealth(TrueTallyPaths.ResolveDataDirectory(configuration));
+            var openAiKeyComponent = await CheckOpenAiKeyHealthAsync(
+                db,
+                openAiKeyStore,
+                schemaStatus.DatabaseReachable && !schemaStatus.IsBehind,
+                cancellationToken).ConfigureAwait(false);
 
             HealthComponentDto[] components =
             [
@@ -270,6 +276,7 @@ public static class HealthEndpoints
                 dataKeyComponent,
                 diskSpaceComponent,
                 restoreTestComponent,
+                openAiKeyComponent,
             ];
 
             var appVersion = typeof(HealthEndpoints).Assembly.GetName().Version?.ToString() ?? "0.1.0";
@@ -332,5 +339,82 @@ public static class HealthEndpoints
         {
             return new HealthComponentDto("disk_space", "warn", "Disk space check failed.", "Check volume availability.");
         }
+    }
+
+    private static async Task<HealthComponentDto> CheckOpenAiKeyHealthAsync(
+        TrueTallyDbContext db,
+        OpenAiKeyStore openAiKeyStore,
+        bool canQueryDatabase,
+        CancellationToken cancellationToken)
+    {
+        if (!openAiKeyStore.CanReadKey())
+        {
+            return openAiKeyStore.Exists
+                ? new HealthComponentDto(
+                    "openai_key",
+                    "warn",
+                    "OpenAI API key file exists but could not be read.",
+                    "Re-save the key with --task set-openai-key under the service account.")
+                : new HealthComponentDto(
+                    "openai_key",
+                    "warn",
+                    "OpenAI API key is not configured.",
+                    "Run --task set-openai-key under the service account to enable card/payslip extraction.");
+        }
+
+        if (!canQueryDatabase)
+        {
+            return new HealthComponentDto(
+                "openai_key",
+                "ok",
+                "OpenAI API key is set.",
+                null);
+        }
+
+        var latestCall = await db.LlmCalls
+            .AsNoTracking()
+            .OrderByDescending(static c => c.At)
+            .ThenByDescending(static c => c.Id)
+            .Select(static c => new { c.Outcome })
+            .FirstOrDefaultAsync(cancellationToken)
+            .ConfigureAwait(false);
+
+        if (latestCall is null)
+        {
+            return new HealthComponentDto(
+                "openai_key",
+                "ok",
+                "OpenAI API key is set (no AI calls made yet).",
+                null);
+        }
+
+        return latestCall.Outcome switch
+        {
+            LlmCallOutcomes.Ok => new HealthComponentDto(
+                "openai_key",
+                "ok",
+                "OpenAI API key is set; last AI call succeeded.",
+                null),
+            LlmCallOutcomes.HttpError => new HealthComponentDto(
+                "openai_key",
+                "warn",
+                "OpenAI API key is set, but the last AI call failed.",
+                "Check your OpenAI API key, billing balance, and model name in Settings, then retry the failed document."),
+            LlmCallOutcomes.InvalidJson => new HealthComponentDto(
+                "openai_key",
+                "ok",
+                "OpenAI API key is set (last call returned invalid structured output).",
+                null),
+            LlmCallOutcomes.RefusedSize => new HealthComponentDto(
+                "openai_key",
+                "ok",
+                "OpenAI API key is set (last call was skipped due to the document token limit).",
+                null),
+            _ => new HealthComponentDto(
+                "openai_key",
+                "ok",
+                "OpenAI API key is set.",
+                null),
+        };
     }
 }
