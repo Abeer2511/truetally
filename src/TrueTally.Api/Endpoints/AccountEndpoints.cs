@@ -4,6 +4,7 @@ using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 using Microsoft.EntityFrameworkCore;
 using TrueTally.Api.Http;
+using TrueTally.Api.Ledger;
 using TrueTally.Core;
 using TrueTally.Data;
 using TrueTally.Data.Entities;
@@ -30,7 +31,8 @@ public sealed record AccountDto(
     [property: JsonPropertyName("isSpendingAccount")] bool IsSpendingAccount,
     [property: JsonPropertyName("statementDueDay")] int? StatementDueDay,
     [property: JsonPropertyName("coveredTo")] string? CoveredTo,
-    [property: JsonPropertyName("archived")] bool Archived);
+    [property: JsonPropertyName("archived")] bool Archived,
+    [property: JsonPropertyName("canDelete")] bool CanDelete);
 
 public static partial class AccountEndpoints
 {
@@ -359,21 +361,162 @@ public static partial class AccountEndpoints
 
                 var hasArchived = root.TryGetProperty("archived", out var archivedEl);
                 var hasOpeningBalance = root.TryGetProperty("openingBalance", out var openingEl);
-                if (hasArchived && hasOpeningBalance)
+                var hasOpeningDate = root.TryGetProperty("openingDate", out var openingDateEl);
+                var hasKind = root.TryGetProperty("kind", out var kindEl);
+                var hasInstitution = root.TryGetProperty("institution", out var institutionEl);
+                var hasCurrency = root.TryGetProperty("currency", out var currencyEl);
+                if (hasArchived && (hasOpeningBalance || hasOpeningDate || hasKind || hasInstitution || hasCurrency))
                 {
-                    return ApiMessages.ValidationProblem("Change the opening balance and archive in two separate steps.");
+                    return ApiMessages.ValidationProblem("Archive changes must be saved separately from opening or setup changes.");
                 }
 
+                var usedAccountIds = await GetUsedAccountIdsAsync(db, [account.Id], context.RequestAborted).ConfigureAwait(false);
+                var hasActivity = usedAccountIds.Contains(account.Id);
+
                 var now = timeProvider.GetUtcNow();
+                var oldKind = account.Kind;
+                var oldName = account.Name;
+                var oldInstitution = account.Institution;
+                var oldMasked = account.MaskedIdentifier;
+                var oldCurrency = account.Currency;
+                var oldOpeningDate = account.OpeningDate;
                 var oldOpening = account.OpeningBalance;
                 var oldMaturityDate = account.MaturityDate;
                 var maturityChanged = false;
                 var oldRate = account.AnnualRatePercent;
                 var oldPrincipalOrInstalment = account.PrincipalOrInstalment;
                 var oldMaturityAmount = account.MaturityAmount;
+                var oldStatementDueDay = account.StatementDueDay;
                 var termsChanged = false;
+                var setupChanged = false;
                 var wasArchived = account.ArchivedAt is not null;
                 var archiveChanged = false;
+
+                if (hasKind)
+                {
+                    if (kindEl.ValueKind != JsonValueKind.String
+                        || kindEl.GetString() is not { } newKind
+                        || !AccountKinds.All.Contains(newKind)
+                        || newKind == AccountKinds.Clearing)
+                    {
+                        return ApiMessages.ValidationProblem("Please select a valid account type.");
+                    }
+
+                    if (!string.Equals(newKind, account.Kind, StringComparison.Ordinal))
+                    {
+                        if (hasActivity)
+                        {
+                            return TrueTallyProblem.Result(
+                                StatusCodes.Status409Conflict,
+                                "account_in_use",
+                                "Account is already in use",
+                                "Account type cannot be changed once imported statements or transactions exist.");
+                        }
+
+                        account.Kind = newKind;
+                        account.IsSpendingAccount = newKind is AccountKinds.Savings or AccountKinds.CreditCard;
+                        setupChanged = true;
+                    }
+                }
+
+                if (hasInstitution)
+                {
+                    if (institutionEl.ValueKind != JsonValueKind.String
+                        || institutionEl.GetString() is not { } newInstitution
+                        || !Institutions.All.Contains(newInstitution))
+                    {
+                        return ApiMessages.ValidationProblem("Please select a valid bank or institution.");
+                    }
+
+                    if (!string.Equals(newInstitution, account.Institution, StringComparison.Ordinal))
+                    {
+                        if (hasActivity)
+                        {
+                            return TrueTallyProblem.Result(
+                                StatusCodes.Status409Conflict,
+                                "account_in_use",
+                                "Account is already in use",
+                                "Bank or institution cannot be changed once imported statements or transactions exist.");
+                        }
+
+                        account.Institution = newInstitution;
+                        setupChanged = true;
+                    }
+                }
+
+                if (hasCurrency)
+                {
+                    if (currencyEl.ValueKind != JsonValueKind.String
+                        || currencyEl.GetString() is not { } newCurrency
+                        || !CurrencyRegex().IsMatch(newCurrency))
+                    {
+                        return ApiMessages.ValidationProblem("Currency must be a 3-letter currency code (such as INR or USD).");
+                    }
+
+                    if (!string.Equals(newCurrency, account.Currency, StringComparison.Ordinal))
+                    {
+                        if (hasActivity)
+                        {
+                            return TrueTallyProblem.Result(
+                                StatusCodes.Status409Conflict,
+                                "account_in_use",
+                                "Account is already in use",
+                                "Currency cannot be changed once imported statements or transactions exist.");
+                        }
+
+                        account.Currency = newCurrency;
+                        setupChanged = true;
+                    }
+                }
+
+                if (hasOpeningDate)
+                {
+                    if (openingDateEl.ValueKind != JsonValueKind.String
+                        || !DateOnly.TryParseExact(openingDateEl.GetString(), "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var newOpeningDate))
+                    {
+                        return ApiMessages.ValidationProblem("Opening date must be a valid date (YYYY-MM-DD).");
+                    }
+
+                    if (newOpeningDate != oldOpeningDate)
+                    {
+                        if (hasActivity)
+                        {
+                            var earliestActivity = await FindEarliestAccountActivityDateAsync(db, account.Id, context.RequestAborted)
+                                .ConfigureAwait(false);
+                            if (earliestActivity is { } earliest && newOpeningDate > earliest)
+                            {
+                                return TrueTallyProblem.Result(
+                                    StatusCodes.Status409Conflict,
+                                    "opening_date_after_activity",
+                                    "Opening date conflicts with existing activity",
+                                    $"Opening date cannot be moved after the earliest statement or transaction date ({earliest:yyyy-MM-dd}).");
+                            }
+                        }
+
+                        var rangeStart = newOpeningDate < oldOpeningDate ? newOpeningDate : oldOpeningDate;
+                        var rangeEnd = newOpeningDate > oldOpeningDate ? newOpeningDate : oldOpeningDate;
+                        var touchedMonths = MonthCoverageService.EnumerateMonths(rangeStart, rangeEnd).ToList();
+                        var closedMonth = await db.MonthCloses
+                            .AsNoTracking()
+                            .Where(m => touchedMonths.Contains(m.YearMonth) && m.State == MonthCloseStates.Closed)
+                            .OrderBy(static m => m.YearMonth)
+                            .Select(static m => m.YearMonth)
+                            .FirstOrDefaultAsync(context.RequestAborted)
+                            .ConfigureAwait(false);
+
+                        if (closedMonth is not null)
+                        {
+                            return TrueTallyProblem.Result(
+                                StatusCodes.Status409Conflict,
+                                "conflict",
+                                "Month is closed",
+                                $"Reopen closed month {closedMonth} before moving this account's opening date across it.");
+                        }
+
+                        account.OpeningDate = newOpeningDate;
+                        setupChanged = true;
+                    }
+                }
 
                 if (root.TryGetProperty("name", out var nameEl))
                 {
@@ -397,54 +540,108 @@ public static partial class AccountEndpoints
                         }
 
                         account.Name = newName;
+                        setupChanged = true;
                     }
                 }
 
                 if (root.TryGetProperty("maskedIdentifier", out var maskedEl))
                 {
-                    if (maskedEl.ValueKind != JsonValueKind.String
-                        || maskedEl.GetString() is not { } maskedVal
-                        || !MaskedDigitsRegex().IsMatch(maskedVal))
+                    string? nextMasked;
+                    if (maskedEl.ValueKind == JsonValueKind.Null)
+                    {
+                        nextMasked = null;
+                    }
+                    else if (maskedEl.ValueKind == JsonValueKind.String)
+                    {
+                        var rawMasked = maskedEl.GetString()?.Trim() ?? string.Empty;
+                        if (rawMasked.Length == 0)
+                        {
+                            nextMasked = null;
+                        }
+                        else if (MaskedDigitsRegex().IsMatch(rawMasked))
+                        {
+                            nextMasked = rawMasked;
+                        }
+                        else
+                        {
+                            return ApiMessages.ValidationProblem("Last 4 digits must be exactly 4 numbers (or left blank).");
+                        }
+                    }
+                    else
                     {
                         return ApiMessages.ValidationProblem("Last 4 digits must be exactly 4 numbers (or left blank).");
                     }
 
-                    account.MaskedIdentifier = maskedVal;
+                    if (!string.Equals(nextMasked, account.MaskedIdentifier, StringComparison.Ordinal))
+                    {
+                        account.MaskedIdentifier = nextMasked;
+                        setupChanged = true;
+                    }
                 }
 
-                if (root.TryGetProperty("maturityDate", out var maturityEl))
+                var isDepositAfterKind = account.Kind is AccountKinds.Fd or AccountKinds.Rd;
+                var hasMaturityProp = root.TryGetProperty("maturityDate", out var maturityEl);
+                if (hasMaturityProp)
                 {
-                    if (account.Kind is not (AccountKinds.Fd or AccountKinds.Rd))
+                    if (!isDepositAfterKind)
                     {
-                        return ApiMessages.ValidationProblem("Maturity date can only be set for FD and RD accounts.");
+                        if (maturityEl.ValueKind != JsonValueKind.Null)
+                        {
+                            return ApiMessages.ValidationProblem("Maturity date can only be set for FD and RD accounts.");
+                        }
+
+                        if (account.MaturityDate is not null)
+                        {
+                            account.MaturityDate = null;
+                            maturityChanged = true;
+                        }
+                    }
+                    else
+                    {
+                        if (maturityEl.ValueKind == JsonValueKind.Null)
+                        {
+                            return ApiMessages.ValidationProblem("Maturity date cannot be cleared.");
+                        }
+
+                        if (maturityEl.ValueKind != JsonValueKind.String
+                            || !DateOnly.TryParseExact(maturityEl.GetString(), "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var newMaturity))
+                        {
+                            return ApiMessages.ValidationProblem("Maturity date must be a valid date (YYYY-MM-DD).");
+                        }
+
+                        if (newMaturity <= account.OpeningDate)
+                        {
+                            return ApiMessages.ValidationProblem("Maturity date must be after the opening date.");
+                        }
+
+                        if (newMaturity != account.MaturityDate)
+                        {
+                            maturityChanged = true;
+                            account.MaturityDate = newMaturity;
+                        }
+                    }
+                }
+                else if (isDepositAfterKind)
+                {
+                    if (account.MaturityDate is null)
+                    {
+                        return ApiMessages.ValidationProblem("Maturity date is required for FD and RD accounts.");
                     }
 
-                    if (maturityEl.ValueKind == JsonValueKind.Null)
-                    {
-                        return ApiMessages.ValidationProblem("Maturity date cannot be cleared.");
-                    }
-
-                    if (maturityEl.ValueKind != JsonValueKind.String
-                        || !DateOnly.TryParseExact(maturityEl.GetString(), "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var newMaturity))
-                    {
-                        return ApiMessages.ValidationProblem("Maturity date must be a valid date (YYYY-MM-DD).");
-                    }
-
-                    if (newMaturity <= account.OpeningDate)
+                    if (account.MaturityDate <= account.OpeningDate)
                     {
                         return ApiMessages.ValidationProblem("Maturity date must be after the opening date.");
                     }
-
-                    if (newMaturity != account.MaturityDate)
-                    {
-                        maturityChanged = true;
-                        account.MaturityDate = newMaturity;
-                    }
+                }
+                else if (account.MaturityDate is not null)
+                {
+                    account.MaturityDate = null;
+                    maturityChanged = true;
                 }
 
                 if (!TryParseOptionalDepositTerms(
                     root,
-                    isDeposit: account.Kind is AccountKinds.Fd or AccountKinds.Rd,
+                    isDeposit: isDepositAfterKind,
                     out var parsedRate,
                     out var hasRate,
                     out var parsedPrincipalOrInstalment,
@@ -461,10 +658,20 @@ public static partial class AccountEndpoints
                     account.AnnualRatePercent = parsedRate;
                     termsChanged = true;
                 }
+                else if (!isDepositAfterKind && account.AnnualRatePercent is not null)
+                {
+                    account.AnnualRatePercent = null;
+                    termsChanged = true;
+                }
 
                 if (hasPrincipalOrInstalment && parsedPrincipalOrInstalment != account.PrincipalOrInstalment)
                 {
                     account.PrincipalOrInstalment = parsedPrincipalOrInstalment;
+                    termsChanged = true;
+                }
+                else if (!isDepositAfterKind && account.PrincipalOrInstalment is not null)
+                {
+                    account.PrincipalOrInstalment = null;
                     termsChanged = true;
                 }
 
@@ -473,12 +680,18 @@ public static partial class AccountEndpoints
                     account.MaturityAmount = parsedMaturityAmount;
                     termsChanged = true;
                 }
+                else if (!isDepositAfterKind && account.MaturityAmount is not null)
+                {
+                    account.MaturityAmount = null;
+                    termsChanged = true;
+                }
 
                 if (root.TryGetProperty("statementDueDay", out var dueEl))
                 {
+                    byte? nextDue;
                     if (dueEl.ValueKind == JsonValueKind.Null)
                     {
-                        account.StatementDueDay = null;
+                        nextDue = null;
                     }
                     else if (account.Kind != AccountKinds.CreditCard
                         || dueEl.ValueKind != JsonValueKind.Number
@@ -489,8 +702,19 @@ public static partial class AccountEndpoints
                     }
                     else
                     {
-                        account.StatementDueDay = (byte)dueInt;
+                        nextDue = (byte)dueInt;
                     }
+
+                    if (nextDue != account.StatementDueDay)
+                    {
+                        account.StatementDueDay = nextDue;
+                        setupChanged = true;
+                    }
+                }
+                else if (account.Kind != AccountKinds.CreditCard && account.StatementDueDay is not null)
+                {
+                    account.StatementDueDay = null;
+                    setupChanged = true;
                 }
 
                 if (hasArchived)
@@ -547,11 +771,33 @@ public static partial class AccountEndpoints
                     }
                 }
 
+                if (!string.Equals(account.Currency, "INR", StringComparison.Ordinal) && account.OpeningBalance != 0m)
+                {
+                    return ApiMessages.ValidationProblem("Foreign-currency accounts must start with a 0.00 opening balance.");
+                }
+
+                var openingDateChanged = account.OpeningDate != oldOpeningDate;
+
                 if (db.ChangeTracker.HasChanges() || (openingDelta is { } d && !d.IsZero))
                 {
                     account.UpdatedAt = now;
 
                     await using var tx = await db.Database.BeginTransactionAsync(context.RequestAborted).ConfigureAwait(false);
+
+                    if (openingDateChanged)
+                    {
+                        var existingOpeningEntries = await db.Entries
+                            .Where(e => e.Kind == EntryKinds.OpeningBalance
+                                && db.Postings.Any(p => p.EntryId == e.Id && p.AccountId == account.Id))
+                            .ToListAsync(context.RequestAborted)
+                            .ConfigureAwait(false);
+
+                        foreach (var openingEntry in existingOpeningEntries)
+                        {
+                            openingEntry.EntryDate = account.OpeningDate;
+                            openingEntry.UpdatedAt = now;
+                        }
+                    }
 
                     if (openingDelta is { } delta && !delta.IsZero)
                     {
@@ -579,6 +825,45 @@ public static partial class AccountEndpoints
                             "Event {EventCode} account {AccountId}",
                             LogEvents.AccountOpeningAdjusted,
                             account.Id);
+                    }
+
+                    if (setupChanged)
+                    {
+                        db.AuditLog.Add(new AuditLogEntity
+                        {
+                            At = now,
+                            Actor = AuditActors.Owner,
+                            Action = "account.updated",
+                            SubjectTable = "accounts",
+                            SubjectId = account.Id.ToString(CultureInfo.InvariantCulture),
+                            BeforeJson = JsonSerializer.Serialize(new
+                            {
+                                kind = oldKind,
+                                name = oldName,
+                                institution = oldInstitution,
+                                maskedIdentifier = oldMasked,
+                                currency = oldCurrency,
+                                openingDate = oldOpeningDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+                                statementDueDay = oldStatementDueDay,
+                            }),
+                            AfterJson = JsonSerializer.Serialize(new
+                            {
+                                kind = account.Kind,
+                                name = account.Name,
+                                institution = account.Institution,
+                                maskedIdentifier = account.MaskedIdentifier,
+                                currency = account.Currency,
+                                openingDate = account.OpeningDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+                                statementDueDay = account.StatementDueDay,
+                            }),
+                            CreatedAt = now,
+                        });
+
+                        logger.Information(
+                            "Event {EventCode} account {AccountId} kind {AccountKind}",
+                            LogEvents.AccountUpdated,
+                            account.Id,
+                            account.Kind);
                     }
 
                     if (maturityChanged)
@@ -654,7 +939,303 @@ public static partial class AccountEndpoints
             }
         });
 
+        endpoints.MapDelete("/api/accounts/{accountId:int}", async (
+            int accountId,
+            TrueTallyDbContext db,
+            Serilog.ILogger logger,
+            TimeProvider timeProvider,
+            CancellationToken cancellationToken) =>
+        {
+            var account = await db.Accounts
+                .FirstOrDefaultAsync(a => a.Id == accountId, cancellationToken)
+                .ConfigureAwait(false);
+
+            if (account is null)
+            {
+                return TrueTallyProblem.Result(StatusCodes.Status404NotFound, "not_found", "Account not found");
+            }
+
+            if (account.Kind == AccountKinds.Clearing)
+            {
+                return TrueTallyProblem.Result(
+                    StatusCodes.Status400BadRequest,
+                    "validation_failed",
+                    "Validation failed",
+                    "System clearing accounts cannot be deleted.");
+            }
+
+            var usedIds = await GetUsedAccountIdsAsync(db, [account.Id], cancellationToken).ConfigureAwait(false);
+            if (usedIds.Contains(account.Id))
+            {
+                return TrueTallyProblem.Result(
+                    StatusCodes.Status409Conflict,
+                    "account_in_use",
+                    "Account is already in use",
+                    "This account already has imported statements, transactions, rules, or portfolio records. Empty its balance to ₹0.00 and archive it instead.");
+            }
+
+            var now = timeProvider.GetUtcNow();
+            await using var tx = await db.Database.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
+
+            await AccountLedgerOperations.DeleteUnusedOpeningBalanceEntriesAsync(db, account.Id, cancellationToken)
+                .ConfigureAwait(false);
+
+            var linkedDocs = await db.SourceDocuments
+                .Where(d => d.AccountId == account.Id || d.SelectedAccountId == account.Id)
+                .ToListAsync(cancellationToken)
+                .ConfigureAwait(false);
+            foreach (var docRef in linkedDocs)
+            {
+                if (docRef.AccountId == account.Id)
+                {
+                    docRef.AccountId = null;
+                }
+
+                if (docRef.SelectedAccountId == account.Id)
+                {
+                    docRef.SelectedAccountId = null;
+                }
+            }
+
+            var linkedSections = await db.StagedStatementSections
+                .Where(s => s.MatchedAccountId == account.Id)
+                .ToListAsync(cancellationToken)
+                .ConfigureAwait(false);
+            foreach (var secRef in linkedSections)
+            {
+                secRef.MatchedAccountId = null;
+            }
+
+            db.Accounts.Remove(account);
+            db.AuditLog.Add(new AuditLogEntity
+            {
+                At = now,
+                Actor = AuditActors.Owner,
+                Action = "account.deleted",
+                SubjectTable = "accounts",
+                SubjectId = account.Id.ToString(CultureInfo.InvariantCulture),
+                BeforeJson = JsonSerializer.Serialize(new
+                {
+                    account.Id,
+                    account.Kind,
+                    account.Institution,
+                    account.Currency,
+                    account.OpeningBalance,
+                }),
+                CreatedAt = now,
+            });
+
+            await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+            await tx.CommitAsync(cancellationToken).ConfigureAwait(false);
+
+            logger.Information(
+                "Event {EventCode} account {AccountId} kind {AccountKind}",
+                LogEvents.AccountDeleted,
+                account.Id,
+                account.Kind);
+
+            return Results.NoContent();
+        });
+
         return endpoints;
+    }
+
+    private static async Task<HashSet<int>> GetUsedAccountIdsAsync(
+        TrueTallyDbContext db,
+        IReadOnlyList<int> accountIds,
+        CancellationToken cancellationToken)
+    {
+        var used = new HashSet<int>();
+        if (accountIds.Count == 0)
+        {
+            return used;
+        }
+
+        void AddRange(IEnumerable<int> ids)
+        {
+            foreach (var id in ids)
+            {
+                used.Add(id);
+            }
+        }
+
+        AddRange(await (
+            from p in db.Postings.AsNoTracking()
+            join e in db.Entries.AsNoTracking() on p.EntryId equals e.Id
+            where p.AccountId != null
+                && accountIds.Contains(p.AccountId.Value)
+                && e.Kind != EntryKinds.OpeningBalance
+            select p.AccountId!.Value)
+            .Distinct()
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false));
+
+        AddRange(await db.StatementLines
+            .AsNoTracking()
+            .Where(l => accountIds.Contains(l.AccountId))
+            .Select(static l => l.AccountId)
+            .Distinct()
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false));
+
+        AddRange(await db.StatementPeriods
+            .AsNoTracking()
+            .Where(sp => accountIds.Contains(sp.AccountId))
+            .Select(static sp => sp.AccountId)
+            .Distinct()
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false));
+
+        var activeDocs = await db.SourceDocuments
+            .AsNoTracking()
+            .Where(d => d.Status != DocumentStatuses.Undone
+                && d.Status != DocumentStatuses.Rejected
+                && ((d.AccountId != null && accountIds.Contains(d.AccountId.Value))
+                    || (d.SelectedAccountId != null && accountIds.Contains(d.SelectedAccountId.Value))))
+            .Select(static d => new { d.AccountId, d.SelectedAccountId })
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false);
+        foreach (var doc in activeDocs)
+        {
+            if (doc.AccountId is int docAcctId && accountIds.Contains(docAcctId))
+            {
+                used.Add(docAcctId);
+            }
+
+            if (doc.SelectedAccountId is int selAcctId && accountIds.Contains(selAcctId))
+            {
+                used.Add(selAcctId);
+            }
+        }
+
+        AddRange(await (
+            from s in db.StagedStatementSections.AsNoTracking()
+            join d in db.SourceDocuments.AsNoTracking() on s.DocumentId equals d.Id
+            where s.MatchedAccountId != null
+                && accountIds.Contains(s.MatchedAccountId.Value)
+                && d.Status != DocumentStatuses.Undone
+                && d.Status != DocumentStatuses.Rejected
+            select s.MatchedAccountId!.Value)
+            .Distinct()
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false));
+
+        AddRange(await db.LabelSplits
+            .AsNoTracking()
+            .Where(ls => ls.AccountId != null && accountIds.Contains(ls.AccountId.Value))
+            .Select(static ls => ls.AccountId!.Value)
+            .Distinct()
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false));
+
+        AddRange(await db.Counterparties
+            .AsNoTracking()
+            .Where(c => c.OwnAccountId != null && accountIds.Contains(c.OwnAccountId.Value))
+            .Select(static c => c.OwnAccountId!.Value)
+            .Distinct()
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false));
+
+        AddRange(await db.CounterpartyRules
+            .AsNoTracking()
+            .Where(r => r.AccountId != null && accountIds.Contains(r.AccountId.Value))
+            .Select(static r => r.AccountId!.Value)
+            .Distinct()
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false));
+
+        AddRange(await db.CoverageExemptions
+            .AsNoTracking()
+            .Where(ce => accountIds.Contains(ce.AccountId))
+            .Select(static ce => ce.AccountId)
+            .Distinct()
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false));
+
+        AddRange(await db.ValuationSnapshots
+            .AsNoTracking()
+            .Where(v => accountIds.Contains(v.AccountId))
+            .Select(static v => v.AccountId)
+            .Distinct()
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false));
+
+        AddRange(await db.FixedDeposits
+            .AsNoTracking()
+            .Where(fd => accountIds.Contains(fd.AccountId))
+            .Select(static fd => fd.AccountId)
+            .Distinct()
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false));
+
+        AddRange(await db.Loans
+            .AsNoTracking()
+            .Where(l => accountIds.Contains(l.AccountId))
+            .Select(static l => l.AccountId)
+            .Distinct()
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false));
+
+        var transferRefs = await db.TransferLinks
+            .AsNoTracking()
+            .Where(t => accountIds.Contains(t.FromAccountId)
+                || (t.ToAccountId != null && accountIds.Contains(t.ToAccountId.Value)))
+            .Select(static t => new { t.FromAccountId, t.ToAccountId })
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false);
+        foreach (var t in transferRefs)
+        {
+            if (accountIds.Contains(t.FromAccountId))
+            {
+                used.Add(t.FromAccountId);
+            }
+
+            if (t.ToAccountId is int toId && accountIds.Contains(toId))
+            {
+                used.Add(toId);
+            }
+        }
+
+        return used;
+    }
+
+    private static async Task<DateOnly?> FindEarliestAccountActivityDateAsync(
+        TrueTallyDbContext db,
+        int accountId,
+        CancellationToken cancellationToken)
+    {
+        var minLineDate = await db.StatementLines
+            .AsNoTracking()
+            .Where(l => l.AccountId == accountId)
+            .MinAsync(static l => (DateOnly?)l.PostingDate, cancellationToken)
+            .ConfigureAwait(false);
+
+        var minPeriodDate = await db.StatementPeriods
+            .AsNoTracking()
+            .Where(sp => sp.AccountId == accountId)
+            .MinAsync(static sp => (DateOnly?)sp.PeriodStart, cancellationToken)
+            .ConfigureAwait(false);
+
+        var minEntryDate = await (
+            from p in db.Postings.AsNoTracking()
+            join e in db.Entries.AsNoTracking() on p.EntryId equals e.Id
+            where p.AccountId == accountId && e.Kind != EntryKinds.OpeningBalance
+            select (DateOnly?)e.EntryDate)
+            .MinAsync(cancellationToken)
+            .ConfigureAwait(false);
+
+        DateOnly? earliest = minLineDate;
+        if (minPeriodDate is { } pDate && (earliest is null || pDate < earliest.Value))
+        {
+            earliest = pDate;
+        }
+
+        if (minEntryDate is { } eDate && (earliest is null || eDate < earliest.Value))
+        {
+            earliest = eDate;
+        }
+
+        return earliest;
     }
 
     private sealed record AccountBalanceAggregate(Money Balance, DateOnly? MaxEntryDate);
@@ -709,6 +1290,7 @@ public static partial class AccountEndpoints
 
         var ids = accounts.Select(static a => a.Id).ToList();
         var postingAggs = await ComputeAccountBalancesAsync(db, ids, cancellationToken).ConfigureAwait(false);
+        var usedAccountIds = await GetUsedAccountIdsAsync(db, ids, cancellationToken).ConfigureAwait(false);
 
         var coverageMap = await db.StatementPeriods
             .AsNoTracking()
@@ -760,7 +1342,8 @@ public static partial class AccountEndpoints
                 IsSpendingAccount: a.IsSpendingAccount,
                 StatementDueDay: a.StatementDueDay,
                 CoveredTo: coveredTo,
-                Archived: a.ArchivedAt is not null));
+                Archived: a.ArchivedAt is not null,
+                CanDelete: a.Kind != AccountKinds.Clearing && !usedAccountIds.Contains(a.Id)));
         }
 
         return result;

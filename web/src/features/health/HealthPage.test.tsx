@@ -501,4 +501,91 @@ describe("HealthPage", () => {
       "/settings",
     );
   });
+
+  it("renders all 8 system checks in a 2x4 icon grid and wraps recent backups in a fixed-height scroll container", async () => {
+    const components = [
+      "database",
+      "jobs",
+      "backups",
+      "external_drive",
+      "data_key",
+      "disk_space",
+      "restore_test",
+      "openai_key",
+    ].map((name) => ({
+      name,
+      status: "ok",
+      message: `${name} healthy.`,
+      fix: null,
+    }));
+
+    const backups = Array.from({ length: 15 }, (_, idx) => ({
+      id: idx + 1,
+      reason: "scheduled",
+      status: "done",
+      startedAt: `2026-12-0${(idx % 9) + 1}T06:00:00Z`,
+      finishedAt: `2026-12-0${(idx % 9) + 1}T06:00:05Z`,
+      sizeBytes: 2048 + idx * 128,
+      copiedToMirror: true,
+      copiedToExternal: false,
+      externalConfirmedAt: null,
+      restoreVerifiedAt: null,
+    }));
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = typeof input === "string" ? input : input instanceof Request ? input.url : String(input);
+        if (url.endsWith("/api/health")) {
+          return jsonResponse({
+            components,
+            lastImportAt: null,
+            lastBackupAt: "2026-12-09T06:00:00Z",
+            lastExternalCopyAt: null,
+            lastRestoreVerifiedAt: null,
+            failedJobs: 0,
+            appVersion: "0.1.0",
+          });
+        }
+        if (url.endsWith("/api/backups")) {
+          return jsonResponse(backups);
+        }
+        if (url.endsWith("/api/jobs") || url.includes("/api/llm/usage")) {
+          return jsonResponse(url.endsWith("/api/jobs") ? [] : {
+            month: "2026-12",
+            model: "gpt-4o-mini",
+            openAiKeyConfigured: true,
+            callCount: 0,
+            inputTokens: 0,
+            outputTokens: 0,
+            totalCostUsd: "0.000000",
+            softWarningUsd: "2.00",
+            softWarningTriggered: false,
+            lastCallOutcome: null,
+            lastCallAt: null,
+            recentCalls: [],
+          });
+        }
+        throw new Error(`Unexpected request: ${url}`);
+      }),
+    );
+
+    render(
+      <QueryClientProvider client={createAppQueryClient()}>
+        <MemoryRouter>
+          <HealthPage />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    const grid = await screen.findByRole("list", { name: "System checks grid" });
+    expect(grid.className).toContain("lg:grid-cols-4");
+    const cards = Array.from(grid.querySelectorAll("li"));
+    expect(cards.length).toBe(8);
+    expect(cards.every((card) => card.querySelectorAll("svg").length >= 2)).toBe(true);
+
+    const backupsScroll = screen.getByTestId("recent-backups-scroll");
+    expect(backupsScroll.className).toContain("overflow-auto");
+    expect(backupsScroll.style.height).toBe("calc(var(--sidebar-width) + var(--space-16))");
+  });
 });

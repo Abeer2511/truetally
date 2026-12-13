@@ -266,6 +266,30 @@ public sealed class OpenApiContractTests
                     });
                 },
             ],
+            ["deleteAccount"] =
+            [
+                async () =>
+                {
+                    await harness.UnlockAsync();
+                    using var tempResp = await harness.Client.PostAsJsonAsync("/api/accounts", new
+                    {
+                        kind = "cash",
+                        name = "Contract Temp Delete",
+                        institution = "self",
+                        openingDate = "2026-01-01",
+                        openingBalance = "250.00",
+                    });
+                    tempResp.EnsureSuccessStatusCode();
+                    using var tempDoc = JsonDocument.Parse(await tempResp.Content.ReadAsStringAsync());
+                    var tempId = tempDoc.RootElement.GetProperty("id").GetInt32();
+                    return await harness.Client.DeleteAsync($"/api/accounts/{tempId}");
+                },
+                async () =>
+                {
+                    await harness.UnlockAsync();
+                    return await harness.Client.DeleteAsync("/api/accounts/999999");
+                },
+            ],
             ["listCategories"] =
             [
                 async () =>

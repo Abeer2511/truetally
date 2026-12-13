@@ -488,6 +488,112 @@ public sealed class LedgerTriggerTests(LocalDbDatabaseFixture fixture)
         return (account.Id, doc.Id, line.Id);
     }
 
+    [Fact]
+    public async Task Unused_account_opening_cleanup_works_only_when_unused_and_inside_delete_trigger()
+    {
+        int unusedAccountId;
+        long unusedEntryId;
+        await using (var db = CreateDbContext())
+        {
+            var account = new AccountEntity
+            {
+                Kind = AccountKinds.Savings,
+                Name = "Trig-Unused-Cleanup",
+                Institution = Institutions.Sbi,
+                Currency = "INR",
+                OpeningDate = SampleDate,
+                OpeningBalance = 1500m,
+                IsSpendingAccount = true,
+            };
+            db.Accounts.Add(account);
+            await db.SaveChangesAsync();
+            unusedAccountId = account.Id;
+
+            await AccountLedgerOperations.PostOpeningBalanceEntryAsync(
+                db,
+                account,
+                Money.Parse("1500.00"),
+                "Opening balance",
+                SampleNow,
+                CancellationToken.None);
+
+            unusedEntryId = await db.Entries
+                .Where(e => e.Kind == EntryKinds.OpeningBalance
+                    && db.Postings.Any(p => p.EntryId == e.Id && p.AccountId == unusedAccountId))
+                .Select(static e => e.Id)
+                .SingleAsync();
+        }
+
+        // Direct deletion of posted opening postings fails even when cleanup session context is set.
+        await using (var db = CreateDbContext())
+        await using (var tx = await db.Database.BeginTransactionAsync())
+        {
+            await db.Database.ExecuteSqlInterpolatedAsync(
+                $"EXEC sys.sp_set_session_context @key = N'tt.cleanup_account_opening', @value = {unusedAccountId};");
+            var posting = await db.Postings.FirstAsync(p => p.EntryId == unusedEntryId);
+            db.Postings.Remove(posting);
+            await Should.ThrowAsync<DbUpdateException>(() => db.SaveChangesAsync());
+            await tx.RollbackAsync();
+        }
+
+        // Deleting an unused opening_balance entry without cleanup context fails.
+        await using (var db = CreateDbContext())
+        {
+            var entry = await db.Entries.SingleAsync(e => e.Id == unusedEntryId);
+            db.Entries.Remove(entry);
+            await Should.ThrowAsync<DbUpdateException>(() => db.SaveChangesAsync());
+        }
+
+        // Deleting an opening_balance entry for an account WITH statement lines fails even with cleanup context.
+        var (usedAccountId, _, _) = await SeedAccountAndLineAsync("usedopen");
+        long usedOpeningEntryId;
+        await using (var db = CreateDbContext())
+        {
+            var usedAccount = await db.Accounts.SingleAsync(a => a.Id == usedAccountId);
+            await AccountLedgerOperations.PostOpeningBalanceEntryAsync(
+                db,
+                usedAccount,
+                Money.Parse("500.00"),
+                "Opening balance",
+                SampleNow,
+                CancellationToken.None);
+
+            usedOpeningEntryId = await db.Entries
+                .Where(e => e.Kind == EntryKinds.OpeningBalance
+                    && db.Postings.Any(p => p.EntryId == e.Id && p.AccountId == usedAccountId))
+                .Select(static e => e.Id)
+                .SingleAsync();
+        }
+
+        await using (var db = CreateDbContext())
+        await using (var tx = await db.Database.BeginTransactionAsync())
+        {
+            await db.Database.ExecuteSqlInterpolatedAsync(
+                $"EXEC sys.sp_set_session_context @key = N'tt.cleanup_account_opening', @value = {usedAccountId};");
+            var entry = await db.Entries.SingleAsync(e => e.Id == usedOpeningEntryId);
+            db.Entries.Remove(entry);
+            await Should.ThrowAsync<DbUpdateException>(() => db.SaveChangesAsync());
+            await tx.RollbackAsync();
+        }
+
+        // Deleting unused account opening entries via AccountLedgerOperations succeeds atomically.
+        await using (var db = CreateDbContext())
+        await using (var tx = await db.Database.BeginTransactionAsync())
+        {
+            await AccountLedgerOperations.DeleteUnusedOpeningBalanceEntriesAsync(
+                db,
+                unusedAccountId,
+                CancellationToken.None);
+            await tx.CommitAsync();
+        }
+
+        await using (var db = CreateDbContext())
+        {
+            (await db.Entries.AnyAsync(e => e.Id == unusedEntryId)).ShouldBeFalse();
+            (await db.Postings.AnyAsync(p => p.EntryId == unusedEntryId)).ShouldBeFalse();
+        }
+    }
+
     private static EntryEntity NewUnpostedManualEntry(string description) => new()
     {
         EntryDate = SampleDate,

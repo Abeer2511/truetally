@@ -190,8 +190,12 @@ paths:
       tags: [accounts]
       operationId: updateAccount
       description: |
-        Changing the opening balance posts a correcting entry; it never edits the old one.
-        Archiving needs a balance of exactly 0.00 (409 account_balance_not_zero).
+        Edit account details. Before an account has statements, transactions, or portfolio links
+        (`canDelete: true`), kind, institution, currency, openingDate, and openingBalance can be
+        edited cleanly. Once activity exists, kind, institution, and currency are locked and
+        openingDate must stay on or before the earliest statement/transaction without crossing a
+        closed month. Changing openingBalance posts a correcting entry (D-055); it never edits old
+        postings. Archiving needs a balance of exactly 0.00 (409 account_balance_not_zero).
       requestBody:
         required: true
         content:
@@ -203,6 +207,20 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Account' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+    delete:
+      tags: [accounts]
+      operationId: deleteAccount
+      description: |
+        Permanently delete an unused account (no imported statements, non-opening ledger entries,
+        rules, or portfolio records). Any initial opening-balance entry on that unused account is
+        removed cleanly in the same transaction. Accounts with activity return 409 account_in_use.
+      responses:
+        '204':
+          description: Deleted
         '400': { $ref: '#/components/responses/Problem' }
         '401': { $ref: '#/components/responses/Problem' }
         '404': { $ref: '#/components/responses/Problem' }
@@ -1513,7 +1531,8 @@ components:
             Stable snake_case code. Known codes: locked, wrong_passphrase, too_many_attempts,
             validation_failed, not_found, conflict, password_protected, no_text_layer, unknown_layout,
             running_balance, opening_closing, account_not_matched, unbalanced_entry,
-            splits_do_not_sum, account_balance_not_zero, month_not_covered, already_committed, not_parsed, payload_too_large,
+            splits_do_not_sum, account_balance_not_zero, account_in_use, opening_date_after_activity,
+            month_not_covered, already_committed, not_parsed, payload_too_large,
             refused_size, llm_quota_exceeded, cas_parse_failed, extraction_review_required,
             schema_behind (503 on every path except /api/session* and /api/health*).
         check: { type: string }
@@ -1608,7 +1627,7 @@ components:
 
     Account:
       type: object
-      required: [id, kind, name, institution, maskedIdentifier, currency, openingDate, openingBalance, maturityDate, annualRatePercent, principalOrInstalment, maturityAmount, matured, readyToArchive, balance, balanceAsOf, isSpendingAccount, statementDueDay, coveredTo, archived]
+      required: [id, kind, name, institution, maskedIdentifier, currency, openingDate, openingBalance, maturityDate, annualRatePercent, principalOrInstalment, maturityAmount, matured, readyToArchive, balance, balanceAsOf, isSpendingAccount, statementDueDay, coveredTo, archived, canDelete]
       properties:
         id: { type: integer }
         kind: { $ref: '#/components/schemas/AccountKind' }
@@ -1640,6 +1659,9 @@ components:
         statementDueDay: { type: [integer, 'null'], minimum: 1, maximum: 31 }
         coveredTo: { type: [string, 'null'], format: date }
         archived: { type: boolean }
+        canDelete:
+          type: boolean
+          description: True when no imported statements, non-opening ledger entries, rules, or portfolio items use this account.
     AccountInput:
       type: object
       required: [kind, name, institution, openingDate, openingBalance]
@@ -1665,8 +1687,24 @@ components:
     AccountPatch:
       type: object
       properties:
+        kind:
+          $ref: '#/components/schemas/AccountKind'
+          description: Changeable only while canDelete is true (before statements/transactions exist); cannot become clearing.
         name: { type: string, minLength: 1, maxLength: 100 }
-        maskedIdentifier: { type: string, pattern: '^\d{4}$' }
+        institution:
+          $ref: '#/components/schemas/Institution'
+          description: Changeable only while canDelete is true (before statements/transactions exist).
+        maskedIdentifier:
+          type: [string, 'null']
+          pattern: '^(\d{4}|)$'
+          description: 4 digits, or empty string / null to clear.
+        currency:
+          $ref: '#/components/schemas/Currency'
+          description: Changeable only while canDelete is true (before statements/transactions exist).
+        openingDate:
+          type: string
+          format: date
+          description: Must stay on or before any existing statement/transaction date, before FD/RD maturityDate, and not cross a closed month.
         openingBalance: { $ref: '#/components/schemas/Money' }
         maturityDate:
           type: string

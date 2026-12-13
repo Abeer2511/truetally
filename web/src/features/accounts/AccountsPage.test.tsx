@@ -728,4 +728,177 @@ describe("AccountsPage create and edit", () => {
       openingBalance: "-9782.51",
     });
   });
+
+  it("edits opening start date and setup fields on unused accounts, deletes unused accounts, and locks used setup fields", async () => {
+    let deletedAccountId: number | null = null;
+    const patchedCalls: Array<{ id: number; body: Record<string, unknown> }> = [];
+    const accounts: Array<Record<string, unknown>> = [
+      {
+        id: 20,
+        kind: "savings",
+        name: "Wrong Mistake Account",
+        institution: "sbi",
+        maskedIdentifier: "1234",
+        currency: "INR",
+        openingDate: "2026-11-01",
+        openingBalance: "5000.00",
+        maturityDate: null,
+        annualRatePercent: null,
+        principalOrInstalment: null,
+        maturityAmount: null,
+        matured: false,
+        readyToArchive: false,
+        balance: "5000.00",
+        balanceAsOf: "2026-11-01",
+        isSpendingAccount: true,
+        statementDueDay: null,
+        coveredTo: null,
+        archived: false,
+        canDelete: true,
+      },
+      {
+        id: 21,
+        kind: "savings",
+        name: "Used Account",
+        institution: "axis",
+        maskedIdentifier: "5678",
+        currency: "INR",
+        openingDate: "2026-04-01",
+        openingBalance: "1000.00",
+        maturityDate: null,
+        annualRatePercent: null,
+        principalOrInstalment: null,
+        maturityAmount: null,
+        matured: false,
+        readyToArchive: false,
+        balance: "900.00",
+        balanceAsOf: "2026-10-05",
+        isSpendingAccount: true,
+        statementDueDay: null,
+        coveredTo: "2026-10-31",
+        archived: false,
+        canDelete: false,
+      },
+    ];
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = typeof input === "string" ? input : input instanceof Request ? input.url : String(input);
+        const method = (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase();
+
+        if (url.includes("/api/accounts") && method === "GET") {
+          return jsonResponse(accounts);
+        }
+
+        if (
+          (url.endsWith("/api/fixed-deposits")
+            || url.endsWith("/api/insurance-policies")
+            || url.endsWith("/api/loans")
+            || url.includes("/api/valuations"))
+          && method === "GET"
+        ) {
+          return jsonResponse([]);
+        }
+
+        if (url.includes("/api/accounts/") && method === "PATCH") {
+          const id = Number(url.split("/").pop());
+          const body = JSON.parse(
+            typeof init?.body === "string" ? init.body : await (input as Request).text(),
+          ) as Record<string, unknown>;
+          patchedCalls.push({ id, body });
+          const target = accounts.find((a) => a.id === id)!;
+          Object.assign(target, body, {
+            maskedIdentifier: body.maskedIdentifier === "" ? null : (body.maskedIdentifier ?? target.maskedIdentifier),
+          });
+          return jsonResponse(target);
+        }
+
+        if (url.endsWith("/api/accounts/20") && method === "DELETE") {
+          deletedAccountId = 20;
+          const idx = accounts.findIndex((a) => a.id === 20);
+          if (idx >= 0) {
+            accounts.splice(idx, 1);
+          }
+          return new Response(null, { status: 204 });
+        }
+
+        throw new Error(`Unexpected request: ${method} ${url}`);
+      }),
+    );
+
+    render(
+      <QueryClientProvider client={createAppQueryClient()}>
+        <LedgerFilterProvider>
+          <MemoryRouter>
+            <AccountsPage />
+          </MemoryRouter>
+        </LedgerFilterProvider>
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByText("Wrong Mistake Account")).toBeInTheDocument();
+    expect(screen.getByText("Used Account")).toBeInTheDocument();
+
+    // Used account: Kind/Institution/Currency are disabled, no Delete action, Opening date IS editable.
+    const usedRow = screen.getByText("Used Account").closest("tr")!;
+    fireEvent.click(within(usedRow).getByRole("button", { name: "Edit" }));
+    expect(screen.getByLabelText("Kind")).toBeDisabled();
+    expect(screen.getByLabelText("Institution")).toBeDisabled();
+    expect(screen.getByLabelText("Currency")).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "Delete account" })).not.toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Opening date"), { target: { value: "2026-03-15" } });
+    fireEvent.click(screen.getByRole("button", { name: "Update account" }));
+    await waitFor(() => {
+      expect(patchedCalls).toContainEqual(
+        expect.objectContaining({
+          id: 21,
+          body: expect.objectContaining({ openingDate: "2026-03-15" }),
+        }),
+      );
+    });
+
+    // Unused account: setup fields are editable, last 4 can be cleared, and Delete removes the account.
+    const unusedRow = screen.getByText("Wrong Mistake Account").closest("tr")!;
+    fireEvent.click(within(unusedRow).getByRole("button", { name: "Edit" }));
+    expect(screen.getByLabelText("Kind")).not.toBeDisabled();
+    fireEvent.change(screen.getByLabelText("Account name"), { target: { value: "Fixed Mistake Card" } });
+    fireEvent.change(screen.getByLabelText("Kind"), { target: { value: "credit_card" } });
+    fireEvent.change(screen.getByLabelText("Institution"), { target: { value: "sbi_card" } });
+    fireEvent.change(screen.getByLabelText("Last 4 digits"), { target: { value: "" } });
+    fireEvent.change(screen.getByLabelText("First statement starts on"), {
+      target: { value: "2026-10-06" },
+    });
+    fireEvent.change(screen.getByLabelText(/Amount owed before first statement/), {
+      target: { value: "1200.00" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Update account" }));
+
+    await waitFor(() => {
+      expect(patchedCalls).toContainEqual({
+        id: 20,
+        body: {
+          name: "Fixed Mistake Card",
+          kind: "credit_card",
+          institution: "sbi_card",
+          maskedIdentifier: "",
+          openingDate: "2026-10-05",
+          openingBalance: "-1200.00",
+          statementDueDay: null,
+        },
+      });
+    });
+
+    fireEvent.click(await screen.findByRole("button", { name: "Actions for Fixed Mistake Card" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Delete" }));
+    expect(screen.getByRole("dialog")).toHaveTextContent("Delete Fixed Mistake Card?");
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Delete account" }));
+
+    await waitFor(() => {
+      expect(deletedAccountId).toBe(20);
+    });
+    await waitFor(() => {
+      expect(screen.queryByText("Fixed Mistake Card")).not.toBeInTheDocument();
+    });
+  });
 });

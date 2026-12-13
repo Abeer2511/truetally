@@ -164,11 +164,20 @@ export interface paths {
         get: operations["getAccount"];
         put?: never;
         post?: never;
-        delete?: never;
+        /**
+         * @description Permanently delete an unused account (no imported statements, non-opening ledger entries,
+         *     rules, or portfolio records). Any initial opening-balance entry on that unused account is
+         *     removed cleanly in the same transaction. Accounts with activity return 409 account_in_use.
+         */
+        delete: operations["deleteAccount"];
         options?: never;
         head?: never;
         /**
-         * @description Changing the opening balance posts a correcting entry; it never edits the old one.
+         * @description Edit account details. Before an account has statements, transactions, or portfolio links
+         *     (`canDelete: true`), kind, institution, currency, openingDate, and openingBalance can be
+         *     edited cleanly (fixing opening setup mistakes removes unused opening-balance entries cleanly).
+         *     Once activity exists, changing openingBalance posts a correcting entry (D-055), and
+         *     openingDate must remain on or before the earliest activity without crossing a closed month.
          *     Archiving needs a balance of exactly 0.00 (409 account_balance_not_zero).
          */
         patch: operations["updateAccount"];
@@ -1073,7 +1082,8 @@ export interface components {
              * @description Stable snake_case code. Known codes: locked, wrong_passphrase, too_many_attempts,
              *     validation_failed, not_found, conflict, password_protected, no_text_layer, unknown_layout,
              *     running_balance, opening_closing, account_not_matched, unbalanced_entry,
-             *     splits_do_not_sum, account_balance_not_zero, month_not_covered, already_committed, not_parsed, payload_too_large,
+             *     splits_do_not_sum, account_balance_not_zero, account_in_use, opening_date_after_activity,
+             *     month_not_covered, already_committed, not_parsed, payload_too_large,
              *     refused_size, llm_quota_exceeded, cas_parse_failed, extraction_review_required,
              *     schema_behind (503 on every path except /api/session* and /api/health*).
              */
@@ -1188,6 +1198,8 @@ export interface components {
             /** Format: date */
             coveredTo: string | null;
             archived: boolean;
+            /** @description True when no imported statements, non-opening ledger entries, rules, or portfolio items use this account. */
+            canDelete: boolean;
         };
         AccountInput: {
             kind: components["schemas"]["AccountKind"];
@@ -1209,8 +1221,20 @@ export interface components {
             statementDueDay?: number;
         };
         AccountPatch: {
+            /** @description Changeable only while canDelete is true (before statements/transactions exist); cannot become clearing. */
+            kind?: components["schemas"]["AccountKind"];
             name?: string;
-            maskedIdentifier?: string;
+            /** @description Changeable only while canDelete is true (before statements/transactions exist). */
+            institution?: components["schemas"]["Institution"];
+            /** @description 4 digits, or empty string / null to clear. */
+            maskedIdentifier?: string | null;
+            /** @description Changeable only while canDelete is true (before statements/transactions exist). */
+            currency?: components["schemas"]["Currency"];
+            /**
+             * Format: date
+             * @description Must stay on or before any existing statement/transaction date, before FD/RD maturityDate, and not cross a closed month.
+             */
+            openingDate?: string;
             openingBalance?: components["schemas"]["Money"];
             /**
              * Format: date
@@ -2253,6 +2277,30 @@ export interface operations {
             };
             401: components["responses"]["Problem"];
             404: components["responses"]["Problem"];
+        };
+    };
+    deleteAccount: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                accountId: components["parameters"]["AccountId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
         };
     };
     updateAccount: {

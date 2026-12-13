@@ -6,6 +6,7 @@ import { Group } from "@visx/group";
 import { scaleBand, scaleLinear } from "@visx/scale";
 import { Bar } from "@visx/shape";
 import { Link } from "react-router";
+import { useLedgerFilters } from "@/app/LedgerFilterContext";
 import { useSelectedMonth } from "@/app/MonthContext";
 import { MonthYearPicker } from "@/app/MonthYearPicker";
 import {
@@ -14,7 +15,7 @@ import {
   fetchSpendingTrend,
   type SpendingTrendPoint,
 } from "@/api/client";
-import { formatDateOnly, formatYearMonthLabel, shiftYearMonth } from "@/lib/dates";
+import { formatDateOnly, formatYearMonthLabel, getYearMonthBounds, shiftYearMonth } from "@/lib/dates";
 import { toDisplayErrorMessage } from "@/lib/errors";
 import {
   formatInr,
@@ -55,7 +56,26 @@ function roundUpAxisCeilingPaise(maxPaise: bigint): bigint {
 
 export function SpendingPage() {
   const { selectedMonth, selectedMonths, setSelectedMonths } = useSelectedMonth();
+  const { openPeriodInReviewLines } = useLedgerFilters();
   const isMultiMonth = selectedMonths.length > 1;
+  const periodBounds = useMemo(() => getYearMonthBounds(selectedMonths), [selectedMonths]);
+  const reviewLinesHref = useMemo(() => {
+    if (!periodBounds) {
+      return "/review?tab=lines";
+    }
+    const params = new URLSearchParams({
+      tab: "lines",
+      from: periodBounds.from,
+      to: periodBounds.to,
+    });
+    return `/review?${params.toString()}`;
+  }, [periodBounds]);
+
+  function handleOpenUnlabelledLines() {
+    if (periodBounds) {
+      openPeriodInReviewLines(periodBounds.from, periodBounds.to);
+    }
+  }
   const earliestSelectedMonth = selectedMonths[0] ?? selectedMonth;
   const trendFrom = useMemo(() => {
     const trailingSixStart = shiftYearMonth(selectedMonth, -5);
@@ -212,10 +232,14 @@ export function SpendingPage() {
                   ? formatDateOnly(spending.asOf)
                   : "missing account statements"}
               </span>
-              <span className="rounded-full border border-warning bg-warning-soft px-3 py-1 text-xs font-medium text-warning tabular-nums">
+              <Link
+                to={reviewLinesHref}
+                onClick={handleOpenUnlabelledLines}
+                className="tt-transition-action rounded-full border border-warning bg-warning-soft px-3 py-1 text-xs font-medium text-warning tabular-nums hover:bg-card"
+              >
                 Unlabelled {formatInr(spending.unlabelled.amount)} (
                 {formatSharePercent(spending.unlabelled.share)})
-              </span>
+              </Link>
             </>
           ) : null}
         </div>
@@ -280,7 +304,11 @@ export function SpendingPage() {
               </p>
               <p className="mt-1 text-xs text-warning tabular-nums">
                 {spending.unlabelled.count} unlabelled outflow(s) ·{" "}
-                <Link to="/review" className="underline">
+                <Link
+                  to={reviewLinesHref}
+                  onClick={handleOpenUnlabelledLines}
+                  className="underline"
+                >
                   Review lines
                 </Link>
               </p>

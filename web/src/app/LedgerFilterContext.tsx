@@ -44,6 +44,7 @@ export interface LedgerFilterContextValue {
   setLedgerFrom: (from: string) => void;
   setLedgerTo: (to: string) => void;
   openAccountInLedger: (accountId: number) => void;
+  openPeriodInReviewLines: (from: string, to: string) => void;
   resetLedgerFilters: () => void;
   stagedPairLines: LineItem[];
   toggleStagedPairLine: (line: LineItem) => void;
@@ -185,6 +186,14 @@ export function useLedgerFilterStateValue(): LedgerFilterContextValue {
     });
   }, []);
 
+  const openPeriodInReviewLines = useCallback((from: string, to: string) => {
+    setFilters({
+      ...createInitialLedgerFilters(),
+      from,
+      to,
+    });
+  }, []);
+
   const resetLedgerFilters = useCallback(() => {
     setLedgerFilters(createInitialLedgerEntryFilters());
   }, []);
@@ -245,6 +254,7 @@ export function useLedgerFilterStateValue(): LedgerFilterContextValue {
     setLedgerFrom,
     setLedgerTo,
     openAccountInLedger,
+    openPeriodInReviewLines,
     resetLedgerFilters,
     stagedPairLines,
     toggleStagedPairLine,

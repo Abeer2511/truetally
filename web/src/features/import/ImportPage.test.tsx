@@ -622,6 +622,10 @@ describe("ImportPage", () => {
 
     await screen.findByText("sbi-nov.pdf");
 
+    fireEvent.change(screen.getByLabelText("Account / card"), {
+      target: { value: "10" },
+    });
+
     const input = container.querySelector('input[type="file"]') as HTMLInputElement;
     const files = [
       new File(["pdf1"], "sbi-nov.pdf", { type: "application/pdf" }),
@@ -634,15 +638,19 @@ describe("ImportPage", () => {
     const tabs = screen.getAllByRole("tab");
     expect(tabs.length).toBe(2);
 
-    // Tab 1 (uncommitted) shows its extracted line and Target account + Commit import, with only ONE preview panel.
+    // Tab 1 (uncommitted) shows its Linked account, extracted line, and Target account + Commit import, with only ONE preview panel.
     expect(await screen.findByText("UPI/DR/999888777666/GROCER/HDFC/grocer@ok")).toBeInTheDocument();
+    expect(screen.getByText("Linked account")).toBeInTheDocument();
+    expect(screen.getAllByText(/SBI Savings \(••5951\)/).length).toBeGreaterThanOrEqual(1);
     expect(screen.queryByText("Recent upload results")).not.toBeInTheDocument();
     expect(screen.getAllByRole("tabpanel").length).toBe(1);
     expect(screen.getByRole("button", { name: "Commit import" })).toBeInTheDocument();
 
-    // Switching to Tab 2 (duplicate_file, committed section) shows its lines and hides Commit import.
+    // Switching to Tab 2 (duplicate_file, committed section) still shows Linked account in Preview while hiding Commit import.
     fireEvent.click(tabs[1]);
     expect(await screen.findByText("UPI/CR/111222333444/SALARY/ICIC/pay@ok")).toBeInTheDocument();
+    expect(screen.getByText("Linked account")).toBeInTheDocument();
+    expect(screen.getAllByText(/SBI Savings \(••5951\)/).length).toBeGreaterThanOrEqual(1);
     expect(screen.queryByRole("button", { name: "Commit import" })).not.toBeInTheDocument();
     expect(screen.getByText("This account section has already been committed to the ledger.")).toBeInTheDocument();
   });
@@ -1099,7 +1107,10 @@ describe("ImportPage", () => {
     expect(await screen.findByText(/3 calls · \$0\.004200 USD this month/)).toBeInTheDocument();
 
     // Deposit FD is hidden by default until Show all accounts is clicked.
-    const accountSelect = screen.getByLabelText("Account / card (optional)") as HTMLSelectElement;
+    const accountSelect = screen.getByLabelText("Account / card") as HTMLSelectElement;
+    expect(accountSelect.value).toBe("");
+    expect(Array.from(accountSelect.options).map((o) => o.text)).not.toContain("Auto-detect");
+    expect(screen.getByRole("button", { name: "Choose files" })).toBeDisabled();
     expect(Array.from(accountSelect.options).map((o) => o.text)).not.toContain("SBI FD");
     fireEvent.click(screen.getByRole("button", { name: "Show all accounts" }));
     expect(Array.from(accountSelect.options).map((o) => o.text)).toContain("SBI FD");
@@ -1109,6 +1120,7 @@ describe("ImportPage", () => {
       target: { value: "sbi_card" },
     });
     fireEvent.change(accountSelect, { target: { value: "10" } });
+    expect(screen.getByRole("button", { name: "Choose files" })).not.toBeDisabled();
 
     const fileInput = container.querySelector('input[type="file"]') as HTMLInputElement;
     const file = new File(["%PDF-1.4"], "pulse.pdf", { type: "application/pdf" });
@@ -1136,5 +1148,147 @@ describe("ImportPage", () => {
     await waitFor(() => {
       expect(retryBody).toEqual({ docType: "sbi_card", accountId: 10 });
     });
+  });
+
+  it("blocks dropping files before picking an account and supports multi-account or non-account uploads", async () => {
+    let uploadCalls = 0;
+    let lastFormAccountId: string | null = null;
+    let lastFormDocType: string | null = null;
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = typeof input === "string" ? input : input instanceof Request ? input.url : String(input);
+        const method = (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase();
+
+        if (url.includes("/api/accounts") && method === "GET") {
+          return jsonResponse([
+            {
+              id: 10,
+              kind: "savings",
+              name: "SBI Savings",
+              institution: "sbi",
+              maskedIdentifier: "5951",
+              currency: "INR",
+              openingDate: "2026-04-01",
+              openingBalance: "1000.00",
+              balance: "1000.00",
+              balanceAsOf: "2026-10-31",
+              coveredTo: "2026-10-31",
+              isSpendingAccount: true,
+              statementDueDay: null,
+              archived: false,
+              canDelete: true,
+            },
+          ]);
+        }
+
+        if (url.endsWith("/api/documents") && method === "GET") {
+          return jsonResponse([]);
+        }
+
+        if (url.includes("/api/llm/usage") || url.includes("/api/extraction-reviews")) {
+          return jsonResponse(url.includes("usage") ? {
+            month: "2026-12",
+            model: "gpt-4o-mini",
+            openAiKeyConfigured: true,
+            callCount: 0,
+            inputTokens: 0,
+            outputTokens: 0,
+            totalCostUsd: "0.000000",
+            softWarningUsd: "2.00",
+            softWarningTriggered: false,
+            lastCallOutcome: null,
+            lastCallAt: null,
+            recentCalls: [],
+          } : []);
+        }
+
+        if (url.endsWith("/api/documents") && method === "POST") {
+          uploadCalls += 1;
+          if (init?.body instanceof FormData) {
+            lastFormDocType = init.body.get("docType") as string | null;
+            lastFormAccountId = init.body.get("accountId") as string | null;
+          } else if (input instanceof Request) {
+            const rawText = await input.text();
+            const docTypeMatch = /name="docType"\r?\n\r?\n([^\r\n]+)/.exec(rawText);
+            const accountIdMatch = /name="accountId"\r?\n\r?\n([^\r\n]+)/.exec(rawText);
+            lastFormDocType = docTypeMatch?.[1] ?? null;
+            lastFormAccountId = accountIdMatch?.[1] ?? null;
+          }
+          return jsonResponse(
+            [{ fileName: "multi.pdf", outcome: "queued", documentId: 99, jobId: 99 }],
+            202,
+          );
+        }
+
+        if (url.endsWith("/api/jobs/99")) {
+          return jsonResponse({
+            id: 99,
+            kind: "parse_document",
+            subjectId: 99,
+            status: "done",
+            attempts: 1,
+            errorCode: null,
+            errorDetail: null,
+            startedAt: "2026-12-10T10:00:00Z",
+            finishedAt: "2026-12-10T10:00:01Z",
+          });
+        }
+
+        throw new Error(`Unexpected request: ${method} ${url}`);
+      }),
+    );
+
+    const { container } = render(
+      <QueryClientProvider client={createAppQueryClient()}>
+        <MemoryRouter>
+          <ImportPage />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    const accountSelect = await screen.findByLabelText("Account / card") as HTMLSelectElement;
+    expect(screen.getByRole("button", { name: "Choose files" })).toBeDisabled();
+
+    // Dropping without choosing an account shows an alert and does NOT upload.
+    const dropZone = screen.getByLabelText("Statement drop zone");
+    const file = new File(["%PDF-1.4"], "sbi-multi.pdf", { type: "application/pdf" });
+    fireEvent.drop(dropZone, { dataTransfer: { files: [file] } });
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      /Choose an account before uploading/,
+    );
+    expect(uploadCalls).toBe(0);
+
+    // Selecting "Multiple accounts / not tied to one account" clears the error and allows upload without accountId.
+    fireEvent.change(accountSelect, { target: { value: "multi" } });
+    expect(screen.getByRole("button", { name: "Choose files" })).not.toBeDisabled();
+    const fileInput = container.querySelector('input[type="file"]') as HTMLInputElement;
+    fireEvent.change(fileInput, { target: { files: [file] } });
+
+    await waitFor(() => {
+      expect(uploadCalls).toBe(1);
+    });
+    expect(lastFormAccountId).toBeNull();
+
+    // Selecting a single-account-only type resets "multi" and blocks upload until an account is picked;
+    // selecting a non-account type like payslip enables upload automatically.
+    fireEvent.change(screen.getByLabelText("This is a… (optional)"), {
+      target: { value: "axis_card" },
+    });
+    expect(accountSelect.value).toBe("");
+    expect(screen.getByRole("button", { name: "Choose files" })).toBeDisabled();
+
+    fireEvent.change(screen.getByLabelText("This is a… (optional)"), {
+      target: { value: "payslip" },
+    });
+    expect(screen.getByRole("button", { name: "Choose files" })).not.toBeDisabled();
+    fireEvent.change(fileInput, { target: { files: [new File(["%PDF"], "pay.pdf", { type: "application/pdf" })] } });
+    await waitFor(() => {
+      expect(uploadCalls).toBe(2);
+    });
+    expect(lastFormDocType).toBe("payslip");
+    expect(lastFormAccountId).toBeNull();
   });
 });

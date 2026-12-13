@@ -75,6 +75,31 @@ export function buildYearMonthOptions(
   return Array.from(values).sort((a, b) => b.localeCompare(a));
 }
 
+export function getYearMonthBounds(
+  months: ReadonlyArray<string>,
+): { from: string; to: string } | null {
+  const valid = months.filter((m) => YEAR_MONTH_PATTERN.test(m)).sort();
+  if (valid.length === 0) {
+    return null;
+  }
+
+  const startMonth = valid[0];
+  const endMonth = valid[valid.length - 1];
+  const match = YEAR_MONTH_PATTERN.exec(endMonth);
+  if (!match) {
+    return null;
+  }
+
+  const endYear = Number(match[1]);
+  const endMonthNumber = Number(match[2]);
+  const lastDay = new Date(Date.UTC(endYear, endMonthNumber, 0)).getUTCDate();
+
+  return {
+    from: `${startMonth}-01`,
+    to: `${endMonth}-${String(lastDay).padStart(2, "0")}`,
+  };
+}
+
 export function formatDateOnly(isoDate: string | null | undefined, emptyLabel = "—"): string {
   if (!isoDate) {
     return emptyLabel;

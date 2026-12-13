@@ -303,6 +303,13 @@ export async function updateAccount(accountId: number, body: AccountPatch): Prom
   return unwrap(result);
 }
 
+export async function deleteAccount(accountId: number): Promise<void> {
+  const result = await api.DELETE("/api/accounts/{accountId}", {
+    params: { path: { accountId } },
+  });
+  unwrapEmpty(result);
+}
+
 export async function fetchCategories(): Promise<Category[]> {
   const result = await api.GET("/api/categories");
   return unwrap(result);

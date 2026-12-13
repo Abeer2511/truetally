@@ -91,6 +91,18 @@ const UPLOAD_DOC_TYPE_OPTIONS: ReadonlyArray<{ value: DocType; label: string }> 
 
 const CARD_DOC_TYPES = new Set<DocType>(["sbi_card", "axis_card", "icici_card"]);
 const BANK_DOC_TYPES = new Set<DocType>(["sbi_statement", "axis_statement"]);
+const SINGLE_ACCOUNT_ONLY_DOC_TYPES = new Set<DocType>([
+  "sbi_card",
+  "axis_card",
+  "icici_card",
+  "axis_statement",
+]);
+const NON_ACCOUNT_DOC_TYPES = new Set<DocType>([
+  "cdsl_cas",
+  "indmoney_holdings",
+  "payslip",
+  "form16",
+]);
 
 function getLiveAccountMismatchWarning(
   docType: DocType,
@@ -196,7 +208,7 @@ export function ImportPage() {
   const [sectionByTabKey, setSectionByTabKey] = useState<Record<string, number | undefined>>({});
   const [watchedJobId, setWatchedJobId] = useState<number | null>(null);
   const [uploadDocType, setUploadDocType] = useState<DocType | "">("");
-  const [uploadAccountId, setUploadAccountId] = useState<number | "">("");
+  const [uploadAccountId, setUploadAccountId] = useState<number | "multi" | "">("");
   const [showAllAccounts, setShowAllAccounts] = useState(false);
   const [retryDocType, setRetryDocType] = useState<DocType | "">("");
   const [retryAccountId, setRetryAccountId] = useState<number | "">("");
@@ -218,8 +230,8 @@ export function ImportPage() {
   });
 
   const accountsQuery = useQuery({
-    queryKey: ["accounts"],
-    queryFn: () => fetchAccounts(false),
+    queryKey: ["accounts", { includeArchived: true }],
+    queryFn: () => fetchAccounts(true),
     retry: false,
   });
 
@@ -464,7 +476,7 @@ export function ImportPage() {
         mode: "everyday",
         showAll: showAllAccounts,
         selectedAccountIds: [
-          uploadAccountId === "" ? null : uploadAccountId,
+          typeof uploadAccountId === "number" ? uploadAccountId : null,
           retryAccountId === "" ? null : retryAccountId,
           selectedAccountId === "" ? null : selectedAccountId,
         ],
@@ -477,11 +489,17 @@ export function ImportPage() {
 
   const accountById = useMemo(() => {
     const map = new Map<number, Account>();
-    for (const acc of allPersonalAccounts) {
+    for (const acc of accountsQuery.data ?? []) {
       map.set(acc.id, acc);
     }
     return map;
-  }, [allPersonalAccounts]);
+  }, [accountsQuery.data]);
+
+  const allowsMultiAccountUpload =
+    !uploadDocType || !SINGLE_ACCOUNT_ONLY_DOC_TYPES.has(uploadDocType);
+  const uploadNeedsAccount =
+    uploadAccountId === ""
+    && (!uploadDocType || !NON_ACCOUNT_DOC_TYPES.has(uploadDocType));
 
   const previewMismatchWarnings = useMemo(() => {
     if (!preview) {
@@ -502,10 +520,18 @@ export function ImportPage() {
     if (!filesList || filesList.length === 0) {
       return;
     }
+
+    if (uploadNeedsAccount) {
+      setActionError(
+        "Choose an account before uploading (or select 'Multiple accounts / not tied to one account').",
+      );
+      return;
+    }
+
     uploadMutation.mutate({
       files: Array.from(filesList),
       docType: uploadDocType || undefined,
-      accountId: uploadAccountId === "" ? undefined : uploadAccountId,
+      accountId: typeof uploadAccountId === "number" ? uploadAccountId : undefined,
     });
   }
 
@@ -627,7 +653,7 @@ export function ImportPage() {
             Drop unlocked statement PDFs here
           </p>
           <p className="mt-1 text-xs text-muted-foreground">
-            Leave both pickers on Auto-detect or tell TrueTally which card/account a PDF belongs to before dropping.
+            Choose which account or card a PDF belongs to before uploading (or choose Multiple accounts / not tied to one account for multi-account, Payslip, Form 16, or CAS PDFs).
           </p>
         </div>
 
@@ -639,7 +665,15 @@ export function ImportPage() {
             <select
               id="upload-doc-type"
               value={uploadDocType}
-              onChange={(event) => setUploadDocType(event.target.value as DocType | "")}
+              onChange={(event) => {
+                const nextType = event.target.value as DocType | "";
+                setUploadDocType(nextType);
+                if (nextType && NON_ACCOUNT_DOC_TYPES.has(nextType)) {
+                  setUploadAccountId((prev) => (prev === "" ? "multi" : prev));
+                } else if (nextType && SINGLE_ACCOUNT_ONLY_DOC_TYPES.has(nextType)) {
+                  setUploadAccountId((prev) => (prev === "multi" ? "" : prev));
+                }
+              }}
               className="h-nav-row rounded-md border border-input bg-card px-3 text-sm text-foreground"
             >
               <option value="">Auto-detect</option>
@@ -654,7 +688,7 @@ export function ImportPage() {
           <div className="flex flex-col gap-1">
             <div className="flex items-center justify-between gap-2">
               <label htmlFor="upload-account-select" className="text-xs font-medium text-secondary-foreground">
-                Account / card (optional)
+                Account / card
               </label>
               {hiddenDepositAccountCount > 0 ? (
                 <button
@@ -668,13 +702,24 @@ export function ImportPage() {
             </div>
             <select
               id="upload-account-select"
+              required
+              aria-required="true"
               value={uploadAccountId}
-              onChange={(event) =>
-                setUploadAccountId(event.target.value ? Number(event.target.value) : "")
-              }
+              onChange={(event) => {
+                const val = event.target.value;
+                setUploadAccountId(
+                  val === "" ? "" : val === "multi" ? "multi" : Number(val),
+                );
+                if (val !== "") {
+                  setActionError(null);
+                }
+              }}
               className="h-nav-row rounded-md border border-input bg-card px-3 text-sm text-foreground"
             >
-              <option value="">Auto-detect</option>
+              <option value="">Select account...</option>
+              {allowsMultiAccountUpload ? (
+                <option value="multi">Multiple accounts / not tied to one account</option>
+              ) : null}
               {importableAccounts.map((account) => (
                 <option key={account.id} value={account.id}>
                   {account.name}
@@ -684,6 +729,11 @@ export function ImportPage() {
             </select>
           </div>
         </div>
+        {uploadNeedsAccount ? (
+          <p className="text-xs text-muted-foreground">
+            Select an account above before choosing or dropping files.
+          </p>
+        ) : null}
         <input
           ref={fileInputRef}
           id={fileInputId}
@@ -699,7 +749,7 @@ export function ImportPage() {
         <div className="flex flex-wrap items-center gap-3">
           <Button
             type="button"
-            disabled={uploadMutation.isPending}
+            disabled={uploadMutation.isPending || uploadNeedsAccount}
             onClick={() => fileInputRef.current?.click()}
           >
             <FileUp className="h-icon-sm w-icon-sm" aria-hidden="true" />
@@ -1061,6 +1111,10 @@ export function ImportPage() {
                           className="h-nav-row w-full max-w-unlock rounded-md border border-input bg-card px-3 text-sm text-foreground"
                         >
                           {(preview.sections ?? []).map((section) => {
+                            const sectionAccount =
+                              section.accountId !== null && section.accountId !== undefined
+                                ? accountById.get(section.accountId)
+                                : undefined;
                             const stateSuffix = section.committed
                               ? "committed"
                               : section.totalLines === 0
@@ -1071,8 +1125,9 @@ export function ImportPage() {
                                 Section {section.sectionIndex + 1}: {section.accountType}
                                 {section.maskedAccountNumber
                                   ? ` (${section.maskedAccountNumber})`
-                                  : ""}{" "}
-                                · {section.totalLines} line(s) · {stateSuffix}
+                                  : ""}
+                                {sectionAccount ? ` → ${sectionAccount.name}` : ""}
+                                {" "}· {section.totalLines} line(s) · {stateSuffix}
                               </option>
                             );
                           })}
@@ -1080,51 +1135,88 @@ export function ImportPage() {
                       </div>
                     ) : null}
 
-                    <div className="grid grid-cols-2 gap-4 sm:grid-cols-5">
-                      <div>
-                        <p className="text-xs text-muted-foreground">Period</p>
-                        <p className="mt-1 text-sm font-medium text-foreground tabular-nums">
-                          {formatDateOnly(preview.periodStart)} – {formatDateOnly(preview.periodEnd)}
-                        </p>
-                      </div>
-                      <div>
-                        <p className="text-xs text-muted-foreground">Opening balance</p>
-                        <p className="mt-1 text-sm font-medium text-foreground tabular-nums">
-                          {formatMoney(preview.openingBalance)}
-                        </p>
-                      </div>
-                      <div>
-                        <p className="text-xs text-muted-foreground">Closing balance</p>
-                        <p className="mt-1 text-sm font-medium text-foreground tabular-nums">
-                          {formatMoney(preview.closingBalance)}
-                        </p>
-                      </div>
-                      <div>
-                        <p className="text-xs text-muted-foreground">Lines</p>
-                        <p className="mt-1 text-sm font-medium text-foreground tabular-nums">
-                          {preview.newLines} new · {preview.existingLines} existing (
-                          {preview.totalLines} total)
-                        </p>
-                      </div>
-                      <div>
-                        <p className="text-xs text-muted-foreground">Checks</p>
-                        <div className="mt-1 flex flex-wrap gap-1">
-                          {preview.checks.map((chk) => {
-                            const hasRoundingNote = (preview.roundingAdjustments ?? []).some(
-                              (adj) => adj.check === chk.name,
-                            );
-                            const tone = !chk.passed ? "down" : hasRoundingNote ? "warn" : "ok";
-                            return (
-                              <StatusBadge
-                                key={chk.name}
-                                tone={tone}
-                                label={chk.name}
-                              />
-                            );
-                          })}
+                    {(() => {
+                      const resolvedLinkedAccountId = isSectionCommitted
+                        ? preview.accountId ??
+                          (typeof selectedAccountId === "number" ? selectedAccountId : null) ??
+                          activeDoc?.accountId ??
+                          activeDoc?.selectedAccountId ??
+                          null
+                        : (typeof selectedAccountId === "number" ? selectedAccountId : null) ??
+                          preview.accountId ??
+                          activeDoc?.selectedAccountId ??
+                          null;
+                      const linkedAccount =
+                        resolvedLinkedAccountId !== null
+                          ? accountById.get(resolvedLinkedAccountId)
+                          : undefined;
+
+                      return (
+                        <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-6">
+                          <div>
+                            <p className="text-xs text-muted-foreground">Linked account</p>
+                            <p className="mt-1 text-sm font-medium text-foreground">
+                              {linkedAccount ? (
+                                <>
+                                  {linkedAccount.name}
+                                  {linkedAccount.maskedIdentifier
+                                    ? ` (••${linkedAccount.maskedIdentifier})`
+                                    : ""}
+                                  {linkedAccount.archived ? " (archived)" : ""}
+                                </>
+                              ) : resolvedLinkedAccountId !== null ? (
+                                `Account #${resolvedLinkedAccountId}`
+                              ) : (
+                                <span className="text-warning">Choose target account below</span>
+                              )}
+                            </p>
+                          </div>
+                          <div>
+                            <p className="text-xs text-muted-foreground">Period</p>
+                            <p className="mt-1 text-sm font-medium text-foreground tabular-nums">
+                              {formatDateOnly(preview.periodStart)} – {formatDateOnly(preview.periodEnd)}
+                            </p>
+                          </div>
+                          <div>
+                            <p className="text-xs text-muted-foreground">Opening balance</p>
+                            <p className="mt-1 text-sm font-medium text-foreground tabular-nums">
+                              {formatMoney(preview.openingBalance)}
+                            </p>
+                          </div>
+                          <div>
+                            <p className="text-xs text-muted-foreground">Closing balance</p>
+                            <p className="mt-1 text-sm font-medium text-foreground tabular-nums">
+                              {formatMoney(preview.closingBalance)}
+                            </p>
+                          </div>
+                          <div>
+                            <p className="text-xs text-muted-foreground">Lines</p>
+                            <p className="mt-1 text-sm font-medium text-foreground tabular-nums">
+                              {preview.newLines} new · {preview.existingLines} existing (
+                              {preview.totalLines} total)
+                            </p>
+                          </div>
+                          <div>
+                            <p className="text-xs text-muted-foreground">Checks</p>
+                            <div className="mt-1 flex flex-wrap gap-1">
+                              {preview.checks.map((chk) => {
+                                const hasRoundingNote = (preview.roundingAdjustments ?? []).some(
+                                  (adj) => adj.check === chk.name,
+                                );
+                                const tone = !chk.passed ? "down" : hasRoundingNote ? "warn" : "ok";
+                                return (
+                                  <StatusBadge
+                                    key={chk.name}
+                                    tone={tone}
+                                    label={chk.name}
+                                  />
+                                );
+                              })}
+                            </div>
+                          </div>
                         </div>
-                      </div>
-                    </div>
+                      );
+                    })()}
 
                     {previewMismatchWarnings.length > 0 ? (
                       <div

@@ -36,6 +36,7 @@ public sealed class LocalDbMigrationRoundTripTests(LocalDbDatabaseFixture fixtur
         applied.ShouldContain(m => m.EndsWith("_Stage4Schema", StringComparison.Ordinal));
         applied.ShouldContain(m => m.EndsWith("_AccountMaturityDate", StringComparison.Ordinal));
         applied.ShouldContain(m => m.EndsWith("_CardImportAndDepositUx", StringComparison.Ordinal));
+        applied.ShouldContain(m => m.EndsWith("_AllowUnusedAccountOpeningCleanup", StringComparison.Ordinal));
         pending.ShouldBeEmpty();
     }
 
@@ -62,6 +63,7 @@ public sealed class LocalDbMigrationRoundTripTests(LocalDbDatabaseFixture fixtur
             var stage4 = allMigrations.Single(m => m.EndsWith("_Stage4Schema", StringComparison.Ordinal));
             var accountMaturityDate = allMigrations.Single(m => m.EndsWith("_AccountMaturityDate", StringComparison.Ordinal));
             var cardImportAndDepositUx = allMigrations.Single(m => m.EndsWith("_CardImportAndDepositUx", StringComparison.Ordinal));
+            var allowUnusedAccountCleanup = allMigrations.Single(m => m.EndsWith("_AllowUnusedAccountOpeningCleanup", StringComparison.Ordinal));
 
             await migrator.MigrateAsync(initialEmpty);
             (await db.Database.GetAppliedMigrationsAsync()).ShouldBe([initialEmpty]);
@@ -104,11 +106,14 @@ public sealed class LocalDbMigrationRoundTripTests(LocalDbDatabaseFixture fixtur
             await migrator.MigrateAsync(cardImportAndDepositUx);
             (await db.Database.GetAppliedMigrationsAsync()).ShouldBe([initialEmpty, stage1, triggers, simplify, backupMirror, staging, stage3, refineCred, ruleAmount, roundingAdjustments, stage4, accountMaturityDate, cardImportAndDepositUx]);
 
+            await migrator.MigrateAsync(allowUnusedAccountCleanup);
+            (await db.Database.GetAppliedMigrationsAsync()).ShouldBe([initialEmpty, stage1, triggers, simplify, backupMirror, staging, stage3, refineCred, ruleAmount, roundingAdjustments, stage4, accountMaturityDate, cardImportAndDepositUx, allowUnusedAccountCleanup]);
+
             await migrator.MigrateAsync("0");
             (await db.Database.GetAppliedMigrationsAsync()).ShouldBeEmpty();
 
             await migrator.MigrateAsync();
-            (await db.Database.GetAppliedMigrationsAsync()).ShouldBe([initialEmpty, stage1, triggers, simplify, backupMirror, staging, stage3, refineCred, ruleAmount, roundingAdjustments, stage4, accountMaturityDate, cardImportAndDepositUx]);
+            (await db.Database.GetAppliedMigrationsAsync()).ShouldBe([initialEmpty, stage1, triggers, simplify, backupMirror, staging, stage3, refineCred, ruleAmount, roundingAdjustments, stage4, accountMaturityDate, cardImportAndDepositUx, allowUnusedAccountCleanup]);
         }
         finally
         {
@@ -298,6 +303,7 @@ public sealed class LocalDbMigrationRoundTripTests(LocalDbDatabaseFixture fixtur
             var stage4 = allMigrations.Single(m => m.EndsWith("_Stage4Schema", StringComparison.Ordinal));
             var accountMaturityDate = allMigrations.Single(m => m.EndsWith("_AccountMaturityDate", StringComparison.Ordinal));
             var cardImportAndDepositUx = allMigrations.Single(m => m.EndsWith("_CardImportAndDepositUx", StringComparison.Ordinal));
+            var allowUnusedAccountCleanup = allMigrations.Single(m => m.EndsWith("_AllowUnusedAccountOpeningCleanup", StringComparison.Ordinal));
 
             await migrator.MigrateAsync(backupMirror);
             await db.Database.ExecuteSqlRawAsync("""
@@ -352,6 +358,7 @@ public sealed class LocalDbMigrationRoundTripTests(LocalDbDatabaseFixture fixtur
             var allMigrations = db.Database.GetMigrations().ToList();
             var accountMaturityDate = allMigrations.Single(m => m.EndsWith("_AccountMaturityDate", StringComparison.Ordinal));
             var cardImportAndDepositUx = allMigrations.Single(m => m.EndsWith("_CardImportAndDepositUx", StringComparison.Ordinal));
+            var allowUnusedAccountCleanup = allMigrations.Single(m => m.EndsWith("_AllowUnusedAccountOpeningCleanup", StringComparison.Ordinal));
 
             await migrator.MigrateAsync(accountMaturityDate);
             await db.Database.ExecuteSqlRawAsync("""

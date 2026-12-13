@@ -652,7 +652,7 @@ public sealed partial class DocumentImportService(
         var matchedPeriodForSelected = FindCommittedPeriod(section, committedPeriods, sections.Count);
         var selectedHintAccountId = await ResolveActiveNonClearingAccountIdAsync(db, doc.SelectedAccountId, cancellationToken)
             .ConfigureAwait(false);
-        var effectiveSectionAccountId = section.MatchedAccountId ?? matchedPeriodForSelected?.AccountId ?? selectedHintAccountId;
+        var effectiveSectionAccountId = matchedPeriodForSelected?.AccountId ?? section.MatchedAccountId ?? selectedHintAccountId;
 
         var candidateAccountIds = await FindCandidateAccountIdsAsync(db, section, doc.DocType, cancellationToken)
             .ConfigureAwait(false);
@@ -759,7 +759,7 @@ public sealed partial class DocumentImportService(
                 SectionIndex: s.SectionIndex,
                 AccountType: s.AccountType,
                 MaskedAccountNumber: s.MaskedAccountNumber,
-                AccountId: s.MatchedAccountId ?? matchedPeriod?.AccountId,
+                AccountId: matchedPeriod?.AccountId ?? s.MatchedAccountId,
                 PeriodStart: s.PeriodStart.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
                 PeriodEnd: s.PeriodEnd.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
                 OpeningBalance: Money.FromDecimal(s.OpeningBalance).ToApiString(),

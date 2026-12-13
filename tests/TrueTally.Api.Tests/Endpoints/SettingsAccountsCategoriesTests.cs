@@ -342,4 +342,145 @@ public sealed class SettingsAccountsCategoriesTests
 
         LogScan.AssertClean(harness.LogSink, [parentName, "Custom Flights"]);
     }
+
+    [Fact]
+    public async Task Accounts_allow_fixing_opening_mistakes_and_deleting_when_unused_while_guarding_used_accounts()
+    {
+        await using var dbOwner = new TemporaryLocalDbDatabase();
+        await dbOwner.InitializeAsync();
+        await using var harness = await ApiTestHostHarness.StartAsync(connectionString: dbOwner.ConnectionString);
+        await harness.UnlockAsync();
+
+        // 1. Create an unused account with wrong kind, institution, masked digits, start date, and opening balance.
+        const string initialName = "Mistake Savings Account";
+        const string fixedName = "Fixed Pulse Card";
+        using var createResp = await harness.Client.PostAsJsonAsync("/api/accounts", new
+        {
+            kind = AccountKinds.Savings,
+            name = initialName,
+            institution = Institutions.Sbi,
+            maskedIdentifier = "9999",
+            openingDate = "2026-11-01",
+            openingBalance = "5000.00",
+        });
+        createResp.StatusCode.ShouldBe(HttpStatusCode.Created);
+        var created = (await createResp.Content.ReadFromJsonAsync<AccountDto>())!;
+        created.CanDelete.ShouldBeTrue();
+
+        // Fix every setup mistake on the unused account: kind, institution, name, clear masked digits, earlier start date, negative card opening.
+        using var patchUnusedResp = await harness.Client.PatchAsJsonAsync($"/api/accounts/{created.Id}", new
+        {
+            kind = AccountKinds.CreditCard,
+            name = fixedName,
+            institution = Institutions.SbiCard,
+            maskedIdentifier = "",
+            openingDate = "2026-10-05",
+            openingBalance = "-12500.00",
+            statementDueDay = 25,
+        });
+        patchUnusedResp.StatusCode.ShouldBe(HttpStatusCode.OK);
+        var updatedUnused = (await patchUnusedResp.Content.ReadFromJsonAsync<AccountDto>())!;
+        updatedUnused.Kind.ShouldBe(AccountKinds.CreditCard);
+        updatedUnused.Name.ShouldBe(fixedName);
+        updatedUnused.Institution.ShouldBe(Institutions.SbiCard);
+        updatedUnused.MaskedIdentifier.ShouldBeNull();
+        updatedUnused.OpeningDate.ShouldBe("2026-10-05");
+        updatedUnused.OpeningBalance.ShouldBe("-12500.00");
+        updatedUnused.Balance.ShouldBe("-12500.00");
+        updatedUnused.StatementDueDay.ShouldBe(25);
+        updatedUnused.CanDelete.ShouldBeTrue();
+
+        // Existing opening balance entries moved cleanly to the corrected openingDate.
+        await using (var db = dbOwner.CreateContext())
+        {
+            var dates = await db.Entries
+                .AsNoTracking()
+                .Where(e => e.Kind == EntryKinds.OpeningBalance
+                    && db.Postings.Any(p => p.EntryId == e.Id && p.AccountId == created.Id))
+                .Select(static e => e.EntryDate)
+                .ToListAsync();
+            dates.ShouldNotBeEmpty();
+            dates.All(d => d == new DateOnly(2026, 10, 5)).ShouldBeTrue();
+        }
+
+        // Delete the unused account (despite non-zero opening entries) -> 204 NoContent and rows gone.
+        using var deleteUnusedResp = await harness.Client.DeleteAsync($"/api/accounts/{created.Id}");
+        deleteUnusedResp.StatusCode.ShouldBe(HttpStatusCode.NoContent);
+
+        using var afterDeleteGet = await harness.Client.GetAsync($"/api/accounts/{created.Id}");
+        afterDeleteGet.StatusCode.ShouldBe(HttpStatusCode.NotFound);
+
+        await using (var db = dbOwner.CreateContext())
+        {
+            (await db.Accounts.AnyAsync(a => a.Id == created.Id)).ShouldBeFalse();
+            (await db.Postings.AnyAsync(p => p.AccountId == created.Id)).ShouldBeFalse();
+        }
+
+        // 2. Create a used account (with a manual spend entry and a closed month) and verify guards.
+        const string usedName = "Used Checking Account";
+        using var usedCreateResp = await harness.Client.PostAsJsonAsync("/api/accounts", new
+        {
+            kind = AccountKinds.Savings,
+            name = usedName,
+            institution = Institutions.Sbi,
+            maskedIdentifier = "4455",
+            openingDate = "2026-10-01",
+            openingBalance = "10000.00",
+        });
+        usedCreateResp.StatusCode.ShouldBe(HttpStatusCode.Created);
+        var usedAcc = (await usedCreateResp.Content.ReadFromJsonAsync<AccountDto>())!;
+
+        using var spendResp = await harness.Client.PostAsJsonAsync("/api/entries", new
+        {
+            entryDate = "2026-10-15",
+            kind = EntryKinds.Spend,
+            description = "Grocery test purchase",
+            postings = new object[]
+            {
+                new { accountId = usedAcc.Id, amount = "-500.00" },
+                new { categoryId = 11, amount = "500.00" },
+            },
+        });
+        spendResp.StatusCode.ShouldBe(HttpStatusCode.Created);
+
+        var fetchedUsed = (await harness.Client.GetFromJsonAsync<AccountDto>($"/api/accounts/{usedAcc.Id}"))!;
+        fetchedUsed.CanDelete.ShouldBeFalse();
+
+        // Deleting used account returns 409 account_in_use.
+        using var deleteUsedResp = await harness.Client.DeleteAsync($"/api/accounts/{usedAcc.Id}");
+        deleteUsedResp.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+        using (var errDoc = JsonDocument.Parse(await deleteUsedResp.Content.ReadAsStringAsync()))
+        {
+            errDoc.RootElement.GetProperty("code").GetString().ShouldBe("account_in_use");
+        }
+
+        // Changing kind/institution/currency on used account returns 409 account_in_use.
+        using var changeKindResp = await harness.Client.PatchAsJsonAsync($"/api/accounts/{usedAcc.Id}", new
+        {
+            kind = AccountKinds.Cash,
+        });
+        changeKindResp.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+
+        // Moving openingDate AFTER earliest activity (2026-10-15) returns 409 opening_date_after_activity.
+        using var badDateAfterResp = await harness.Client.PatchAsJsonAsync($"/api/accounts/{usedAcc.Id}", new
+        {
+            openingDate = "2026-10-20",
+        });
+        badDateAfterResp.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+        using (var errDoc = JsonDocument.Parse(await badDateAfterResp.Content.ReadAsStringAsync()))
+        {
+            errDoc.RootElement.GetProperty("code").GetString().ShouldBe("opening_date_after_activity");
+        }
+
+        // Moving openingDate BEFORE earliest activity (2026-09-25) succeeds and aligns opening entries.
+        using var moveEarlierResp = await harness.Client.PatchAsJsonAsync($"/api/accounts/{usedAcc.Id}", new
+        {
+            openingDate = "2026-09-25",
+        });
+        moveEarlierResp.StatusCode.ShouldBe(HttpStatusCode.OK);
+        var movedUsed = (await moveEarlierResp.Content.ReadFromJsonAsync<AccountDto>())!;
+        movedUsed.OpeningDate.ShouldBe("2026-09-25");
+
+        LogScan.AssertClean(harness.LogSink, [initialName, fixedName, usedName, "5000.00", "12500.00", "10000.00"]);
+    }
 }

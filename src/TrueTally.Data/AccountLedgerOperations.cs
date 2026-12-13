@@ -72,4 +72,44 @@ public static class AccountLedgerOperations
         entry.UpdatedAt = now;
         await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
     }
+
+    public static async Task DeleteUnusedOpeningBalanceEntriesAsync(
+        TrueTallyDbContext db,
+        int accountId,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(db);
+
+        var openingEntries = await db.Entries
+            .Where(e => e.Kind == EntryKinds.OpeningBalance
+                && e.Origin == EntryOrigins.Manual
+                && db.Postings.Any(p => p.EntryId == e.Id && p.AccountId == accountId))
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false);
+
+        if (openingEntries.Count == 0)
+        {
+            return;
+        }
+
+        await db.Database
+            .ExecuteSqlInterpolatedAsync(
+                $"EXEC sys.sp_set_session_context @key = N'tt.cleanup_account_opening', @value = {accountId};",
+                cancellationToken)
+            .ConfigureAwait(false);
+
+        try
+        {
+            db.Entries.RemoveRange(openingEntries);
+            await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            await db.Database
+                .ExecuteSqlRawAsync(
+                    "EXEC sys.sp_set_session_context @key = N'tt.cleanup_account_opening', @value = NULL;",
+                    CancellationToken.None)
+                .ConfigureAwait(false);
+        }
+    }
 }

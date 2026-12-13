@@ -1,4 +1,5 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useLocation, useSearchParams } from "react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertCircle, CheckCircle2, Eye, Plus, Trash2, X } from "lucide-react";
 import {
@@ -86,8 +87,18 @@ function categoriesForKind(categories: Category[], kind: DefaultEntryKind): Cate
   }
 }
 
+const REVIEW_TABS: ReadonlySet<string> = new Set([
+  "unknown",
+  "transfers",
+  "decide_later",
+  "rules",
+  "lines",
+]);
+
 export function ReviewPage({ initialTab = "unknown" }: { initialTab?: ReviewTab }) {
   const queryClient = useQueryClient();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const location = useLocation();
   const {
     filters,
     setAccountIds,
@@ -100,7 +111,39 @@ export function ReviewPage({ initialTab = "unknown" }: { initialTab?: ReviewTab 
     resetSharedFilters,
   } = useLedgerFilters();
 
-  const [activeTab, setActiveTab] = useState<ReviewTab>(initialTab);
+  const queryTab = searchParams.get("tab");
+  const resolvedQueryTab =
+    queryTab && REVIEW_TABS.has(queryTab) ? (queryTab as ReviewTab) : null;
+
+  const [activeTab, setActiveTab] = useState<ReviewTab>(resolvedQueryTab ?? initialTab);
+  const lastAppliedRouteRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (resolvedQueryTab) {
+      setActiveTab(resolvedQueryTab);
+    }
+  }, [resolvedQueryTab]);
+
+  useEffect(() => {
+    const queryFrom = searchParams.get("from");
+    const queryTo = searchParams.get("to");
+    if (queryFrom === null && queryTo === null) {
+      return;
+    }
+
+    const routeKey = `${location.key}:${location.search}`;
+    if (lastAppliedRouteRef.current === routeKey) {
+      return;
+    }
+
+    lastAppliedRouteRef.current = routeKey;
+    if (queryFrom !== null) {
+      setFrom(queryFrom);
+    }
+    if (queryTo !== null) {
+      setTo(queryTo);
+    }
+  }, [location.key, location.search, searchParams, setFrom, setTo]);
   const [ruleSortBy, setRuleSortBy] = useState<RuleSortField>("priority");
   const [ruleSortDir, setRuleSortDir] = useState<SortDirection>("asc");
 
@@ -945,6 +988,9 @@ export function ReviewPage({ initialTab = "unknown" }: { initialTab?: ReviewTab 
             variant={activeTab === tab.id ? "default" : "outline"}
             onClick={() => {
               setActiveTab(tab.id);
+              if (searchParams.size > 0) {
+                setSearchParams({}, { replace: true });
+              }
               if (tab.id !== "unknown" && tab.id !== "rules") {
                 closeRuleBuilder();
               } else if (tab.id === "unknown" && editingGroupKey === STANDALONE_RULE_KEY) {

@@ -35,9 +35,11 @@ public static class LogEvents
     public const string BackupRestoreVerified = "backup.restore_verified";
 
     public const string AccountCreated = "account.created";
+    public const string AccountUpdated = "account.updated";
     public const string AccountOpeningAdjusted = "account.opening_adjusted";
     public const string AccountArchived = "account.archived";
     public const string AccountUnarchived = "account.unarchived";
+    public const string AccountDeleted = "account.deleted";
     public const string CategoryUpdated = "category.updated";
     public const string SettingsUpdated = "settings.updated";
 

@@ -1,7 +1,21 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { Link } from "react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, Download, HardDrive, RefreshCw, RotateCcw } from "lucide-react";
+import {
+  Activity,
+  AlertTriangle,
+  Archive,
+  Database,
+  Disc,
+  Download,
+  HardDrive,
+  KeyRound,
+  RefreshCw,
+  RotateCcw,
+  ShieldCheck,
+  Sparkles,
+  type LucideIcon,
+} from "lucide-react";
 import {
   ApiError,
   fetchBackups,
@@ -35,6 +49,17 @@ const COMPONENT_LABELS: Record<HealthComponent["name"], string> = {
   disk_space: "Disk space",
   restore_test: "Monthly restore test",
   openai_key: "OpenAI API key",
+};
+
+const COMPONENT_ICONS: Record<HealthComponent["name"], LucideIcon> = {
+  database: Database,
+  jobs: Activity,
+  backups: Archive,
+  external_drive: HardDrive,
+  data_key: KeyRound,
+  disk_space: Disc,
+  restore_test: ShieldCheck,
+  openai_key: Sparkles,
 };
 
 const STATUS_LABELS: Record<HealthComponent["status"], string> = {
@@ -438,29 +463,49 @@ export function HealthPage() {
             Could not load health status: {getErrorText(healthQuery.error)}
           </p>
         ) : (
-          <ul className="mt-4 divide-y divide-border">
-            {healthQuery.data?.components.map((component) => (
-              <li
-                key={component.name}
-                className="flex flex-col gap-1 py-3 sm:flex-row sm:items-start sm:justify-between sm:gap-4"
-              >
-                <div className="flex flex-col gap-1">
-                  <div className="flex items-center gap-2">
-                    <StatusBadge
-                      tone={component.status}
-                      label={STATUS_LABELS[component.status]}
-                    />
-                    <span className="text-sm font-medium text-foreground">
-                      {COMPONENT_LABELS[component.name]}
-                    </span>
+          <ul
+            aria-label="System checks grid"
+            className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4"
+          >
+            {healthQuery.data?.components.map((component) => {
+              const Icon = COMPONENT_ICONS[component.name];
+              const iconContainerTone =
+                component.status === "down"
+                  ? "bg-destructive-soft text-destructive"
+                  : component.status === "warn"
+                    ? "bg-warning-soft text-warning"
+                    : "bg-positive-soft text-positive";
+
+              return (
+                <li
+                  key={component.name}
+                  className="flex flex-col justify-between gap-2 rounded-lg border border-border bg-background p-4"
+                >
+                  <div className="flex flex-col gap-2">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <span
+                          className={`inline-flex shrink-0 items-center justify-center rounded-md p-1.5 ${iconContainerTone}`}
+                        >
+                          <Icon className="h-icon-sm w-icon-sm" strokeWidth={1.5} aria-hidden="true" />
+                        </span>
+                        <span className="text-sm font-medium text-foreground">
+                          {COMPONENT_LABELS[component.name]}
+                        </span>
+                      </div>
+                      <StatusBadge
+                        tone={component.status}
+                        label={STATUS_LABELS[component.status]}
+                      />
+                    </div>
+                    <p className="text-xs text-secondary-foreground">{component.message}</p>
                   </div>
-                  <p className="text-sm text-secondary-foreground">{component.message}</p>
                   {component.fix ? (
                     <p className="text-xs text-muted-foreground">Fix: {component.fix}</p>
                   ) : null}
-                </div>
-              </li>
-            ))}
+                </li>
+              );
+            })}
           </ul>
         )}
       </section>
@@ -691,35 +736,39 @@ export function HealthPage() {
         ) : backups.length === 0 ? (
           <p className="mt-4 text-sm text-muted-foreground">No backups recorded yet.</p>
         ) : (
-          <div className="mt-4 overflow-x-auto">
+          <div
+            data-testid="recent-backups-scroll"
+            className="mt-4 overflow-auto rounded-md border border-border"
+            style={{ height: "calc(var(--sidebar-width) + var(--space-16))" }}
+          >
             <table className="w-full border-collapse text-left text-sm">
-              <thead>
+              <thead className="sticky top-0 bg-surface-raised">
                 <tr className="h-table-row-dense border-b border-border text-xs text-muted-foreground">
-                  <th className="pr-4 font-medium">Started</th>
-                  <th className="pr-4 font-medium">Reason</th>
-                  <th className="pr-4 font-medium">Status</th>
-                  <th className="pr-4 text-right font-medium">Size</th>
-                  <th className="pr-4 font-medium">Mirror</th>
-                  <th className="pr-4 font-medium">External drive</th>
-                  <th className="font-medium">Restore test</th>
+                  <th className="px-3 font-medium">Started</th>
+                  <th className="px-3 font-medium">Reason</th>
+                  <th className="px-3 font-medium">Status</th>
+                  <th className="px-3 text-right font-medium">Size</th>
+                  <th className="px-3 font-medium">Mirror</th>
+                  <th className="px-3 font-medium">External drive</th>
+                  <th className="px-3 font-medium">Restore test</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-border">
                 {backups.map((run) => (
                   <tr key={run.id} className="h-table-row">
-                    <td className="pr-4 tabular-nums">{formatTimestamp(run.startedAt)}</td>
-                    <td className="pr-4">{run.reason}</td>
-                    <td className="pr-4">
+                    <td className="px-3 tabular-nums">{formatTimestamp(run.startedAt)}</td>
+                    <td className="px-3">{run.reason}</td>
+                    <td className="px-3">
                       <StatusBadge tone={getBackupStatusTone(run.status)} label={run.status} />
                     </td>
-                    <td className="pr-4 text-right tabular-nums">{formatBytes(run.sizeBytes)}</td>
-                    <td className="pr-4">{run.copiedToMirror ? "Copied" : "No"}</td>
-                    <td className="pr-4">
+                    <td className="px-3 text-right tabular-nums">{formatBytes(run.sizeBytes)}</td>
+                    <td className="px-3">{run.copiedToMirror ? "Copied" : "No"}</td>
+                    <td className="px-3">
                       {run.copiedToExternal
                         ? formatTimestamp(run.externalConfirmedAt, "Confirmed")
                         : "Not confirmed"}
                     </td>
-                    <td className="tabular-nums">
+                    <td className="px-3 tabular-nums">
                       {formatTimestamp(run.restoreVerifiedAt, "Not yet")}
                     </td>
                   </tr>
