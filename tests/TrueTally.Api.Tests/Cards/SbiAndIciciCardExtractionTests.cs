@@ -410,7 +410,11 @@ public sealed class SbiAndIciciCardExtractionTests
             }
             """);
 
-        // Cycle 2: SBI carries exact unrounded 43,789.61 forward into next month's Previous Balance -> 43,789.61 - 11,197.82 + 2,500.00 = 35,091.79 vs 35,092.00 printed.
+        // Cycle 2: SBI carries exact unrounded 43,789.61 forward into next month's Previous Balance ->
+        // fee reversal (1499.00 C, EXCL TAX 269.82) + payment (11,197.82 C) + skipped EMI (EXCL TAX 134.04) ->
+        // net IGST CR @ 18.00% (135.78 C) + INTEREST ON EMI (744.67 D) + purchase (2,500.00 D).
+        // Summary credits = 12,966.64 vs C lines = 12,832.60 (gap 134.04); summary debits = 2,634.04 + 744.67 = 3,378.71 vs D lines = 3,244.67 (gap 134.04).
+        // Exact closing = 43,789.61 - 12,832.60 + 3,244.67 = 34,201.68 vs printed rounded 34,202.00.
         replay.Enqueue("""
             {
               "accountType": "CREDIT CARD",
@@ -418,18 +422,22 @@ public sealed class SbiAndIciciCardExtractionTests
               "periodStart": "2026-12-01",
               "periodEnd": "2026-12-31",
               "openingBalance": "43789.61",
-              "closingBalance": "35092.00",
-              "summaryDebitParts": ["2500.00", "0.00"],
-              "summaryCreditParts": ["11197.82"],
+              "closingBalance": "34202.00",
+              "summaryDebitParts": ["2634.04", "744.67"],
+              "summaryCreditParts": ["12966.64"],
+              "taxHints": ["134.04"],
               "lines": [
-                { "postingDate": "2026-12-10", "amount": "11197.82", "direction": "C", "reference": null, "description": "DIRECT DEBIT PAYMENT(ACH)", "page": 1, "rowOnPage": 1 },
-                { "postingDate": "2026-12-15", "amount": "2500.00", "direction": "D", "reference": null, "description": "GROCERY MART", "page": 1, "rowOnPage": 2 }
+                { "postingDate": "2026-12-01", "amount": "1499.00", "direction": "C", "reference": null, "description": "SBR ANNUAL FEE REVERSA(EXCL TAX 269.82)", "page": 1, "rowOnPage": 1 },
+                { "postingDate": "2026-12-10", "amount": "11197.82", "direction": "C", "reference": null, "description": "DIRECT DEBIT PAYMENT(ACH)", "page": 1, "rowOnPage": 2 },
+                { "postingDate": "2026-12-31", "amount": "744.67", "direction": "D", "reference": null, "description": "INTEREST ON EMI", "page": 1, "rowOnPage": 4 },
+                { "postingDate": "2026-12-31", "amount": "135.78", "direction": "C", "reference": null, "description": "IGST CR @ 18.00%", "page": 1, "rowOnPage": 5 },
+                { "postingDate": "2026-12-15", "amount": "2500.00", "direction": "D", "reference": null, "description": "GROCERY MART", "page": 1, "rowOnPage": 6 }
               ]
             }
             """);
 
         var pdf1 = BuildSyntheticSbiCardPdf("Nov 2026", "58,148.44", "43,789.00");
-        var pdf2 = BuildSyntheticSbiCardPdf("Dec 2026", "43,789.61", "35,092.00");
+        var pdf2 = BuildSyntheticSbiCardPdf("Dec 2026", "43,789.61", "34,202.00");
 
         int doc1Id;
         int doc2Id;
@@ -465,7 +473,7 @@ public sealed class SbiAndIciciCardExtractionTests
         }
 
         var accountAfterDec = await harness.Client.GetFromJsonAsync<AccountDto>($"/api/accounts/{sbiCardAccountId}");
-        accountAfterDec!.Balance.ShouldBe("-35091.79");
+        accountAfterDec!.Balance.ShouldBe("-34201.68");
 
         var novChecklist = await harness.Client.GetFromJsonAsync<CloseChecklistDto>("/api/months/2026-11/checklist");
         novChecklist!.Accounts.Single(a => a.AccountId == sbiCardAccountId).BalancesMatch.ShouldBe(true);

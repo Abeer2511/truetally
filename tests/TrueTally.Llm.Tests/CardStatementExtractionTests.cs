@@ -18,7 +18,8 @@ public sealed class CardStatementExtractionTests
     [Fact]
     public void Sbi_card_prompt_instructs_Total_Outstanding_and_excludes_Total_Amount_Due()
     {
-        CardStatementExtraction.PromptVersion.ShouldBe("card-v4");
+        CardStatementExtraction.PromptVersion.ShouldBe("card-v5");
+        CardStatementExtraction.SchemaVersion.ShouldBe("2.1");
 
         var wordDoc = WordDocumentJson.ReadFromFile(LocateFixturePath("cards", "sbi", "sbi-pulse-0826.words.json"));
         var req = CardStatementExtraction.BuildCardRequest(DocTypes.SbiCard, documentId: null, wordDoc);
@@ -27,7 +28,11 @@ public sealed class CardStatementExtractionTests
         req.SystemPrompt.ShouldContain("*Total Amount Due");
         req.SystemPrompt.ShouldContain("Monthly Installments");
         req.SystemPrompt.ShouldContain("TRANSFER TO MERCHANT EMI");
+        req.SystemPrompt.ShouldContain("taxHints");
         req.SystemPrompt.ShouldContain("NEVER");
+
+        req.JsonSchema.GetProperty("required").EnumerateArray().Select(static e => e.GetString()).ShouldContain("taxHints");
+        req.JsonSchema.GetProperty("properties").TryGetProperty("taxHints", out _).ShouldBeTrue();
     }
 
     public static IEnumerable<object[]> AxisCardFixtureScenarios()
@@ -513,6 +518,155 @@ public sealed class CardStatementExtractionTests
         var iciciFailed = ExtractedStatementVerifier.Verify(DocTypes.IciciCard, axisSmallDiff);
         iciciFailed.Passed.ShouldBeFalse();
         iciciFailed.FailedCheck.ShouldBe("closing_balance");
+    }
+
+    [Fact]
+    public void Sbi_card_netted_igst_reconciles_with_tax_hints_and_rejects_unexplained_or_asymmetric_gaps()
+    {
+        // Replayed sbi-pulse-1226 fixture: summaryCredits = 22,605.99 vs C lines = 22,453.19 (gap 152.80),
+        // summaryDebits = 26,372.81 + 848.92 = 27,221.73 vs D lines = 27,068.92 (gap 152.81),
+        // printed IGST CR @ 92.63% 154.79 C, and 80,516.36 -> 85,131.78 rounded vs 85,132.09 exact line balance.
+        var wordDoc1226 = WordDocumentJson.ReadFromFile(LocateFixturePath("cards", "sbi", "sbi-pulse-1226.words.json"));
+        var req1226 = CardStatementExtraction.BuildCardRequest(DocTypes.SbiCard, documentId: null, wordDoc1226);
+        req1226.DocumentText.ShouldContain("IGST CR");
+
+        const string valid1226Json = """
+            {
+              "accountType": "CREDIT CARD",
+              "maskedAccountNumber": "CRAV CRAV CRAV PI32",
+              "periodStart": "2026-11-06",
+              "periodEnd": "2026-12-05",
+              "openingBalance": "80516.36",
+              "closingBalance": "85131.78",
+              "summaryDebitParts": ["26372.81", "848.92"],
+              "summaryCreditParts": ["22605.99"],
+              "taxHints": [],
+              "lines": [
+                { "postingDate": "2026-11-05", "amount": "1708.86", "direction": "C", "reference": null, "description": "JOR MARONG FEE HAVORZE(TORI TAX 825.77)", "page": 1, "rowOnPage": 1 },
+                { "postingDate": "2026-11-19", "amount": "20589.54", "direction": "C", "reference": "451ZU030784", "description": "PAYMENT JORENLOR 451ZU030784POY8BUB9D9HZ", "page": 1, "rowOnPage": 2 },
+                { "postingDate": "2026-12-05", "amount": "848.92", "direction": "D", "reference": null, "description": "INTEREST ON EMI", "page": 1, "rowOnPage": 4 },
+                { "postingDate": "2026-12-05", "amount": "154.79", "direction": "C", "reference": null, "description": "IGST CR @ 92.63%", "page": 1, "rowOnPage": 5 },
+                { "postingDate": "2026-11-24", "amount": "11400.00", "direction": "D", "reference": null, "description": "FALINPE KELINQU IN (Riv in vond)", "page": 1, "rowOnPage": 6 },
+                { "postingDate": "2026-11-24", "amount": "14820.00", "direction": "D", "reference": null, "description": "FALINPE KELINQU IN (Riv in vond)", "page": 1, "rowOnPage": 7 }
+              ]
+            }
+            """;
+
+        var ok1226 = ExtractedStatementVerifier.Verify(DocTypes.SbiCard, valid1226Json);
+        ok1226.Passed.ShouldBeTrue(ok1226.FailedDetail);
+        ok1226.StagedStatement.ShouldNotBeNull();
+        ok1226.StagedStatement.Sections[0].ClosingBalance.ShouldBe(Money.FromDecimal(85132.09m));
+        ok1226.WarningNote.ShouldNotBeNull();
+
+        // Explicit taxHints from skipped M row (EXCL TAX 134.04) alongside fee reversal (EXCL TAX 269.82) and net IGST CR (135.78):
+        const string nettedWithTaxHints = """
+            {
+              "accountType": "CREDIT CARD",
+              "maskedAccountNumber": "XXXX XXXX XXXX XX32",
+              "periodStart": "2026-11-06",
+              "periodEnd": "2026-12-05",
+              "openingBalance": "70628.39",
+              "closingBalance": "74677.00",
+              "summaryDebitParts": ["23134.04", "744.67"],
+              "summaryCreditParts": ["19829.82"],
+              "taxHints": ["134.04"],
+              "lines": [
+                { "postingDate": "2026-11-05", "amount": "1499.00", "direction": "C", "reference": null, "description": "SBR ANNUAL FEE REVERSA(EXCL TAX 269.82)", "page": 1, "rowOnPage": 1 },
+                { "postingDate": "2026-11-19", "amount": "18061.00", "direction": "C", "reference": "000AA111222", "description": "PAYMENT RECEIVED 000AA111222TESTREF99", "page": 1, "rowOnPage": 2 },
+                { "postingDate": "2026-12-05", "amount": "744.67", "direction": "D", "reference": null, "description": "INTEREST ON EMI", "page": 1, "rowOnPage": 4 },
+                { "postingDate": "2026-12-05", "amount": "135.78", "direction": "C", "reference": null, "description": "IGST CR @ 18.00%", "page": 1, "rowOnPage": 5 },
+                { "postingDate": "2026-11-24", "amount": "10000.00", "direction": "D", "reference": null, "description": "MERCHANT ONE IN (Pay in EMIs)", "page": 1, "rowOnPage": 7 },
+                { "postingDate": "2026-11-24", "amount": "13000.00", "direction": "D", "reference": null, "description": "MERCHANT TWO IN (Pay in EMIs)", "page": 1, "rowOnPage": 8 }
+              ]
+            }
+            """;
+
+        var okWithHints = ExtractedStatementVerifier.Verify(DocTypes.SbiCard, nettedWithTaxHints);
+        okWithHints.Passed.ShouldBeTrue(okWithHints.FailedDetail);
+        okWithHints.StagedStatement!.Sections[0].ClosingBalance.ShouldBe(Money.FromDecimal(74677.28m));
+        okWithHints.WarningNote.ShouldNotBeNull();
+        okWithHints.WarningNote.ShouldContain("134.04");
+
+        // Legacy review JSON without taxHints still passes via |269.82 - 135.78| = 134.04 algebraic proof.
+        var withoutHints = nettedWithTaxHints.Replace("\"taxHints\": [\"134.04\"],", string.Empty, StringComparison.Ordinal);
+        var okWithoutHints = ExtractedStatementVerifier.Verify(DocTypes.SbiCard, withoutHints);
+        okWithoutHints.Passed.ShouldBeTrue(okWithoutHints.FailedDetail);
+        okWithoutHints.StagedStatement!.Sections[0].ClosingBalance.ShouldBe(Money.FromDecimal(74677.28m));
+
+        // Same-cycle fee + reversal cancelling IGST to zero (no IGST row printed) passes via EXCL TAX 269.82.
+        const string zeroNetTaxJson = """
+            {
+              "accountType": "CREDIT CARD",
+              "maskedAccountNumber": "XXXX XXXX XXXX XX32",
+              "periodStart": "2026-11-06",
+              "periodEnd": "2026-12-05",
+              "openingBalance": "1000.00",
+              "closingBalance": "1000.00",
+              "summaryDebitParts": ["1499.00", "269.82"],
+              "summaryCreditParts": ["1768.82"],
+              "taxHints": [],
+              "lines": [
+                { "postingDate": "2026-11-05", "amount": "1499.00", "direction": "D", "reference": null, "description": "ANNUAL FEE CHARGED (EXCL TAX 269.82)", "page": 1, "rowOnPage": 1 },
+                { "postingDate": "2026-11-05", "amount": "1499.00", "direction": "C", "reference": null, "description": "SBR ANNUAL FEE REVERSA(EXCL TAX 269.82)", "page": 1, "rowOnPage": 2 }
+              ]
+            }
+            """;
+        var okZeroNet = ExtractedStatementVerifier.Verify(DocTypes.SbiCard, zeroNetTaxJson);
+        okZeroNet.Passed.ShouldBeTrue(okZeroNet.FailedDetail);
+
+        // Dropped paise in summaryDebitParts ("23134.00" vs "23134.04" -> asymmetric 0.04 diff) must still fail total_debits.
+        var asymmetricJson = nettedWithTaxHints.Replace("\"23134.04\"", "\"23134.00\"", StringComparison.Ordinal);
+        var asymmetricFailed = ExtractedStatementVerifier.Verify(DocTypes.SbiCard, asymmetricJson);
+        asymmetricFailed.Passed.ShouldBeFalse();
+        asymmetricFailed.FailedCheck.ShouldBe("total_debits");
+
+        // Equal gaps that do NOT match tax evidence (e.g. dropping 500.00 D + 500.00 C on top of 134.04 tax gap) must fail.
+        var extraDroppedPairJson = nettedWithTaxHints
+            .Replace("\"23134.04\"", "\"23634.04\"", StringComparison.Ordinal)
+            .Replace("\"19829.82\"", "\"20329.82\"", StringComparison.Ordinal);
+        var extraDroppedFailed = ExtractedStatementVerifier.Verify(DocTypes.SbiCard, extraDroppedPairJson);
+        extraDroppedFailed.Passed.ShouldBeFalse();
+        extraDroppedFailed.FailedCheck.ShouldBe("total_debits");
+
+        // Equal gaps with no tax line and no EXCL TAX evidence at all must fail.
+        const string nonTaxEqualGap = """
+            {
+              "accountType": "CREDIT CARD",
+              "maskedAccountNumber": "XXXX XXXX XXXX XX32",
+              "periodStart": "2026-11-06",
+              "periodEnd": "2026-12-05",
+              "openingBalance": "1000.00",
+              "closingBalance": "1000.00",
+              "summaryDebitParts": ["500.00", "0.00"],
+              "summaryCreditParts": ["500.00"],
+              "taxHints": [],
+              "lines": []
+            }
+            """;
+        var nonTaxFailed = ExtractedStatementVerifier.Verify(DocTypes.SbiCard, nonTaxEqualGap);
+        nonTaxFailed.Passed.ShouldBeFalse();
+        nonTaxFailed.FailedCheck.ShouldBe("total_debits");
+
+        // Axis Card and ICICI Card never allow netted-tax gaps.
+        const string axisNettedAttempt = """
+            {
+              "accountType": "CREDIT CARD",
+              "maskedAccountNumber": "623564******7161",
+              "periodStart": "2026-11-06",
+              "periodEnd": "2026-12-05",
+              "openingBalance": "1000.00",
+              "closingBalance": "1000.00",
+              "summaryDebitParts": ["134.04", "0.00", "0.00"],
+              "summaryCreditParts": ["134.04", "0.00"],
+              "taxHints": ["134.04"],
+              "lines": [
+                { "postingDate": "2026-12-05", "amount": "135.78", "direction": "C", "reference": null, "description": "IGST CR @ 18.00%", "page": 1, "rowOnPage": 1 },
+                { "postingDate": "2026-12-05", "amount": "135.78", "direction": "D", "reference": null, "description": "PURCHASE", "page": 1, "rowOnPage": 2 }
+              ]
+            }
+            """;
+        ExtractedStatementVerifier.Verify(DocTypes.AxisCard, axisNettedAttempt).Passed.ShouldBeFalse();
+        ExtractedStatementVerifier.Verify(DocTypes.IciciCard, axisNettedAttempt).Passed.ShouldBeFalse();
     }
 
     [Fact]

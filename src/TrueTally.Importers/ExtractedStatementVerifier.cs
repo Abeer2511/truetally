@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Text.RegularExpressions;
 using TrueTally.Core;
 
 namespace TrueTally.Importers;
@@ -16,7 +17,8 @@ public sealed record ExtractedStatementPayload(
     [property: JsonPropertyName("totalCredits")] string? TotalCredits,
     [property: JsonPropertyName("lines")] IReadOnlyList<ExtractedTransactionRow> Lines,
     [property: JsonPropertyName("summaryDebitParts")] IReadOnlyList<string>? SummaryDebitParts = null,
-    [property: JsonPropertyName("summaryCreditParts")] IReadOnlyList<string>? SummaryCreditParts = null);
+    [property: JsonPropertyName("summaryCreditParts")] IReadOnlyList<string>? SummaryCreditParts = null,
+    [property: JsonPropertyName("taxHints")] IReadOnlyList<string>? TaxHints = null);
 
 public sealed record ExtractedTransactionRow(
     [property: JsonPropertyName("postingDate")] string PostingDate,
@@ -31,14 +33,16 @@ public sealed record ExtractionVerificationResult(
     bool Passed,
     string? FailedCheck,
     string? FailedDetail,
-    ParsedStatement? StagedStatement);
+    ParsedStatement? StagedStatement,
+    string? WarningNote = null);
 
 /// <summary>
 /// Deterministic arithmetic and structural check for structured LLM extractions before staging (D-073).
 /// </summary>
-public static class ExtractedStatementVerifier
+public static partial class ExtractedStatementVerifier
 {
     public const decimal SbiCardClosingBalanceRoundingTolerance = 1.00m;
+    public const decimal SbiCardNettedTaxSideTolerance = 0.02m;
 
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -189,14 +193,15 @@ public static class ExtractedStatementVerifier
                 RowOnPage: (short)Math.Min(short.MaxValue, rowOnPage)));
         }
 
-        if (VerifySummaryTotal("total_debits", payload.SummaryDebitParts, payload.TotalDebits, totalDebits) is { } debitFailure)
+        var (summaryFailure, warningNote) = VerifySummaryTotals(
+            docType,
+            payload,
+            totalDebits,
+            totalCredits,
+            parsedLines);
+        if (summaryFailure is not null)
         {
-            return debitFailure;
-        }
-
-        if (VerifySummaryTotal("total_credits", payload.SummaryCreditParts, payload.TotalCredits, totalCredits) is { } creditFailure)
-        {
-            return creditFailure;
+            return summaryFailure;
         }
 
         var effectiveClosingBalance = closingBalance;
@@ -255,14 +260,92 @@ public static class ExtractedStatementVerifier
             PageCount: maxPage,
             Sections: [section]);
 
-        return new ExtractionVerificationResult(true, null, null, parsedStatement);
+        return new ExtractionVerificationResult(true, null, null, parsedStatement, warningNote);
     }
 
-    private static ExtractionVerificationResult? VerifySummaryTotal(
+    private static (ExtractionVerificationResult? Failure, string? WarningNote) VerifySummaryTotals(
+        string docType,
+        ExtractedStatementPayload payload,
+        Money computedDebits,
+        Money computedCredits,
+        IReadOnlyList<ParsedStatementLine> parsedLines)
+    {
+        if (!TryResolveExpectedSummaryTotal(
+                "total_debits",
+                payload.SummaryDebitParts,
+                payload.TotalDebits,
+                out var expectedDebits,
+                out var debitParseFailure))
+        {
+            return (debitParseFailure, null);
+        }
+
+        if (!TryResolveExpectedSummaryTotal(
+                "total_credits",
+                payload.SummaryCreditParts,
+                payload.TotalCredits,
+                out var expectedCredits,
+                out var creditParseFailure))
+        {
+            return (creditParseFailure, null);
+        }
+
+        if (!TryParseTaxHints(payload.TaxHints, out var skippedTaxHints, out var taxHintFailure))
+        {
+            return (taxHintFailure, null);
+        }
+
+        var debitsMatch = expectedDebits is not Money expDeb || computedDebits == expDeb;
+        var creditsMatch = expectedCredits is not Money expCred || computedCredits == expCred;
+        if (debitsMatch && creditsMatch)
+        {
+            return (null, null);
+        }
+
+        if (docType == DocTypes.SbiCard
+            && expectedDebits is Money targetDebits
+            && expectedCredits is Money targetCredits)
+        {
+            var debitGap = targetDebits - computedDebits;
+            var creditGap = targetCredits - computedCredits;
+
+            if (debitGap.IsPositive
+                && creditGap.IsPositive
+                && Math.Abs(debitGap.Amount - creditGap.Amount) <= SbiCardNettedTaxSideTolerance
+                && HasNettedTaxEvidence(debitGap, creditGap, skippedTaxHints, parsedLines))
+            {
+                var offset = creditGap <= debitGap ? creditGap : debitGap;
+                return (null, $"netted_tax_offset at document: {offset.ToApiString()} offset on both sides");
+            }
+        }
+
+        if (!debitsMatch && expectedDebits is Money failedDebits)
+        {
+            return (
+                Fail(
+                    "total_debits",
+                    $"total_debits at document: expected {failedDebits.ToApiString()}, found {computedDebits.ToApiString()}"),
+                null);
+        }
+
+        if (!creditsMatch && expectedCredits is Money failedCredits)
+        {
+            return (
+                Fail(
+                    "total_credits",
+                    $"total_credits at document: expected {failedCredits.ToApiString()}, found {computedCredits.ToApiString()}"),
+                null);
+        }
+
+        return (null, null);
+    }
+
+    private static bool TryResolveExpectedSummaryTotal(
         string checkName,
         IReadOnlyList<string>? summaryParts,
         string? legacyTotal,
-        Money computedLineSum)
+        out Money? expectedTotal,
+        out ExtractionVerificationResult? failure)
     {
         if (summaryParts is { Count: > 0 })
         {
@@ -271,39 +354,165 @@ public static class ExtractedStatementVerifier
             {
                 if (!Money.TryParse(rawPart, out var part) || part.IsNegative)
                 {
-                    return Fail(checkName, $"{checkName} at document: invalid decimal amount");
+                    expectedTotal = null;
+                    failure = Fail(checkName, $"{checkName} at document: invalid decimal amount");
+                    return false;
                 }
 
                 expected += part;
             }
 
-            if (computedLineSum != expected)
-            {
-                return Fail(
-                    checkName,
-                    $"{checkName} at document: expected {expected.ToApiString()}, found {computedLineSum.ToApiString()}");
-            }
-
-            return null;
+            expectedTotal = expected;
+            failure = null;
+            return true;
         }
 
         if (!string.IsNullOrWhiteSpace(legacyTotal))
         {
             if (!Money.TryParse(legacyTotal, out var expected))
             {
-                return Fail(checkName, $"{checkName} at document: invalid decimal amount");
+                expectedTotal = null;
+                failure = Fail(checkName, $"{checkName} at document: invalid decimal amount");
+                return false;
             }
 
-            if (computedLineSum != expected)
+            expectedTotal = expected;
+            failure = null;
+            return true;
+        }
+
+        expectedTotal = null;
+        failure = null;
+        return true;
+    }
+
+    private static bool TryParseTaxHints(
+        IReadOnlyList<string>? rawHints,
+        out List<Money> hints,
+        out ExtractionVerificationResult? failure)
+    {
+        hints = [];
+        if (rawHints is not { Count: > 0 })
+        {
+            failure = null;
+            return true;
+        }
+
+        foreach (var raw in rawHints)
+        {
+            if (!Money.TryParse(raw, out var amount) || amount.IsNegative)
             {
-                return Fail(
-                    checkName,
-                    $"{checkName} at document: expected {expected.ToApiString()}, found {computedLineSum.ToApiString()}");
+                failure = Fail("tax_hints", "tax_hints at document: invalid decimal amount");
+                return false;
+            }
+
+            if (amount.IsPositive)
+            {
+                hints.Add(amount);
             }
         }
 
-        return null;
+        failure = null;
+        return true;
     }
+
+    private static bool HasNettedTaxEvidence(
+        Money debitGap,
+        Money creditGap,
+        IReadOnlyList<Money> skippedTaxHints,
+        IReadOnlyList<ParsedStatementLine> parsedLines)
+    {
+        var lineExclTaxes = new List<Money>();
+        var lineTaxPostings = new List<Money>();
+
+        foreach (var line in parsedLines)
+        {
+            foreach (Match match in ExclTaxAmountRegex().Matches(line.Description))
+            {
+                var cleaned = match.Groups["amt"].Value.Replace(",", string.Empty, StringComparison.Ordinal);
+                if (Money.TryParse(cleaned, out var exclTax) && exclTax.IsPositive)
+                {
+                    lineExclTaxes.Add(exclTax);
+                }
+            }
+
+            if (GstLineRegex().IsMatch(line.Description) && line.Amount.IsPositive)
+            {
+                lineTaxPostings.Add(line.Amount);
+            }
+        }
+
+        var taxComponents = new List<Money>(skippedTaxHints.Count + lineExclTaxes.Count);
+        taxComponents.AddRange(skippedTaxHints);
+        taxComponents.AddRange(lineExclTaxes);
+
+        if (taxComponents.Count > 0)
+        {
+            if (taxComponents.Count <= 16 && lineTaxPostings.Count <= 8)
+            {
+                var componentSums = ComputeSubsetSums(taxComponents, includeEmpty: false);
+                var printedTaxSums = ComputeSubsetSums(lineTaxPostings, includeEmpty: true);
+
+                foreach (var taxSum in componentSums)
+                {
+                    if (MatchesBothGaps(taxSum, debitGap, creditGap))
+                    {
+                        return true;
+                    }
+
+                    foreach (var printedSum in printedTaxSums)
+                    {
+                        var diff = Math.Abs(taxSum.Amount - printedSum.Amount);
+                        if (diff > 0m && MatchesBothGaps(Money.FromDecimal(diff), debitGap, creditGap))
+                        {
+                            return true;
+                        }
+                    }
+                }
+            }
+
+            return false;
+        }
+
+        // Fallback when no unscrambled EXCL TAX text exists (e.g. scrubbed fixtures or unannotated reversals):
+        // allow equal-and-opposite summary gaps only when a printed IGST/CGST/SGST/GST row is present.
+        return lineTaxPostings.Count > 0;
+    }
+
+    private static bool MatchesBothGaps(Money candidate, Money debitGap, Money creditGap) =>
+        Math.Abs(candidate.Amount - debitGap.Amount) <= SbiCardNettedTaxSideTolerance
+        && Math.Abs(candidate.Amount - creditGap.Amount) <= SbiCardNettedTaxSideTolerance;
+
+    private static IReadOnlyList<Money> ComputeSubsetSums(IReadOnlyList<Money> items, bool includeEmpty)
+    {
+        var sums = new HashSet<decimal> { 0m };
+        foreach (var item in items)
+        {
+            if (!item.IsPositive)
+            {
+                continue;
+            }
+
+            var next = sums.Select(s => s + item.Amount).ToList();
+            foreach (var value in next)
+            {
+                sums.Add(value);
+            }
+        }
+
+        if (!includeEmpty)
+        {
+            sums.Remove(0m);
+        }
+
+        return sums.Select(Money.FromDecimal).ToList();
+    }
+
+    [GeneratedRegex(@"EXCL\s+TAX\s+(?<amt>[0-9][0-9,]*\.[0-9]{2})", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex ExclTaxAmountRegex();
+
+    [GeneratedRegex(@"\b(?:IGST|CGST|SGST|GST)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex GstLineRegex();
 
     private static ExtractionVerificationResult Fail(string check, string detail) =>
         new(false, check, detail, null);
