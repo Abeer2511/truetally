@@ -9,7 +9,7 @@ namespace TrueTally.Llm;
 /// </summary>
 public static class CardStatementExtraction
 {
-    public const string PromptVersion = "card-v3";
+    public const string PromptVersion = "card-v4";
     public const string SchemaVersion = "2.0";
 
     private sealed record IssuerExtractionSpec(
@@ -47,15 +47,19 @@ public static class CardStatementExtraction
                 SpecificGuidance:
                 """
                 Issuer rules (SBI Card):
-                - Top `ACCOUNT SUMMARY` row columns: `Previous Balance`, `Payments, Credits & Adjustments` (or `Payments & Credits`), `Purchases & Other Debits`, `Fee, Tax & Interest Charges`, and `Total Outstanding` (alongside `*Total Amount Due` at top-left).
+                - Top `ACCOUNT SUMMARY` row columns: `Previous Balance`, `Payments, Reversals & other Credits` (or `Payments, Credits & Adjustments` / `Payments & Credits`), `Purchases & Other Debits`, `Fee, Taxes & Interest Charges` (or `Fee, Tax & Interest Charges`), and `Total Outstanding` (alongside `*Total Amount Due` at top-left).
                 - `openingBalance`: copy `Previous Balance` verbatim as a decimal string (`Dr` positive, `Cr` negative, `0.00` if zero).
                 - `closingBalance`: ALWAYS copy `Total Outstanding` verbatim from the `ACCOUNT SUMMARY` table (`Dr` positive, `Cr` negative, `0.00` if zero). NEVER use `*Total Amount Due` (SBI Card rounds `*Total Amount Due` to the nearest rupee), `Minimum Amount Due`, `Reward Points`, or `Credit Limit`.
-                - `summaryDebitParts`: copy `[ "<Purchases & Other Debits>", "<Fee, Tax & Interest Charges>" ]` verbatim (do NOT add them in your head).
-                - `summaryCreditParts`: copy `[ "<Payments, Credits & Adjustments>" ]` verbatim.
+                - `summaryDebitParts`: copy `[ "<Purchases & Other Debits>", "<Fee, Taxes & Interest Charges>" ]` verbatim (do NOT add them in your head).
+                - `summaryCreditParts`: copy `[ "<Payments, Reversals & other Credits>" ]` verbatim.
                 - `periodStart` and `periodEnd`: parse `for Statement Period: DD MMM YY to DD MMM YY` into `YYYY-MM-DD`.
                 - `maskedAccountNumber`: extract the masked `Credit Card Number` shown near top-left (even if only the last 2 digits are unmasked, e.g. `XXXX XXXX XXXX XX32`).
-                - Transaction rows have `Date` formatted like `25 Jul 26` -> convert to `YYYY-MM-DD`, `Transaction Details`, and `Amount` ending with `C` (payment/refund -> `direction = "C"`) or `D` (purchase/fee/GST/interest -> `direction = "D"`).
-                - Ignore Reward Points summary (`Earned`, `Points`), cash/fuel surcharge waiver summaries (`Savings and Earnings Summary`), Fee Schedule tables, and multi-page Terms & Conditions / MITC prose pages.
+                - Transaction rows have `Date` formatted like `25 Jul 26` -> convert to `YYYY-MM-DD`, `Transaction Details`, and `Amount` ending with a polarity letter.
+                - Extract ONLY rows whose amount ends with `C` (`direction = "C"`, e.g. payments, refunds, cashback, reversals) or `D` (`direction = "D"`, e.g. purchases including `#... (Pay in EMIs)`, fees, `INTEREST ON EMI`, `IGST DB`). If a tax/charge row such as `IGST DB @ 18.00%` or `IGST CR @ 18.00%` has a blank Date cell, inherit the `postingDate` of the row immediately above it.
+                - CRITICAL — SKIP greyed-out EMI installment and conversion rows:
+                  * NEVER extract rows whose amount ends with `M` (`Monthly Installments`, e.g. `FP EMI 02/06(EXCL TAX 166.39) 13,610.62 M`): those are informational installment lines whose principal is already included in `Previous Balance` and whose interest is already listed separately as an `INTEREST ON EMI ... D` row; they are NOT part of `Purchases & Other Debits` or `summaryDebitParts`.
+                  * NEVER extract greyed-out EMI conversion rows with no `C` or `D` suffix after the amount (e.g. `TRANSFER TO MERCHANT EMI 99,536.64`).
+                - Ignore `VALUE ADDED SERVICES` EMI summary tables on page 2, Reward Points summary (`Earned`, `Points`), cash/fuel surcharge waiver summaries (`Savings and Benefits Section` / `Savings and Earnings Summary`), Fee Schedule tables, and multi-page Terms & Conditions / MITC prose pages.
                 """),
             [DocTypes.IciciCard] = new(
                 DisplayName: "ICICI Bank Credit Card Statement (Amazon Pay / VISA / Mastercard)",
@@ -124,7 +128,7 @@ public static class CardStatementExtraction
         - Do NOT perform mental arithmetic or add numbers together anywhere in the output. Copy every printed summary number verbatim into `openingBalance`, `closingBalance`, `summaryDebitParts`, and `summaryCreditParts` — local C# code computes the sums.
         - All monetary strings (`openingBalance`, `closingBalance`, `summaryDebitParts[]`, `summaryCreditParts[]`, `lines[].amount`): plain decimal strings with 2 decimal places (`"1234.56"`, no currency symbols, no commas, no `Dr`/`Cr` suffixes).
         - Every `lines[].amount` must be strictly positive (`> 0.00`). Put debit/credit sign into `direction` (`"D"` for purchases/charges/fees/interest/GST/cash advance, `"C"` for payments/refunds/reversals/cashback credits).
-        - `lines` must list every transaction row from the card statement table in document order, with `postingDate` formatted `YYYY-MM-DD`, 1-based `page` matching `=== PAGE N ===`, and 1-based `rowOnPage` per page.
+        - `lines` must list every debit/credit transaction row from the card statement table in document order (skipping only rows explicitly excluded by the issuer rules below), with `postingDate` formatted `YYYY-MM-DD`, 1-based `page` matching `=== PAGE N ===`, and 1-based `rowOnPage` per page.
         - Copy `description` verbatim as printed (joining wrapped narration lines into a single line under 400 characters). Extract 12-digit UPI/ref or card transaction ref tokens into `reference` when clearly shown, otherwise `null`.
         - Never copy illustrative examples from Terms & Conditions, Minimum Amount Due calculation examples, or Late Payment Fee tables into `lines`.
 

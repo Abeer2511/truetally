@@ -356,6 +356,126 @@ public sealed class SbiAndIciciCardExtractionTests
         LogScan.AssertClean(harness.LogSink, ["AMAZON RETAIL IN", "AMAZON PRIME"]);
     }
 
+    [Fact]
+    public async Task Upload_sbi_card_with_rounded_Total_Outstanding_preserves_unrounded_balance_across_cycles()
+    {
+        await using var dbOwner = new TemporaryLocalDbDatabase();
+        await dbOwner.InitializeAsync();
+
+        var replay = new QueuedLlmGateway();
+        var clock = new FakeTimeProvider(new DateTimeOffset(2026, 12, 13, 14, 0, 0, TimeSpan.Zero));
+        await using var harness = await ApiTestHostHarness.StartAsync(
+            connectionString: dbOwner.ConnectionString,
+            timeProvider: clock,
+            configureServices: (services, _) =>
+            {
+                services.RemoveAll<ILlmGateway>();
+                services.AddSingleton<ILlmGateway>(replay);
+            });
+        await harness.UnlockAsync();
+
+        int sbiCardAccountId;
+        using (var resp = await harness.Client.PostAsJsonAsync("/api/accounts", new
+        {
+            kind = AccountKinds.CreditCard,
+            name = "SBI Pulse EMI",
+            institution = Institutions.SbiCard,
+            maskedIdentifier = "9032",
+            openingDate = "2026-10-05",
+            openingBalance = "-58148.44",
+        }))
+        {
+            resp.StatusCode.ShouldBe(HttpStatusCode.Created);
+            sbiCardAccountId = (await resp.Content.ReadFromJsonAsync<AccountDto>())!.Id;
+        }
+
+        // Cycle 1: 58,148.44 - 17,691.08 + 3,332.25 = 43,789.61 exact vs 43,789.00 printed rounded Total Outstanding.
+        replay.Enqueue("""
+            {
+              "accountType": "CREDIT CARD",
+              "maskedAccountNumber": "XXXX XXXX XXXX XX32",
+              "periodStart": "2026-10-06",
+              "periodEnd": "2026-11-30",
+              "openingBalance": "58148.44",
+              "closingBalance": "43789.00",
+              "summaryDebitParts": ["1559.30", "1772.95"],
+              "summaryCreditParts": ["17691.08"],
+              "lines": [
+                { "postingDate": "2026-10-09", "amount": "17691.08", "direction": "C", "reference": null, "description": "DIRECT DEBIT PAYMENT(ACH)", "page": 1, "rowOnPage": 1 },
+                { "postingDate": "2026-11-05", "amount": "929.38", "direction": "D", "reference": null, "description": "ANNUAL FEE", "page": 1, "rowOnPage": 2 },
+                { "postingDate": "2026-11-05", "amount": "573.12", "direction": "D", "reference": null, "description": "INTEREST ON EMI", "page": 1, "rowOnPage": 3 },
+                { "postingDate": "2026-11-05", "amount": "270.45", "direction": "D", "reference": null, "description": "IGST DB", "page": 1, "rowOnPage": 4 },
+                { "postingDate": "2026-10-17", "amount": "1559.30", "direction": "D", "reference": null, "description": "MERCHANT SHOP", "page": 1, "rowOnPage": 5 }
+              ]
+            }
+            """);
+
+        // Cycle 2: SBI carries exact unrounded 43,789.61 forward into next month's Previous Balance -> 43,789.61 - 11,197.82 + 2,500.00 = 35,091.79 vs 35,092.00 printed.
+        replay.Enqueue("""
+            {
+              "accountType": "CREDIT CARD",
+              "maskedAccountNumber": "XXXX XXXX XXXX XX32",
+              "periodStart": "2026-12-01",
+              "periodEnd": "2026-12-31",
+              "openingBalance": "43789.61",
+              "closingBalance": "35092.00",
+              "summaryDebitParts": ["2500.00", "0.00"],
+              "summaryCreditParts": ["11197.82"],
+              "lines": [
+                { "postingDate": "2026-12-10", "amount": "11197.82", "direction": "C", "reference": null, "description": "DIRECT DEBIT PAYMENT(ACH)", "page": 1, "rowOnPage": 1 },
+                { "postingDate": "2026-12-15", "amount": "2500.00", "direction": "D", "reference": null, "description": "GROCERY MART", "page": 1, "rowOnPage": 2 }
+              ]
+            }
+            """);
+
+        var pdf1 = BuildSyntheticSbiCardPdf("Nov 2026", "58,148.44", "43,789.00");
+        var pdf2 = BuildSyntheticSbiCardPdf("Dec 2026", "43,789.61", "35,092.00");
+
+        int doc1Id;
+        int doc2Id;
+        using (var form = new MultipartFormDataContent())
+        {
+            form.Add(new ByteArrayContent(pdf1), "files", "sbi-nov-emi.pdf");
+            form.Add(new ByteArrayContent(pdf2), "files", "sbi-dec-emi.pdf");
+            using var uploadResp = await harness.Client.PostAsync("/api/documents", form);
+            uploadResp.StatusCode.ShouldBe(HttpStatusCode.Accepted);
+            var uploaded = await uploadResp.Content.ReadFromJsonAsync<List<UploadResultDto>>();
+            doc1Id = uploaded![0].DocumentId!.Value;
+            doc2Id = uploaded[1].DocumentId!.Value;
+        }
+
+        var jobRunner = harness.Services.GetRequiredService<JobRunner>();
+        while (await jobRunner.ProcessNextPendingJobAsync())
+        {
+        }
+
+        var preview1 = await harness.Client.GetFromJsonAsync<ImportPreviewDto>($"/api/documents/{doc1Id}/preview");
+        preview1!.ClosingBalance.ShouldBe("43789.61");
+        preview1.RoundingAdjustments.ShouldBeEmpty();
+
+        foreach (var docId in new[] { doc1Id, doc2Id })
+        {
+            using var commitResp = await harness.Client.PostAsJsonAsync($"/api/documents/{docId}/commit", new
+            {
+                accountId = sbiCardAccountId,
+                sectionIndex = 0,
+                duplicateDecisions = Array.Empty<object>(),
+            });
+            commitResp.StatusCode.ShouldBe(HttpStatusCode.OK);
+        }
+
+        var accountAfterDec = await harness.Client.GetFromJsonAsync<AccountDto>($"/api/accounts/{sbiCardAccountId}");
+        accountAfterDec!.Balance.ShouldBe("-35091.79");
+
+        var novChecklist = await harness.Client.GetFromJsonAsync<CloseChecklistDto>("/api/months/2026-11/checklist");
+        novChecklist!.Accounts.Single(a => a.AccountId == sbiCardAccountId).BalancesMatch.ShouldBe(true);
+
+        var decChecklist = await harness.Client.GetFromJsonAsync<CloseChecklistDto>("/api/months/2026-12/checklist");
+        decChecklist!.Accounts.Single(a => a.AccountId == sbiCardAccountId).BalancesMatch.ShouldBe(true);
+
+        LogScan.AssertClean(harness.LogSink, ["MERCHANT SHOP", "GROCERY MART"]);
+    }
+
     private static byte[] BuildSyntheticIciciCardPdf(string prevBal, string totalDue)
     {
         using var builder = new PdfDocumentBuilder();

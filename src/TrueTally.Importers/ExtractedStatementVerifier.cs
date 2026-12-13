@@ -38,6 +38,8 @@ public sealed record ExtractionVerificationResult(
 /// </summary>
 public static class ExtractedStatementVerifier
 {
+    public const decimal SbiCardClosingBalanceRoundingTolerance = 1.00m;
+
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         PropertyNameCaseInsensitive = true,
@@ -197,11 +199,21 @@ public static class ExtractedStatementVerifier
             return creditFailure;
         }
 
+        var effectiveClosingBalance = closingBalance;
         if (running != closingBalance)
         {
-            return Fail(
-                "closing_balance",
-                $"closing_balance at document: expected {running.ToApiString()}, found {closingBalance.ToApiString()}");
+            var diff = Math.Abs(closingBalance.Amount - running.Amount);
+            if (docType == DocTypes.SbiCard && diff <= SbiCardClosingBalanceRoundingTolerance)
+            {
+                // SBI Card displays Total Outstanding rounded to whole rupees while carrying exact paise into the next cycle's Previous Balance.
+                effectiveClosingBalance = running;
+            }
+            else
+            {
+                return Fail(
+                    "closing_balance",
+                    $"closing_balance at document: expected {running.ToApiString()}, found {closingBalance.ToApiString()}");
+            }
         }
 
         var effectiveStart = periodStart
@@ -230,7 +242,7 @@ public static class ExtractedStatementVerifier
             PeriodStart: effectiveStart,
             PeriodEnd: effectiveEnd,
             OpeningBalance: openingBalance,
-            ClosingBalance: closingBalance,
+            ClosingBalance: effectiveClosingBalance,
             HasTransactionTable: parsedLines.Count > 0,
             Lines: parsedLines,
             RoundingAdjustments: []);

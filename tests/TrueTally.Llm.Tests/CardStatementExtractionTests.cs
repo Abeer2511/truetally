@@ -18,13 +18,15 @@ public sealed class CardStatementExtractionTests
     [Fact]
     public void Sbi_card_prompt_instructs_Total_Outstanding_and_excludes_Total_Amount_Due()
     {
-        CardStatementExtraction.PromptVersion.ShouldBe("card-v3");
+        CardStatementExtraction.PromptVersion.ShouldBe("card-v4");
 
         var wordDoc = WordDocumentJson.ReadFromFile(LocateFixturePath("cards", "sbi", "sbi-pulse-0826.words.json"));
         var req = CardStatementExtraction.BuildCardRequest(DocTypes.SbiCard, documentId: null, wordDoc);
 
         req.SystemPrompt.ShouldContain("Total Outstanding");
         req.SystemPrompt.ShouldContain("*Total Amount Due");
+        req.SystemPrompt.ShouldContain("Monthly Installments");
+        req.SystemPrompt.ShouldContain("TRANSFER TO MERCHANT EMI");
         req.SystemPrompt.ShouldContain("NEVER");
     }
 
@@ -405,8 +407,15 @@ public sealed class CardStatementExtractionTests
             ok.StagedStatement.Sections[0].ClosingBalance.ShouldBe(Money.FromDecimal(16478.02m));
             ok.StagedStatement.Sections[0].Lines.Count.ShouldBe(5);
 
-            // Unadjusted Total Outstanding (16,477.52 vs 16,478.02) fails closing_balance check cleanly.
-            var mismatchJson = validSbiJson.Replace("\"closingBalance\": \"16478.02\"", "\"closingBalance\": \"16477.52\"", StringComparison.Ordinal);
+            // Printed Total Outstanding rounded within ₹1.00 (16,477.52 vs 16,478.02 = ₹0.50) passes and preserves exact running balance.
+            var roundedJson = validSbiJson.Replace("\"closingBalance\": \"16478.02\"", "\"closingBalance\": \"16477.52\"", StringComparison.Ordinal);
+            var roundedOk = ExtractedStatementVerifier.Verify(DocTypes.SbiCard, roundedJson);
+            roundedOk.Passed.ShouldBeTrue(roundedOk.FailedDetail);
+            roundedOk.StagedStatement.ShouldNotBeNull();
+            roundedOk.StagedStatement.Sections[0].ClosingBalance.ShouldBe(Money.FromDecimal(16478.02m));
+
+            // Out-of-tolerance mismatch (> ₹1.00, e.g. 16,477.01 vs 16,478.02) fails closing_balance check cleanly.
+            var mismatchJson = validSbiJson.Replace("\"closingBalance\": \"16478.02\"", "\"closingBalance\": \"16477.01\"", StringComparison.Ordinal);
             var mismatched = ExtractedStatementVerifier.Verify(DocTypes.SbiCard, mismatchJson);
             mismatched.Passed.ShouldBeFalse();
             mismatched.FailedCheck.ShouldBe("closing_balance");
@@ -415,6 +424,95 @@ public sealed class CardStatementExtractionTests
         {
             Directory.Delete(keysDir, recursive: true);
         }
+    }
+
+    [Fact]
+    public void Sbi_card_emi_fixture_skips_M_installment_line_and_reconciles_whole_rupee_rounded_total_outstanding()
+    {
+        var wordDoc = WordDocumentJson.ReadFromFile(LocateFixturePath("cards", "sbi", "sbi-pulse-1126.words.json"));
+        var request = CardStatementExtraction.BuildCardRequest(DocTypes.SbiCard, documentId: null, wordDoc);
+
+        request.SystemPrompt.ShouldContain("Monthly Installments");
+        request.DocumentText.ShouldContain("INTEREST ON EMI");
+
+        // Scrubbed sbi-pulse-1126: 58,148.44 - 17,691.08 + (1,559.30 + 1,772.95) = 43,789.61 exact vs 43,789.36 printed Total Outstanding (diff = -0.25).
+        // The 8,438.58 M (Monthly Installments) line is excluded; INTEREST ON EMI (573.12 D) and IGST DB (270.45 D) are kept.
+        const string validEmiSbiJson = """
+            {
+              "accountType": "CREDIT CARD",
+              "maskedAccountNumber": "NELI NELI NELI PE83",
+              "periodStart": "2026-10-06",
+              "periodEnd": "2026-11-05",
+              "openingBalance": "58148.44",
+              "closingBalance": "43789.36",
+              "summaryDebitParts": ["1559.30", "1772.95"],
+              "summaryCreditParts": ["17691.08"],
+              "lines": [
+                { "postingDate": "2026-10-09", "amount": "17691.08", "direction": "C", "reference": "272ND049174", "description": "PAYMENT ZORANXER 272ND049174KLPIQYMISYM5", "page": 1, "rowOnPage": 1 },
+                { "postingDate": "2026-11-05", "amount": "929.38", "direction": "D", "reference": null, "description": "WORENA FEE SORINZE (MARO TAX 715.57)", "page": 1, "rowOnPage": 2 },
+                { "postingDate": "2026-11-05", "amount": "573.12", "direction": "D", "reference": null, "description": "INTEREST ON EMI", "page": 1, "rowOnPage": 3 },
+                { "postingDate": "2026-11-05", "amount": "270.45", "direction": "D", "reference": null, "description": "IGST DB @ 54.56%", "page": 1, "rowOnPage": 4 },
+                { "postingDate": "2026-10-17", "amount": "1559.30", "direction": "D", "reference": null, "description": "ZENOR HALO VONDELO IN (Kav in zora)", "page": 1, "rowOnPage": 5 }
+              ]
+            }
+            """;
+
+        var ok = ExtractedStatementVerifier.Verify(DocTypes.SbiCard, validEmiSbiJson);
+        ok.Passed.ShouldBeTrue(ok.FailedDetail);
+        ok.StagedStatement.ShouldNotBeNull();
+        ok.StagedStatement.Sections[0].OpeningBalance.ShouldBe(Money.FromDecimal(58148.44m));
+        ok.StagedStatement.Sections[0].ClosingBalance.ShouldBe(Money.FromDecimal(43789.61m));
+        ok.StagedStatement.Sections[0].Lines.Count.ShouldBe(5);
+        ok.StagedStatement.Sections[0].RoundingAdjustments.ShouldBeEmpty();
+
+        // Accidentally including the M (Monthly Installments) row as a D debit fails total_debits cleanly.
+        const string withMRowJson = """
+            {
+              "accountType": "CREDIT CARD",
+              "maskedAccountNumber": "NELI NELI NELI PE83",
+              "periodStart": "2026-10-06",
+              "periodEnd": "2026-11-05",
+              "openingBalance": "58148.44",
+              "closingBalance": "43789.36",
+              "summaryDebitParts": ["1559.30", "1772.95"],
+              "summaryCreditParts": ["17691.08"],
+              "lines": [
+                { "postingDate": "2026-10-09", "amount": "17691.08", "direction": "C", "reference": "272ND049174", "description": "PAYMENT ZORANXER 272ND049174KLPIQYMISYM5", "page": 1, "rowOnPage": 1 },
+                { "postingDate": "2026-11-05", "amount": "929.38", "direction": "D", "reference": null, "description": "WORENA FEE SORINZE (MARO TAX 715.57)", "page": 1, "rowOnPage": 2 },
+                { "postingDate": "2026-11-05", "amount": "8438.58", "direction": "D", "reference": null, "description": "VA EMI 45/59(OCHE TAX 547.20)", "page": 1, "rowOnPage": 3 },
+                { "postingDate": "2026-11-05", "amount": "573.12", "direction": "D", "reference": null, "description": "INTEREST ON EMI", "page": 1, "rowOnPage": 4 },
+                { "postingDate": "2026-11-05", "amount": "270.45", "direction": "D", "reference": null, "description": "IGST DB @ 54.56%", "page": 1, "rowOnPage": 5 },
+                { "postingDate": "2026-10-17", "amount": "1559.30", "direction": "D", "reference": null, "description": "ZENOR HALO VONDELO IN (Kav in zora)", "page": 1, "rowOnPage": 6 }
+              ]
+            }
+            """;
+
+        var withMFailed = ExtractedStatementVerifier.Verify(DocTypes.SbiCard, withMRowJson);
+        withMFailed.Passed.ShouldBeFalse();
+        withMFailed.FailedCheck.ShouldBe("total_debits");
+
+        // Axis Card and ICICI Card remain strictly exact (no ₹1.00 closing-balance rounding tolerance).
+        const string axisSmallDiff = """
+            {
+              "accountType": "CREDIT CARD",
+              "maskedAccountNumber": "623564******7161",
+              "periodStart": "2026-09-12",
+              "periodEnd": "2026-10-10",
+              "openingBalance": "100.00",
+              "closingBalance": "200.00",
+              "summaryDebitParts": ["100.39", "0.00", "0.00"],
+              "summaryCreditParts": ["0.00", "0.00"],
+              "lines": [
+                { "postingDate": "2026-09-20", "amount": "100.39", "direction": "D", "reference": null, "description": "PURCHASE", "page": 1, "rowOnPage": 1 }
+              ]
+            }
+            """;
+        var axisFailed = ExtractedStatementVerifier.Verify(DocTypes.AxisCard, axisSmallDiff);
+        axisFailed.Passed.ShouldBeFalse();
+        axisFailed.FailedCheck.ShouldBe("closing_balance");
+        var iciciFailed = ExtractedStatementVerifier.Verify(DocTypes.IciciCard, axisSmallDiff);
+        iciciFailed.Passed.ShouldBeFalse();
+        iciciFailed.FailedCheck.ShouldBe("closing_balance");
     }
 
     [Fact]
