@@ -5,6 +5,7 @@ import { UnlockScreen } from "@/features/auth/UnlockScreen";
 import { useSessionQuery } from "@/features/auth/useSession";
 import { HealthPage } from "@/features/health/HealthPage";
 import { ImportPage } from "@/features/import/ImportPage";
+import { KnowledgeBasePage } from "@/features/kb/KnowledgeBasePage";
 import { LedgerPage } from "@/features/ledger/LedgerPage";
 import { LinesPage } from "@/features/lines/LinesPage";
 import { MonthsPage } from "@/features/months/MonthsPage";
@@ -80,6 +81,7 @@ function SessionGate() {
             <Route path="/accounts" element={<AccountsPage />} />
             <Route path="/months" element={<MonthsPage />} />
             <Route path="/health" element={<HealthPage />} />
+            <Route path="/kb" element={<KnowledgeBasePage />} />
             <Route path="/settings" element={<SettingsPage />} />
             <Route path="*" element={<Navigate to="/" replace />} />
           </Route>

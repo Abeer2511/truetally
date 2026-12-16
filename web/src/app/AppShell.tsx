@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { NavLink, Link, Outlet } from "react-router";
 import { useQuery } from "@tanstack/react-query";
 import {
+  BookMarked,
   BookOpen,
   CalendarRange,
   HeartPulse,
@@ -27,6 +28,7 @@ const NAV_ITEMS = [
   { to: "/accounts", label: "Accounts", icon: Landmark, end: false },
   { to: "/months", label: "Months", icon: CalendarRange, end: false },
   { to: "/health", label: "Health", icon: HeartPulse, end: false },
+  { to: "/kb", label: "Knowledge base", icon: BookMarked, end: false },
   { to: "/settings", label: "Settings", icon: Settings, end: false },
 ] as const;
 
