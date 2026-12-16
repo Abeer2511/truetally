@@ -160,9 +160,16 @@ public sealed class ExtractionReviewService(
         return await BuildDtoAsync(db, review, doc?.DocType ?? DocTypes.Unknown, cancellationToken).ConfigureAwait(false);
     }
 
+    public Task<ExtractionReviewDto> UpdateReviewAsync(
+        int reviewId,
+        string extractedJson,
+        CancellationToken cancellationToken) =>
+        UpdateReviewAsync(reviewId, extractedJson, acceptReconciliationGap: false, cancellationToken);
+
     public async Task<ExtractionReviewDto> UpdateReviewAsync(
         int reviewId,
         string extractedJson,
+        bool acceptReconciliationGap,
         CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(extractedJson) || extractedJson.Length > MaxExtractedJsonLength)
@@ -219,9 +226,18 @@ public sealed class ExtractionReviewService(
             .ConfigureAwait(false)
             ?? throw new DocumentImportProblemException(404, "not_found", "Source document not found.");
 
+        if (acceptReconciliationGap && doc.DocType != DocTypes.IndmoneyHoldings)
+        {
+            throw new DocumentImportProblemException(
+                400,
+                "validation_failed",
+                "Validation failed",
+                "Only INDmoney holdings wallet-reconciliation reviews can accept a wallet history gap.");
+        }
+
         var now = timeProvider.GetUtcNow();
         var (passed, failedCheck, failedDetail, stagedStatement) = doc.DocType == DocTypes.IndmoneyHoldings
-            ? await ReCheckIndmoneyHoldingsReviewAsync(db, doc, normalizedJson, cancellationToken).ConfigureAwait(false)
+            ? await ReCheckIndmoneyHoldingsReviewAsync(db, doc, normalizedJson, acceptReconciliationGap, cancellationToken).ConfigureAwait(false)
             : VerifyCardReview(doc.DocType, normalizedJson);
 
         review.ExtractedJson = normalizedJson;
@@ -257,7 +273,7 @@ public sealed class ExtractionReviewService(
             SubjectTable = "extraction_reviews",
             SubjectId = review.Id.ToString(CultureInfo.InvariantCulture),
             BeforeJson = JsonSerializer.Serialize(new { State = ExtractionReviewStates.Open }),
-            AfterJson = JsonSerializer.Serialize(new { State = ExtractionReviewStates.Fixed, DocumentId = doc.Id }),
+            AfterJson = JsonSerializer.Serialize(new { State = ExtractionReviewStates.Fixed, DocumentId = doc.Id, AcceptedReconciliationGap = acceptReconciliationGap }),
             CreatedAt = now,
         });
 
@@ -395,6 +411,7 @@ public sealed class ExtractionReviewService(
         TrueTallyDbContext db,
         SourceDocumentEntity doc,
         string normalizedJson,
+        bool acceptReconciliationGap,
         CancellationToken cancellationToken)
     {
         if (!IndmoneyHoldingsParser.TryParseReviewJson(normalizedJson, out var holdings) || holdings is null)
@@ -402,9 +419,11 @@ public sealed class ExtractionReviewService(
             return (false, "invalid_holdings_json", "Holdings review JSON is missing required fields (asOfDate, rows).", null);
         }
 
-        var rebuiltWallet = await DocumentImportService
-            .RebuildCommittedIndmoneyWalletHoldingsAsync(db, doc.SelectedAccountId ?? doc.AccountId, cancellationToken)
-            .ConfigureAwait(false);
+        var rebuiltWallet = acceptReconciliationGap
+            ? null
+            : await DocumentImportService
+                .RebuildCommittedIndmoneyWalletHoldingsAsync(db, doc.SelectedAccountId ?? doc.AccountId, cancellationToken)
+                .ConfigureAwait(false);
         var check = IndmoneyHoldingsParser.Verify(holdings, rebuiltWallet);
         if (!check.Passed)
         {

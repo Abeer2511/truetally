@@ -1456,4 +1456,116 @@ describe("ImportPage", () => {
     expect(committedPayload!.accountId).toBe(21);
     expect(committedPayload!.usdInrRate).toBe("86.50");
   });
+
+  it("shows Confirm holdings & stage for INDmoney wallet reconciliation gaps and sends acceptReconciliationGap", async () => {
+    let updateBody: { extractedJson?: string; acceptReconciliationGap?: boolean } | null = null;
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url =
+          typeof input === "string" ? input : input instanceof Request ? input.url : String(input);
+        const method = (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase();
+
+        if (url.includes("/api/accounts") && method === "GET") {
+          return jsonResponse([]);
+        }
+        if (url.includes("/api/llm/usage") && method === "GET") {
+          return jsonResponse({
+            month: "2026-12",
+            model: "gpt-4o-mini",
+            openAiKeyConfigured: false,
+            callCount: 0,
+            inputTokens: 0,
+            outputTokens: 0,
+            totalCostUsd: "0.000000",
+            softWarningUsd: "2.00",
+            softWarningTriggered: false,
+            lastCallOutcome: null,
+            lastCallAt: null,
+            recentCalls: [],
+          });
+        }
+        if (url.endsWith("/api/documents") && method === "GET") {
+          return jsonResponse([]);
+        }
+        if (url.includes("/api/extraction-reviews") && method === "GET") {
+          return jsonResponse([
+            {
+              id: 88,
+              documentId: 91,
+              docType: "indmoney_holdings",
+              llmCallId: null,
+              state: "open",
+              failedCheck: "holdings_wallet_reconciliation",
+              failedDetail: "holdings_wallet_reconciliation at ticker AAPL: expected 0.00, found 100.00",
+              extractedJson: JSON.stringify({
+                asOfDate: "2026-12-16",
+                accountNumber: "99001122",
+                rows: [
+                  {
+                    rowNumber: 7,
+                    symbol: "AAPL",
+                    name: "Apple Inc",
+                    quantity: 1,
+                    costPriceUsd: 100,
+                    investedUsd: 100,
+                    marketPriceUsd: 100,
+                    marketValueUsd: 100,
+                    unrealizedReturnsUsd: 0,
+                    broker: "INDMONEY GLOBAL",
+                  },
+                ],
+              }),
+              sourcePages: [],
+              createdAt: "2026-12-16T10:00:00Z",
+              updatedAt: "2026-12-16T10:00:00Z",
+            },
+          ]);
+        }
+        if (url.endsWith("/api/extraction-reviews/88") && method === "PUT") {
+          const bodyText =
+            typeof init?.body === "string" ? init.body : await (input as Request).text();
+          updateBody = JSON.parse(bodyText) as {
+            extractedJson?: string;
+            acceptReconciliationGap?: boolean;
+          };
+          return jsonResponse({
+            id: 88,
+            documentId: 91,
+            docType: "indmoney_holdings",
+            llmCallId: null,
+            state: "fixed",
+            failedCheck: null,
+            failedDetail: null,
+            extractedJson: updateBody.extractedJson ?? "{}",
+            sourcePages: [],
+            createdAt: "2026-12-16T10:00:00Z",
+            updatedAt: "2026-12-16T10:01:00Z",
+          });
+        }
+
+        throw new Error(`Unexpected request: ${method} ${url}`);
+      }),
+    );
+
+    render(
+      <QueryClientProvider client={createAppQueryClient()}>
+        <MemoryRouter>
+          <ImportPage />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    const confirmBtn = await screen.findByRole("button", { name: "Confirm holdings & stage" });
+    fireEvent.click(confirmBtn);
+
+    await waitFor(() => {
+      expect(updateBody).not.toBeNull();
+    });
+    expect(updateBody!.acceptReconciliationGap).toBe(true);
+    expect(
+      await screen.findByText(/Document #91 passed checks and is now staged for Preview & Commit/i),
+    ).toBeInTheDocument();
+  });
 });

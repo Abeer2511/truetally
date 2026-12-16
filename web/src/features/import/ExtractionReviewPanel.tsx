@@ -35,12 +35,21 @@ function summarizeExtraction(raw: string): ExtractionSummary | null {
       return null;
     }
 
-    const lines = Array.isArray(parsed.lines) ? parsed.lines : null;
+    const lines = Array.isArray(parsed.lines)
+      ? parsed.lines
+      : Array.isArray(parsed.rows)
+        ? parsed.rows
+        : null;
+    const asOf = typeof parsed.asOfDate === "string" ? parsed.asOfDate : null;
     return {
       maskedAccountNumber:
-        typeof parsed.maskedAccountNumber === "string" ? parsed.maskedAccountNumber : null,
-      periodStart: typeof parsed.periodStart === "string" ? parsed.periodStart : null,
-      periodEnd: typeof parsed.periodEnd === "string" ? parsed.periodEnd : null,
+        typeof parsed.maskedAccountNumber === "string"
+          ? parsed.maskedAccountNumber
+          : typeof parsed.accountNumber === "string"
+            ? parsed.accountNumber
+            : null,
+      periodStart: typeof parsed.periodStart === "string" ? parsed.periodStart : asOf,
+      periodEnd: typeof parsed.periodEnd === "string" ? parsed.periodEnd : asOf,
       openingBalance:
         typeof parsed.openingBalance === "string" ? parsed.openingBalance : null,
       closingBalance:
@@ -85,8 +94,15 @@ export function ExtractionReviewPanel({
   const summary = activeReview ? summarizeExtraction(editedJson) : null;
 
   const updateMutation = useMutation({
-    mutationFn: ({ reviewId, extractedJson }: { reviewId: number; extractedJson: string }) =>
-      updateExtractionReview(reviewId, { extractedJson }),
+    mutationFn: ({
+      reviewId,
+      extractedJson,
+      acceptReconciliationGap,
+    }: {
+      reviewId: number;
+      extractedJson: string;
+      acceptReconciliationGap?: boolean;
+    }) => updateExtractionReview(reviewId, { extractedJson, acceptReconciliationGap }),
     onSuccess: (updated) => {
       setErrorText(null);
       if (updated.state === "fixed") {
@@ -270,6 +286,24 @@ export function ExtractionReviewPanel({
                 >
                   Discard
                 </Button>
+                {activeReview.docType === "indmoney_holdings" &&
+                activeReview.failedCheck === "holdings_wallet_reconciliation" ? (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={updateMutation.isPending || discardMutation.isPending}
+                    onClick={() =>
+                      updateMutation.mutate({
+                        reviewId: activeReview.id,
+                        extractedJson: editedJson,
+                        acceptReconciliationGap: true,
+                      })
+                    }
+                  >
+                    {updateMutation.isPending ? "Checking..." : "Confirm holdings & stage"}
+                  </Button>
+                ) : null}
                 <Button
                   type="button"
                   size="sm"
@@ -284,6 +318,14 @@ export function ExtractionReviewPanel({
                   {updateMutation.isPending ? "Checking..." : "Re-check & stage"}
                 </Button>
               </div>
+              {activeReview.docType === "indmoney_holdings" &&
+              activeReview.failedCheck === "holdings_wallet_reconciliation" ? (
+                <p className="text-xs text-muted-foreground">
+                  If older buys are outside INDmoney&apos;s wallet export range, click{" "}
+                  <strong>Confirm holdings &amp; stage</strong> to accept these holdings as-is
+                  (row math is still verified and your INR ledger balances are unaffected).
+                </p>
+              ) : null}
             </div>
           </div>
         </div>

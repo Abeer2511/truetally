@@ -23,7 +23,8 @@ public sealed record ExtractionReviewDto(
     [property: JsonPropertyName("updatedAt")] string UpdatedAt);
 
 public sealed record ExtractionReviewUpdateDto(
-    [property: JsonPropertyName("extractedJson")] string? ExtractedJson);
+    [property: JsonPropertyName("extractedJson")] string? ExtractedJson,
+    [property: JsonPropertyName("acceptReconciliationGap")] bool? AcceptReconciliationGap = null);
 
 public static class ExtractionReviewEndpoints
 {
@@ -69,7 +70,11 @@ public static class ExtractionReviewEndpoints
         {
             try
             {
-                var item = await service.UpdateReviewAsync(reviewId, body.ExtractedJson ?? string.Empty, cancellationToken)
+                var item = await service.UpdateReviewAsync(
+                        reviewId,
+                        body.ExtractedJson ?? string.Empty,
+                        body.AcceptReconciliationGap ?? false,
+                        cancellationToken)
                     .ConfigureAwait(false);
                 return Results.Ok(item);
             }

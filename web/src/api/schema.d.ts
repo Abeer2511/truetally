@@ -1801,6 +1801,8 @@ export interface components {
         };
         ExtractionReviewUpdateInput: {
             extractedJson: string;
+            /** @description Optional; for INDmoney holdings wallet-reconciliation gaps only, accepts missing older wallet trades while still enforcing 4-decimal holdings math. */
+            acceptReconciliationGap?: boolean;
         };
         /** @enum {string} */
         FixedDepositKind: "fd" | "rd";

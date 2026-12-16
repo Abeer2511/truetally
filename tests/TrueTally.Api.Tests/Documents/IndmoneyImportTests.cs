@@ -206,8 +206,8 @@ public sealed class IndmoneyImportTests
         reviews.Count.ShouldBe(1);
         reviews[0].FailedCheck.ShouldBe("holdings_wallet_reconciliation");
 
-        // Fix the review JSON to match within <= $0.10 (1.0005 AAPL -> $0.05 gap) and promote to staged.
-        var fixedJson = JsonSerializer.Serialize(new
+        // Accepting reconciliation gap STILL enforces 4-decimal holdings math checks.
+        var brokenMathJson = JsonSerializer.Serialize(new
         {
             asOfDate = "2026-05-31",
             accountNumber = "99001122",
@@ -218,23 +218,34 @@ public sealed class IndmoneyImportTests
                     rowNumber = 7,
                     symbol = "AAPL",
                     name = "Apple Inc",
-                    quantity = 1.00050000m,
-                    costPriceUsd = 99.950025m,
+                    quantity = 1.02000000m,
+                    costPriceUsd = 98.039216m,
                     investedUsd = 100.0000m,
                     marketPriceUsd = 100.000000m,
-                    marketValueUsd = 100.0500m,
-                    unrealizedReturnsUsd = 0.0500m,
+                    marketValueUsd = 150.0000m,
+                    unrealizedReturnsUsd = 50.0000m,
                     broker = "INDMONEY GLOBAL",
                 },
             },
         });
-
-        var fixResp = await harness.Client.PutAsJsonAsync($"/api/extraction-reviews/{reviews[0].Id}", new
+        var badMathAcceptResp = await harness.Client.PutAsJsonAsync($"/api/extraction-reviews/{reviews[0].Id}", new
         {
-            extractedJson = fixedJson,
+            extractedJson = brokenMathJson,
+            acceptReconciliationGap = true,
         });
-        fixResp.StatusCode.ShouldBe(HttpStatusCode.OK);
-        var fixedReview = await fixResp.Content.ReadFromJsonAsync<ExtractionReviewDto>();
+        badMathAcceptResp.StatusCode.ShouldBe(HttpStatusCode.OK);
+        var badMathReview = await badMathAcceptResp.Content.ReadFromJsonAsync<ExtractionReviewDto>();
+        badMathReview!.State.ShouldBe(ExtractionReviewStates.Open);
+        badMathReview.FailedCheck.ShouldBe("holdings_market_value_math");
+
+        // Accepting reconciliation gap with valid 4-decimal math stages the unedited holdings (1.0200 AAPL) cleanly.
+        var acceptGapResp = await harness.Client.PutAsJsonAsync($"/api/extraction-reviews/{reviews[0].Id}", new
+        {
+            extractedJson = reviews[0].ExtractedJson,
+            acceptReconciliationGap = true,
+        });
+        acceptGapResp.StatusCode.ShouldBe(HttpStatusCode.OK);
+        var fixedReview = await acceptGapResp.Content.ReadFromJsonAsync<ExtractionReviewDto>();
         fixedReview!.State.ShouldBe(ExtractionReviewStates.Fixed);
 
         // 3. Committing holdings requires usdInrRate and writes Instruments + ValuationSnapshots.
@@ -260,12 +271,12 @@ public sealed class IndmoneyImportTests
         {
             var inst = await db.Instruments.SingleAsync(static i => i.Symbol == "AAPL" && i.Kind == InstrumentKinds.StockUs);
             var snap = await db.ValuationSnapshots.SingleAsync(v => v.AccountId == brokerId && v.InstrumentId == inst.Id);
-            snap.Units.ShouldBe(1.00050000m);
+            snap.Units.ShouldBe(1.02000000m);
             snap.Price.ShouldBe(100.000000m);
-            snap.Value.ShouldBe(100.050000m);
+            snap.Value.ShouldBe(102.000000m);
             snap.Currency.ShouldBe("USD");
             snap.FxRate.ShouldBe(86.500000m);
-            snap.ValueInr.ShouldBe(8654.33m);
+            snap.ValueInr.ShouldBe(8823.00m);
             snap.CostInr.ShouldBe(8650.00m);
             snap.Origin.ShouldBe(ValuationOrigins.Statement);
             snap.DocumentId.ShouldBe(badHoldingsDocId);

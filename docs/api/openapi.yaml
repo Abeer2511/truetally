@@ -2401,6 +2401,9 @@ components:
       required: [extractedJson]
       properties:
         extractedJson: { type: string, minLength: 2, maxLength: 500000 }
+        acceptReconciliationGap:
+          type: boolean
+          description: Optional; for INDmoney holdings wallet-reconciliation gaps only, accepts missing older wallet trades while still enforcing 4-decimal holdings math.
 
     FixedDepositKind:
       type: string
