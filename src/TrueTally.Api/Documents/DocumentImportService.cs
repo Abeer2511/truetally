@@ -19,7 +19,11 @@ public sealed record UploadedFilePayload(string FileName, byte[] Bytes);
 
 public sealed record DuplicateDecisionInput(int LineIndex, string Decision);
 
-public sealed record CommitImportInput(int? AccountId, int? SectionIndex, IReadOnlyList<DuplicateDecisionInput>? DuplicateDecisions);
+public sealed record CommitImportInput(
+    int? AccountId,
+    int? SectionIndex,
+    IReadOnlyList<DuplicateDecisionInput>? DuplicateDecisions,
+    decimal? UsdInrRate = null);
 
 public sealed class DocumentImportProblemException : Exception
 {
@@ -438,6 +442,25 @@ public sealed partial class DocumentImportService(
 
         try
         {
+            var indmoneyOutcome = await TryParseIndmoneyDocumentAsync(db, doc, content.Content, now, cancellationToken)
+                .ConfigureAwait(false);
+            if (indmoneyOutcome.Handled)
+            {
+                if (indmoneyOutcome.PageCount is int indPages)
+                {
+                    logger.Information(
+                        "Event {EventCode} document {DocumentId} pages {PageCount} sections {SectionCount} lines {LineCount} roundingAdjustments {RoundingAdjustmentCount}",
+                        LogEvents.DocumentParsed,
+                        doc.Id,
+                        indPages,
+                        indmoneyOutcome.SectionCount,
+                        indmoneyOutcome.LineCount,
+                        indmoneyOutcome.RoundingAdjustmentCount);
+                }
+
+                return;
+            }
+
             var wordDocument = PdfWordReader.Read(content.Content);
             var detectedType = DocumentTypeDetector.DetectPdfDocType(wordDocument);
             doc.DetectedDocType = detectedType;
@@ -821,7 +844,9 @@ public sealed partial class DocumentImportService(
         IReadOnlyList<StagedStatementLineEntity> stagedLines;
         AccountEntity targetAccount;
         CategoryEntity unclassifiedCategory;
+        string docType;
         var skipSet = new HashSet<int>();
+        IReadOnlyList<(DateOnly Date, decimal FxRate)> walletRateHistory = [];
 
         await using (var db = await dbFactory.CreateDbContextAsync(cancellationToken).ConfigureAwait(false))
         {
@@ -834,6 +859,8 @@ public sealed partial class DocumentImportService(
             {
                 throw new DocumentImportProblemException(404, "not_found", "Document not found");
             }
+
+            docType = doc.DocType;
 
             if (doc.Status == DocumentStatuses.Rejected)
             {
@@ -937,6 +964,34 @@ public sealed partial class DocumentImportService(
                     }
                 }
             }
+
+            if (docType == DocTypes.IndmoneyWallet)
+            {
+                walletRateHistory = await LoadUsdInrRateHistoryAsync(db, targetAccountId, cancellationToken)
+                    .ConfigureAwait(false);
+
+                var hasCashflowLines = stagedLines.Any(l => !skipSet.Contains(l.LineIndex) && !IsIndmoneyWalletTradeLine(l));
+                if (hasCashflowLines
+                    && (input?.UsdInrRate is null or <= 0m)
+                    && walletRateHistory.Count == 0)
+                {
+                    throw new DocumentImportProblemException(
+                        400,
+                        "validation_failed",
+                        "Validation failed",
+                        "No USD to INR rate is available for wallet fees or dividends yet. Import your INDmoney LRS report first or enter a USD to INR rate.");
+                }
+            }
+        }
+
+        if (docType == DocTypes.IndmoneyHoldings)
+        {
+            return await CommitIndmoneyHoldingsAsync(
+                documentId,
+                input,
+                targetAccountId,
+                targetAccount,
+                cancellationToken).ConfigureAwait(false);
         }
 
         // D-076, architecture §4.3: always take a pre_import backup before writing statement lines or entries.
@@ -948,6 +1003,19 @@ public sealed partial class DocumentImportService(
         var docToCommit = await writeDb.SourceDocuments
             .FirstAsync(d => d.Id == documentId, cancellationToken)
             .ConfigureAwait(false);
+
+        var lrsRowsByIndex = docToCommit.DocType == DocTypes.IndmoneyLrs
+            ? await LoadIndmoneyLrsRowsByLineIndexAsync(writeDb, documentId, cancellationToken).ConfigureAwait(false)
+            : [];
+        var existingFeeKeys = docToCommit.DocType == DocTypes.IndmoneyLrs
+            ? (await writeDb.Entries
+                    .AsNoTracking()
+                    .Where(e => e.RoundingKey != null && e.RoundingKey.StartsWith(LrsFeeKeyPrefix))
+                    .Select(static e => e.RoundingKey!)
+                    .ToListAsync(cancellationToken)
+                    .ConfigureAwait(false))
+                .ToHashSet(StringComparer.Ordinal)
+            : [];
 
         var existingLinesMap = await writeDb.StatementLines
             .AsNoTracking()
@@ -986,6 +1054,11 @@ public sealed partial class DocumentImportService(
         foreach (var line in stagedLines)
         {
             if (skipSet.Contains(line.LineIndex))
+            {
+                continue;
+            }
+
+            if (docToCommit.DocType == DocTypes.IndmoneyWallet && IsIndmoneyWalletTradeLine(line))
             {
                 continue;
             }
@@ -1077,10 +1150,28 @@ public sealed partial class DocumentImportService(
                 savedSplits,
                 classificationContext);
 
+            var deriveInput = resolved.DeriveInput;
+            IndmoneyLrsRow? matchedLrsRow = null;
+            if (docToCommit.DocType == DocTypes.IndmoneyLrs
+                && lrsRowsByIndex.TryGetValue(line.LineIndex, out matchedLrsRow))
+            {
+                deriveInput = ApplyIndmoneyLrsDerivation(newLine, savedLabel, deriveInput, matchedLrsRow);
+            }
+            else if (docToCommit.DocType == DocTypes.IndmoneyWallet)
+            {
+                deriveInput = ApplyIndmoneyWalletDerivation(
+                    newLine,
+                    savedLabel,
+                    deriveInput,
+                    classificationContext,
+                    input?.UsdInrRate,
+                    walletRateHistory);
+            }
+
             BuiltEntry builtEntry;
             try
             {
-                builtEntry = StatementLineDeriver.Derive(resolved.DeriveInput);
+                builtEntry = StatementLineDeriver.Derive(deriveInput);
             }
             catch (InvalidOperationException)
             {
@@ -1099,6 +1190,20 @@ public sealed partial class DocumentImportService(
             await StatementImportDataOperations
                 .InsertPostedDerivedEntryAsync(writeDb, builtEntry, now, cancellationToken)
                 .ConfigureAwait(false);
+
+            if (matchedLrsRow is not null)
+            {
+                await InsertLrsFeeEntryIfNeededAsync(
+                    writeDb,
+                    documentId,
+                    targetAccountId,
+                    lineKey,
+                    matchedLrsRow,
+                    classificationContext,
+                    existingFeeKeys,
+                    now,
+                    cancellationToken).ConfigureAwait(false);
+            }
 
             addedLineMonths.Add(MonthCoverageService.FormatYearMonth(line.PostingDate));
             linesAdded++;
@@ -1326,15 +1431,33 @@ public sealed partial class DocumentImportService(
                     entry.DocumentId = survivingDocId;
                     entry.UpdatedAt = now;
                     await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+                    continue;
                 }
-                else
+
+                if (entry.RoundingKey is not null
+                    && entry.RoundingKey.StartsWith(LrsFeeKeyPrefix, StringComparison.Ordinal))
                 {
-                    await StatementImportDataOperations
-                        .DeleteDerivedEntryWithContextAsync(db, entry, cancellationToken)
+                    var survivingLrsDocId = await ResolveSurvivingLrsFeeOwnerAsync(db, entry.RoundingKey, cancellationToken)
                         .ConfigureAwait(false);
+                    if (survivingLrsDocId is int ownerDocId)
+                    {
+                        entry.DocumentId = ownerDocId;
+                        entry.UpdatedAt = now;
+                        await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+                        continue;
+                    }
                 }
+
+                await StatementImportDataOperations
+                    .DeleteDerivedEntryWithContextAsync(db, entry, cancellationToken)
+                    .ConfigureAwait(false);
             }
         }
+
+        await db.ValuationSnapshots
+            .Where(v => v.DocumentId == documentId)
+            .ExecuteDeleteAsync(cancellationToken)
+            .ConfigureAwait(false);
 
         doc.Status = DocumentStatuses.Undone;
         doc.CommittedAt = null;
@@ -1653,9 +1776,12 @@ public sealed partial class DocumentImportService(
         string docType,
         CancellationToken cancellationToken)
     {
+        var isIndmoney = docType is DocTypes.IndmoneyLrs or DocTypes.IndmoneyWallet or DocTypes.IndmoneyHoldings;
         var accounts = await db.Accounts
             .AsNoTracking()
-            .Where(a => a.ArchivedAt == null && a.Kind != AccountKinds.Clearing && a.Currency == "INR")
+            .Where(a => a.ArchivedAt == null
+                && a.Kind != AccountKinds.Clearing
+                && (isIndmoney ? a.Currency == "USD" || a.Kind == AccountKinds.UsBroker : a.Currency == "INR"))
             .OrderBy(static a => a.Id)
             .ToListAsync(cancellationToken)
             .ConfigureAwait(false);
@@ -1717,6 +1843,11 @@ public sealed partial class DocumentImportService(
         if (docType == DocTypes.IciciCard)
         {
             return (AccountKinds.CreditCard, [Institutions.Icici]);
+        }
+
+        if (docType is DocTypes.IndmoneyLrs or DocTypes.IndmoneyWallet or DocTypes.IndmoneyHoldings)
+        {
+            return (AccountKinds.UsBroker, [Institutions.Indmoney]);
         }
 
         if (docType == DocTypes.AxisStatement)
@@ -1798,9 +1929,12 @@ public sealed partial class DocumentImportService(
             if (expectedType != DocTypes.Unknown)
             {
                 var (expectedKind, expectedInstitutions) = ResolveExpectedAccountTargetsForType(expectedType, section);
-                var kindOk = expectedKind == AccountKinds.CreditCard
-                    ? selectedAccount.Kind == AccountKinds.CreditCard
-                    : selectedAccount.Kind is AccountKinds.Savings or AccountKinds.Loan or AccountKinds.Rd or AccountKinds.Fd;
+                var kindOk = expectedKind switch
+                {
+                    AccountKinds.CreditCard => selectedAccount.Kind == AccountKinds.CreditCard,
+                    AccountKinds.UsBroker => selectedAccount.Kind is AccountKinds.UsBroker or AccountKinds.Investment,
+                    _ => selectedAccount.Kind is AccountKinds.Savings or AccountKinds.Loan or AccountKinds.Rd or AccountKinds.Fd,
+                };
                 var institutionOk = expectedInstitutions.Count == 0 || expectedInstitutions.Contains(selectedAccount.Institution);
 
                 if (!kindOk || !institutionOk)
@@ -1851,6 +1985,7 @@ public sealed partial class DocumentImportService(
             DocTypes.IciciCard => (AccountKinds.CreditCard, [Institutions.Icici]),
             DocTypes.AxisStatement => (AccountKinds.Savings, [Institutions.Axis]),
             DocTypes.SbiStatement => (AccountKinds.Savings, [Institutions.Sbi]),
+            DocTypes.IndmoneyLrs or DocTypes.IndmoneyWallet or DocTypes.IndmoneyHoldings => (AccountKinds.UsBroker, [Institutions.Indmoney]),
             _ => (AccountKinds.Savings, []),
         };
     }
@@ -2185,6 +2320,7 @@ public sealed partial class DocumentImportService(
             DocTypes.AxisStatement or DocTypes.AxisCard => new[] { Institutions.Axis },
             DocTypes.SbiCard => new[] { Institutions.SbiCard, Institutions.Sbi },
             DocTypes.IciciCard => new[] { Institutions.Icici },
+            DocTypes.IndmoneyLrs or DocTypes.IndmoneyWallet or DocTypes.IndmoneyHoldings => new[] { Institutions.Indmoney },
             _ => Array.Empty<string>(),
         };
 
@@ -2253,6 +2389,18 @@ public sealed partial class DocumentImportService(
                 else if (matchingByDigits.Count == 1)
                 {
                     matchedAccountId = matchingByDigits[0].Id;
+                }
+            }
+
+            if (matchedAccountId is null
+                && parsed.DocType is DocTypes.IndmoneyLrs or DocTypes.IndmoneyWallet or DocTypes.IndmoneyHoldings)
+            {
+                var usBrokers = activeAccounts
+                    .Where(static a => a.Kind == AccountKinds.UsBroker)
+                    .ToList();
+                if (usBrokers.Count == 1)
+                {
+                    matchedAccountId = usBrokers[0].Id;
                 }
             }
 

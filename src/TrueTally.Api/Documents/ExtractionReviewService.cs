@@ -220,15 +220,17 @@ public sealed class ExtractionReviewService(
             ?? throw new DocumentImportProblemException(404, "not_found", "Source document not found.");
 
         var now = timeProvider.GetUtcNow();
-        var verification = ExtractedStatementVerifier.Verify(doc.DocType, normalizedJson);
+        var (passed, failedCheck, failedDetail, stagedStatement) = doc.DocType == DocTypes.IndmoneyHoldings
+            ? await ReCheckIndmoneyHoldingsReviewAsync(db, doc, normalizedJson, cancellationToken).ConfigureAwait(false)
+            : VerifyCardReview(doc.DocType, normalizedJson);
 
         review.ExtractedJson = normalizedJson;
         review.UpdatedAt = now;
 
-        if (!verification.Passed || verification.StagedStatement is null)
+        if (!passed || stagedStatement is null)
         {
-            review.FailedCheck = verification.FailedCheck is null ? "verification_failed" : Truncate(verification.FailedCheck, 60);
-            review.FailedDetail = verification.FailedDetail is null ? "Checks did not pass." : Truncate(verification.FailedDetail, 400);
+            review.FailedCheck = failedCheck is null ? "verification_failed" : Truncate(failedCheck, 60);
+            review.FailedDetail = failedDetail is null ? "Checks did not pass." : Truncate(failedDetail, 400);
             doc.RejectCode = "extraction_review_required";
             doc.RejectDetail = review.FailedDetail;
             doc.UpdatedAt = now;
@@ -240,7 +242,7 @@ public sealed class ExtractionReviewService(
         }
 
         await DocumentImportService
-            .StageParsedStatementAsync(db, doc, verification.StagedStatement, now, cancellationToken)
+            .StageParsedStatementAsync(db, doc, stagedStatement, now, cancellationToken)
             .ConfigureAwait(false);
 
         review.State = ExtractionReviewStates.Fixed;
@@ -379,6 +381,37 @@ public sealed class ExtractionReviewService(
         {
             return [];
         }
+    }
+
+    private static (bool Passed, string? FailedCheck, string? FailedDetail, ParsedStatement? StagedStatement) VerifyCardReview(
+        string docType,
+        string normalizedJson)
+    {
+        var verification = ExtractedStatementVerifier.Verify(docType, normalizedJson);
+        return (verification.Passed, verification.FailedCheck, verification.FailedDetail, verification.StagedStatement);
+    }
+
+    private static async Task<(bool Passed, string? FailedCheck, string? FailedDetail, ParsedStatement? StagedStatement)> ReCheckIndmoneyHoldingsReviewAsync(
+        TrueTallyDbContext db,
+        SourceDocumentEntity doc,
+        string normalizedJson,
+        CancellationToken cancellationToken)
+    {
+        if (!IndmoneyHoldingsParser.TryParseReviewJson(normalizedJson, out var holdings) || holdings is null)
+        {
+            return (false, "invalid_holdings_json", "Holdings review JSON is missing required fields (asOfDate, rows).", null);
+        }
+
+        var rebuiltWallet = await DocumentImportService
+            .RebuildCommittedIndmoneyWalletHoldingsAsync(db, doc.SelectedAccountId ?? doc.AccountId, cancellationToken)
+            .ConfigureAwait(false);
+        var check = IndmoneyHoldingsParser.Verify(holdings, rebuiltWallet);
+        if (!check.Passed)
+        {
+            return (false, check.FailedCheck, check.FailedDetail, null);
+        }
+
+        return (true, null, null, IndmoneyHoldingsParser.ToParsedStatement(holdings));
     }
 
     private static string Truncate(string value, int maxLength) =>

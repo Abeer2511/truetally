@@ -158,6 +158,10 @@ paths:
     post:
       tags: [accounts]
       operationId: createAccount
+      description: |
+        Create a new account and post its initial opening_balance entry when non-zero.
+        Last 4 digits (`maskedIdentifier`) are required for `savings`, `credit_card`, `fd`, `rd`, and `loan`
+        accounts, and when set must be unique per institution (including archived accounts, 409 conflict).
       requestBody:
         required: true
         content:
@@ -196,6 +200,8 @@ paths:
         openingDate must stay on or before the earliest statement/transaction without crossing a
         closed month. Changing openingBalance posts a correcting entry (D-055); it never edits old
         postings. Archiving needs a balance of exactly 0.00 (409 account_balance_not_zero).
+        Last 4 digits (`maskedIdentifier`) cannot be cleared for `savings`, `credit_card`, `fd`, `rd`,
+        or `loan` accounts, and when set must be unique per institution (including archived accounts, 409 conflict).
       requestBody:
         required: true
         content:
@@ -1669,7 +1675,10 @@ components:
         kind: { $ref: '#/components/schemas/AccountKind' }
         name: { type: string, minLength: 1, maxLength: 100 }
         institution: { $ref: '#/components/schemas/Institution' }
-        maskedIdentifier: { type: string, pattern: '^\d{4}$' }
+        maskedIdentifier:
+          type: string
+          pattern: '^\d{4}$'
+          description: Required for savings, credit_card, fd, rd, and loan accounts; optional for other kinds. Unique per institution (including archived accounts).
         currency: { $ref: '#/components/schemas/Currency' }
         openingDate: { type: string, format: date }
         openingBalance: { $ref: '#/components/schemas/Money' }
@@ -1697,7 +1706,7 @@ components:
         maskedIdentifier:
           type: [string, 'null']
           pattern: '^(\d{4}|)$'
-          description: 4 digits, or empty string / null to clear.
+          description: 4 digits, or empty string / null to clear (clearing is not allowed for savings, credit_card, fd, rd, or loan accounts). Must be unique per institution (including archived accounts).
         currency:
           $ref: '#/components/schemas/Currency'
           description: Changeable only while canDelete is true (before statements/transactions exist).

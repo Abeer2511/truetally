@@ -202,17 +202,9 @@ public static partial class AccountEndpoints
                     }
                 }
 
-                string? maskedIdentifier = null;
-                if (root.TryGetProperty("maskedIdentifier", out var maskedEl) && maskedEl.ValueKind != JsonValueKind.Null)
+                if (!TryParseMaskedIdentifier(root, required: AccountKinds.RequiresMaskedIdentifier(kind), out var maskedIdentifier, out var maskedError))
                 {
-                    if (maskedEl.ValueKind != JsonValueKind.String
-                        || maskedEl.GetString() is not { } maskedVal
-                        || !MaskedDigitsRegex().IsMatch(maskedVal))
-                    {
-                        return ApiMessages.ValidationProblem("Last 4 digits must be exactly 4 numbers (or left blank).");
-                    }
-
-                    maskedIdentifier = maskedVal;
+                    return ApiMessages.ValidationProblem(maskedError!);
                 }
 
                 var currency = kind == AccountKinds.UsBroker ? "USD" : "INR";
@@ -255,6 +247,20 @@ public static partial class AccountEndpoints
                 if (duplicate)
                 {
                     return TrueTallyProblem.Result(StatusCodes.Status409Conflict, "conflict", "Account already exists");
+                }
+
+                if (maskedIdentifier is not null)
+                {
+                    var maskedConflict = await FindMaskedIdentifierConflictAsync(
+                        db,
+                        institution,
+                        maskedIdentifier,
+                        excludeAccountId: null,
+                        context.RequestAborted).ConfigureAwait(false);
+                    if (maskedConflict is not null)
+                    {
+                        return maskedConflict;
+                    }
                 }
 
                 var now = timeProvider.GetUtcNow();
@@ -544,38 +550,43 @@ public static partial class AccountEndpoints
                     }
                 }
 
-                if (root.TryGetProperty("maskedIdentifier", out var maskedEl))
+                var hasMasked = root.TryGetProperty("maskedIdentifier", out var maskedEl);
+                if (hasMasked)
                 {
-                    string? nextMasked;
-                    if (maskedEl.ValueKind == JsonValueKind.Null)
+                    if (!TryParseMaskedIdentifier(root, required: false, out var nextMasked, out var maskedError))
                     {
-                        nextMasked = null;
-                    }
-                    else if (maskedEl.ValueKind == JsonValueKind.String)
-                    {
-                        var rawMasked = maskedEl.GetString()?.Trim() ?? string.Empty;
-                        if (rawMasked.Length == 0)
-                        {
-                            nextMasked = null;
-                        }
-                        else if (MaskedDigitsRegex().IsMatch(rawMasked))
-                        {
-                            nextMasked = rawMasked;
-                        }
-                        else
-                        {
-                            return ApiMessages.ValidationProblem("Last 4 digits must be exactly 4 numbers (or left blank).");
-                        }
-                    }
-                    else
-                    {
-                        return ApiMessages.ValidationProblem("Last 4 digits must be exactly 4 numbers (or left blank).");
+                        return ApiMessages.ValidationProblem(maskedError!);
                     }
 
                     if (!string.Equals(nextMasked, account.MaskedIdentifier, StringComparison.Ordinal))
                     {
                         account.MaskedIdentifier = nextMasked;
                         setupChanged = true;
+                    }
+                }
+
+                var kindChangedToRequired = !string.Equals(oldKind, account.Kind, StringComparison.Ordinal)
+                    && AccountKinds.RequiresMaskedIdentifier(account.Kind);
+                if (AccountKinds.RequiresMaskedIdentifier(account.Kind)
+                    && account.MaskedIdentifier is null
+                    && (hasMasked || kindChangedToRequired))
+                {
+                    return ApiMessages.ValidationProblem("Last 4 digits are required for savings, credit card, FD, RD, and loan accounts.");
+                }
+
+                if (account.MaskedIdentifier is not null
+                    && (!string.Equals(account.MaskedIdentifier, oldMasked, StringComparison.Ordinal)
+                        || !string.Equals(account.Institution, oldInstitution, StringComparison.Ordinal)))
+                {
+                    var maskedConflict = await FindMaskedIdentifierConflictAsync(
+                        db,
+                        account.Institution,
+                        account.MaskedIdentifier,
+                        excludeAccountId: account.Id,
+                        context.RequestAborted).ConfigureAwait(false);
+                    if (maskedConflict is not null)
+                    {
+                        return maskedConflict;
                     }
                 }
 
@@ -1455,6 +1466,105 @@ public static partial class AccountEndpoints
 
         return true;
     }
+
+    private static bool TryParseMaskedIdentifier(
+        JsonElement root,
+        bool required,
+        out string? maskedIdentifier,
+        out string? errorMessage)
+    {
+        maskedIdentifier = null;
+        errorMessage = null;
+
+        if (!root.TryGetProperty("maskedIdentifier", out var maskedEl) || maskedEl.ValueKind == JsonValueKind.Null)
+        {
+            if (required)
+            {
+                errorMessage = "Last 4 digits are required for savings, credit card, FD, RD, and loan accounts.";
+                return false;
+            }
+
+            return true;
+        }
+
+        if (maskedEl.ValueKind != JsonValueKind.String)
+        {
+            errorMessage = required
+                ? "Last 4 digits must be exactly 4 numbers."
+                : "Last 4 digits must be exactly 4 numbers (or left blank).";
+            return false;
+        }
+
+        var trimmed = maskedEl.GetString()?.Trim() ?? string.Empty;
+        if (trimmed.Length == 0)
+        {
+            if (required)
+            {
+                errorMessage = "Last 4 digits are required for savings, credit card, FD, RD, and loan accounts.";
+                return false;
+            }
+
+            return true;
+        }
+
+        if (!MaskedDigitsRegex().IsMatch(trimmed))
+        {
+            errorMessage = required
+                ? "Last 4 digits must be exactly 4 numbers."
+                : "Last 4 digits must be exactly 4 numbers (or left blank).";
+            return false;
+        }
+
+        maskedIdentifier = trimmed;
+        return true;
+    }
+
+    private static async Task<IResult?> FindMaskedIdentifierConflictAsync(
+        TrueTallyDbContext db,
+        string institution,
+        string maskedIdentifier,
+        int? excludeAccountId,
+        CancellationToken cancellationToken)
+    {
+        var existing = await db.Accounts
+            .AsNoTracking()
+            .Where(a => a.Institution == institution
+                && a.MaskedIdentifier == maskedIdentifier
+                && (excludeAccountId == null || a.Id != excludeAccountId.Value))
+            .Select(a => new { a.Name, IsArchived = a.ArchivedAt != null })
+            .FirstOrDefaultAsync(cancellationToken)
+            .ConfigureAwait(false);
+
+        if (existing is null)
+        {
+            return null;
+        }
+
+        var institutionLabel = FormatInstitutionLabel(institution);
+        var detail = existing.IsArchived
+            ? $"An archived {institutionLabel} account (\"{existing.Name}\") already uses last 4 digits {maskedIdentifier}. Unarchive it instead of creating a duplicate."
+            : $"A {institutionLabel} account (\"{existing.Name}\") already uses last 4 digits {maskedIdentifier}.";
+
+        return TrueTallyProblem.Result(
+            StatusCodes.Status409Conflict,
+            "conflict",
+            "Duplicate last 4 digits",
+            detail);
+    }
+
+    private static string FormatInstitutionLabel(string institution) => institution switch
+    {
+        Institutions.Sbi => "SBI",
+        Institutions.Axis => "Axis",
+        Institutions.SbiCard => "SBI Card",
+        Institutions.Icici => "ICICI",
+        Institutions.Indmoney => "INDmoney",
+        Institutions.Cdsl => "CDSL",
+        Institutions.Epfo => "EPFO",
+        Institutions.PpfBank => "PPF",
+        Institutions.Self => "Self",
+        _ => institution,
+    };
 
     [GeneratedRegex(@"^\d{4}$", RegexOptions.CultureInvariant)]
     private static partial Regex MaskedDigitsRegex();

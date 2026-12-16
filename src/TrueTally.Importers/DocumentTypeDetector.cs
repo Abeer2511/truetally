@@ -21,6 +21,7 @@ public static class DocumentTypeDetector
 {
     private static readonly byte[] CfbMagic = [0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1];
     private static readonly byte[] PdfMagic = "%PDF-"u8.ToArray();
+    private static readonly byte[] ZipMagic = [0x50, 0x4B, 0x03, 0x04];
 
     public static UploadInspectionResult InspectForUpload(string? fileName, byte[] bytes)
     {
@@ -30,6 +31,27 @@ public static class DocumentTypeDetector
         if (bytes.Length >= CfbMagic.Length && bytes.AsSpan(0, CfbMagic.Length).SequenceEqual(CfbMagic))
         {
             return new UploadInspectionResult(UploadInspectionOutcome.PasswordProtected, DocTypes.Unknown, null);
+        }
+
+        if (LooksLikeXlsx(fileName, bytes))
+        {
+            try
+            {
+                var docType = DetectXlsxDocType(bytes);
+                return new UploadInspectionResult(UploadInspectionOutcome.Queued, docType, null);
+            }
+            catch (StatementParseException ex) when (ex.Code == "password_protected")
+            {
+                return new UploadInspectionResult(UploadInspectionOutcome.PasswordProtected, DocTypes.Unknown, null);
+            }
+            catch (StatementParseException)
+            {
+                var hasXlsxExt = !string.IsNullOrWhiteSpace(fileName)
+                    && fileName.Trim().EndsWith(".xlsx", StringComparison.OrdinalIgnoreCase);
+                return hasXlsxExt
+                    ? new UploadInspectionResult(UploadInspectionOutcome.Queued, DocTypes.Unknown, null)
+                    : new UploadInspectionResult(UploadInspectionOutcome.Unsupported, DocTypes.Unknown, null);
+            }
         }
 
         var looksLikePdf = LooksLikePdf(fileName, bytes);
@@ -206,6 +228,27 @@ public static class DocumentTypeDetector
         return DocTypes.Unknown;
     }
 
+    public static string DetectXlsxDocType(byte[] bytes)
+    {
+        using var workbook = IndmoneyWorkbookHelpers.OpenWorkbook(bytes);
+        if (IndmoneyLrsParser.FindSheetAndHeader(workbook).Sheet is not null)
+        {
+            return DocTypes.IndmoneyLrs;
+        }
+
+        if (IndmoneyWalletParser.FindSheetAndHeader(workbook).Sheet is not null)
+        {
+            return DocTypes.IndmoneyWallet;
+        }
+
+        if (IndmoneyHoldingsParser.FindSheetAndHeader(workbook).Sheet is not null)
+        {
+            return DocTypes.IndmoneyHoldings;
+        }
+
+        return DocTypes.Unknown;
+    }
+
     private static bool LooksLikePdf(string? fileName, byte[] bytes)
     {
         if (bytes.Length >= PdfMagic.Length && bytes.AsSpan(0, PdfMagic.Length).SequenceEqual(PdfMagic))
@@ -215,5 +258,18 @@ public static class DocumentTypeDetector
 
         return !string.IsNullOrWhiteSpace(fileName)
             && fileName.Trim().EndsWith(".pdf", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static bool LooksLikeXlsx(string? fileName, byte[] bytes)
+    {
+        if (!string.IsNullOrWhiteSpace(fileName)
+            && fileName.Trim().EndsWith(".xlsx", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        return bytes.Length >= ZipMagic.Length
+            && bytes.AsSpan(0, ZipMagic.Length).SequenceEqual(ZipMagic)
+            && !LooksLikePdf(fileName, bytes);
     }
 }

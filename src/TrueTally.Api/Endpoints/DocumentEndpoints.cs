@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Text.RegularExpressions;
 using TrueTally.Api.Auth;
 using TrueTally.Api.Documents;
 using TrueTally.Api.Http;
@@ -143,7 +144,7 @@ public sealed record ResetImportsResultDto(
     [property: JsonPropertyName("importSessionsDeleted")] int ImportSessionsDeleted,
     [property: JsonPropertyName("jobsDeleted")] int JobsDeleted);
 
-public static class DocumentEndpoints
+public static partial class DocumentEndpoints
 {
     public const long MaxUploadBytes = 50L * 1024L * 1024L;
 
@@ -444,7 +445,22 @@ public static class DocumentEndpoints
                         }
                     }
 
-                    input = new CommitImportInput(accountId, sectionIndex, decisions);
+                    decimal? usdInrRate = null;
+                    if (json.RootElement.TryGetProperty("usdInrRate", out var rateEl) && rateEl.ValueKind != JsonValueKind.Null)
+                    {
+                        if (rateEl.ValueKind != JsonValueKind.String
+                            || rateEl.GetString()?.Trim() is not { } rateStr
+                            || !UsdInrRateRegex().IsMatch(rateStr)
+                            || !decimal.TryParse(rateStr, System.Globalization.NumberStyles.Number, System.Globalization.CultureInfo.InvariantCulture, out var parsedRate)
+                            || parsedRate <= 0m)
+                        {
+                            return ApiMessages.ValidationProblem("USD to INR rate must be a positive number with up to 6 decimal places.");
+                        }
+
+                        usdInrRate = parsedRate;
+                    }
+
+                    input = new CommitImportInput(accountId, sectionIndex, decisions, usdInrRate);
                 }
                 catch (JsonException)
                 {
@@ -575,4 +591,7 @@ public static class DocumentEndpoints
             location: ex.Location,
             expected: ex.Expected,
             found: ex.Found);
+
+    [GeneratedRegex(@"^\d{1,12}(?:\.\d{1,6})?$", RegexOptions.CultureInvariant)]
+    private static partial Regex UsdInrRateRegex();
 }

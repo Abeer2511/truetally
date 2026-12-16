@@ -454,6 +454,30 @@ public sealed partial class TransferMatchingService(
                 .GroupBy(static p => p.EntryId)
                 .ToDictionary(static g => g.Key, static g => g.ToList());
 
+        var lrsFeeEntries = await db.Entries
+            .AsNoTracking()
+            .Where(e => e.RoundingKey != null && e.RoundingKey.StartsWith("lrs_fee|"))
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false);
+        var lrsFeeAmountByKey = new Dictionary<string, decimal>(StringComparer.Ordinal);
+        if (lrsFeeEntries.Count > 0)
+        {
+            var feeEntryIds = lrsFeeEntries.Select(static e => e.Id).ToList();
+            var feePostings = await db.Postings
+                .AsNoTracking()
+                .Where(p => feeEntryIds.Contains(p.EntryId) && p.AccountId == ctx.SystemContext.TransfersInTransitAccountId)
+                .ToListAsync(cancellationToken)
+                .ConfigureAwait(false);
+            var feeByEntryId = feePostings.ToDictionary(static p => p.EntryId, static p => Math.Abs(p.Amount));
+            foreach (var feeEntry in lrsFeeEntries)
+            {
+                if (feeEntry.RoundingKey is { } rk && feeByEntryId.TryGetValue(feeEntry.Id, out var amt))
+                {
+                    lrsFeeAmountByKey[rk] = amt;
+                }
+            }
+        }
+
         var existingLinks = await db.TransferLinks
             .ToListAsync(cancellationToken)
             .ConfigureAwait(false);
@@ -486,14 +510,31 @@ public sealed partial class TransferMatchingService(
                 && effectiveKind is EntryKinds.Spend or EntryKinds.Income or EntryKinds.Refund;
 
             var hasDirectAccountTarget = false;
+            List<PostingEntity>? linePostings = null;
             if (entry is not null
                 && effectiveKind is EntryKinds.Transfer or EntryKinds.CardPayment or EntryKinds.Investment
                 && postingsByEntryId.TryGetValue(entry.Id, out var entryPostings))
             {
+                linePostings = entryPostings;
                 var usesClearing = entryPostings.Any(p =>
                     p.AccountId == ctx.SystemContext.TransfersInTransitAccountId
                     || p.AccountId == ctx.SystemContext.CardPaymentsInTransitAccountId);
                 hasDirectAccountTarget = !usesClearing;
+            }
+
+            var isLrsAccount = ctx.AccountsById.TryGetValue(line.AccountId, out var lineAcc)
+                && lineAcc.Kind == AccountKinds.UsBroker;
+            var candidateAmount = Money.FromDecimal(line.Amount);
+            if (isLrsAccount && linePostings is not null)
+            {
+                var transitPosting = linePostings.FirstOrDefault(p =>
+                    p.AccountId == ctx.SystemContext.TransfersInTransitAccountId);
+                if (transitPosting is not null)
+                {
+                    var feeKey = $"lrs_fee|{line.AccountId}|{line.LineKey}";
+                    var feeInr = lrsFeeAmountByKey.GetValueOrDefault(feeKey, 0m);
+                    candidateAmount = Money.FromDecimal(Math.Abs(transitPosting.Amount) + feeInr);
+                }
             }
 
             candidates.Add(new TransferCandidateLine(
@@ -501,13 +542,14 @@ public sealed partial class TransferMatchingService(
                 AccountId: line.AccountId,
                 LineKey: line.LineKey,
                 PostingDate: line.PostingDate,
-                Amount: Money.FromDecimal(line.Amount),
+                Amount: candidateAmount,
                 Direction: line.Direction,
                 Channel: line.Channel,
                 Reference: line.Reference,
                 EffectiveEntryKind: effectiveKind,
                 HasManualSpendOrIncomeLabel: hasManualSpendOrIncome,
-                HasDirectAccountTarget: hasDirectAccountTarget));
+                HasDirectAccountTarget: hasDirectAccountTarget,
+                IsLrsAccount: isLrsAccount));
         }
 
         var existingPairs = existingLinks
@@ -689,7 +731,6 @@ public sealed partial class TransferMatchingService(
                 confirmedTransfer: link,
                 confirmedLoanTargetAccount: loanTargetAccount);
 
-            var built = StatementLineDeriver.Derive(resolved.DeriveInput);
             var currentEntry = await db.Entries
                 .AsNoTracking()
                 .FirstOrDefaultAsync(e => e.StatementLineId == line.Id, cancellationToken)
@@ -701,6 +742,12 @@ public sealed partial class TransferMatchingService(
                     .Where(p => p.EntryId == currentEntry.Id)
                     .ToListAsync(cancellationToken)
                     .ConfigureAwait(false);
+
+            var deriveInput = EffectiveClassificationResolver.WithExistingForeignFx(
+                line,
+                resolved.DeriveInput,
+                currentPostings);
+            var built = StatementLineDeriver.Derive(deriveInput);
 
             if (!EffectiveClassificationResolver.DerivedEntriesMatch(currentEntry, currentPostings, built))
             {
@@ -761,8 +808,6 @@ public sealed partial class TransferMatchingService(
             }
 
             var resolved = EffectiveClassificationResolver.Resolve(line, null, [], ctx, confirmedTransfer: null);
-            var built = StatementLineDeriver.Derive(resolved.DeriveInput);
-
             var currentEntry = await db.Entries
                 .AsNoTracking()
                 .FirstOrDefaultAsync(e => e.StatementLineId == line.Id, cancellationToken)
@@ -774,6 +819,12 @@ public sealed partial class TransferMatchingService(
                     .Where(p => p.EntryId == currentEntry.Id)
                     .ToListAsync(cancellationToken)
                     .ConfigureAwait(false);
+
+            var deriveInput = EffectiveClassificationResolver.WithExistingForeignFx(
+                line,
+                resolved.DeriveInput,
+                currentPostings);
+            var built = StatementLineDeriver.Derive(deriveInput);
 
             if (!EffectiveClassificationResolver.DerivedEntriesMatch(currentEntry, currentPostings, built))
             {

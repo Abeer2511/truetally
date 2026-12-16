@@ -156,6 +156,7 @@ public sealed class SettingsAccountsCategoriesTests
             kind = "savings",
             name = bankName,
             institution = "sbi",
+            maskedIdentifier = "9991",
             openingDate = "2026-04-01",
             openingBalance = "0.00",
         });
@@ -167,6 +168,7 @@ public sealed class SettingsAccountsCategoriesTests
             kind = "credit_card",
             name = "Test Credit Card",
             institution = "axis",
+            maskedIdentifier = "8877",
             openingDate = "2026-04-01",
             openingBalance = "-4500.50",
             statementDueDay = 15,
@@ -367,13 +369,23 @@ public sealed class SettingsAccountsCategoriesTests
         var created = (await createResp.Content.ReadFromJsonAsync<AccountDto>())!;
         created.CanDelete.ShouldBeTrue();
 
-        // Fix every setup mistake on the unused account: kind, institution, name, clear masked digits, earlier start date, negative card opening.
+        // Clearing maskedIdentifier on a required kind (savings/credit_card/fd/rd/loan) is rejected.
+        using (var clearBlockedResp = await harness.Client.PatchAsJsonAsync($"/api/accounts/{created.Id}", new
+        {
+            kind = AccountKinds.CreditCard,
+            maskedIdentifier = "",
+        }))
+        {
+            clearBlockedResp.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+        }
+
+        // Fix every setup mistake on the unused account: kind, institution, name, masked digits, earlier start date, negative card opening.
         using var patchUnusedResp = await harness.Client.PatchAsJsonAsync($"/api/accounts/{created.Id}", new
         {
             kind = AccountKinds.CreditCard,
             name = fixedName,
             institution = Institutions.SbiCard,
-            maskedIdentifier = "",
+            maskedIdentifier = "8888",
             openingDate = "2026-10-05",
             openingBalance = "-12500.00",
             statementDueDay = 25,
@@ -383,7 +395,7 @@ public sealed class SettingsAccountsCategoriesTests
         updatedUnused.Kind.ShouldBe(AccountKinds.CreditCard);
         updatedUnused.Name.ShouldBe(fixedName);
         updatedUnused.Institution.ShouldBe(Institutions.SbiCard);
-        updatedUnused.MaskedIdentifier.ShouldBeNull();
+        updatedUnused.MaskedIdentifier.ShouldBe("8888");
         updatedUnused.OpeningDate.ShouldBe("2026-10-05");
         updatedUnused.OpeningBalance.ShouldBe("-12500.00");
         updatedUnused.Balance.ShouldBe("-12500.00");
@@ -482,5 +494,133 @@ public sealed class SettingsAccountsCategoriesTests
         movedUsed.OpeningDate.ShouldBe("2026-09-25");
 
         LogScan.AssertClean(harness.LogSink, [initialName, fixedName, usedName, "5000.00", "12500.00", "10000.00"]);
+    }
+
+    [Fact]
+    public async Task Masked_identifier_is_required_for_bank_accounts_and_unique_per_institution_including_archived()
+    {
+        await using var dbOwner = new TemporaryLocalDbDatabase();
+        await dbOwner.InitializeAsync();
+        await using var harness = await ApiTestHostHarness.StartAsync(connectionString: dbOwner.ConnectionString);
+        await harness.UnlockAsync();
+
+        // Missing or blank last 4 digits rejected for savings, credit_card, fd, rd, loan.
+        foreach (var kind in new[] { AccountKinds.Savings, AccountKinds.CreditCard, AccountKinds.Fd, AccountKinds.Rd, AccountKinds.Loan })
+        {
+            using var missingResp = await harness.Client.PostAsJsonAsync("/api/accounts", new
+            {
+                kind,
+                name = $"Missing Digits {kind}",
+                institution = Institutions.Sbi,
+                openingDate = "2026-04-01",
+                maturityDate = kind is AccountKinds.Fd or AccountKinds.Rd ? "2027-04-01" : null,
+                openingBalance = "0.00",
+            });
+            missingResp.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+        }
+
+        // Optional last 4 digits allowed for cash / investment / epf / ppf / us_broker / money_lent.
+        using var cashResp = await harness.Client.PostAsJsonAsync("/api/accounts", new
+        {
+            kind = AccountKinds.Cash,
+            name = "Wallet Without Digits",
+            institution = Institutions.Self,
+            openingDate = "2026-04-01",
+            openingBalance = "0.00",
+        });
+        cashResp.StatusCode.ShouldBe(HttpStatusCode.Created);
+        var cashAccount = (await cashResp.Content.ReadFromJsonAsync<AccountDto>())!;
+
+        // Changing cash -> savings without providing maskedIdentifier is rejected.
+        using var upgradeBlocked = await harness.Client.PatchAsJsonAsync($"/api/accounts/{cashAccount.Id}", new
+        {
+            kind = AccountKinds.Savings,
+            institution = Institutions.Sbi,
+        });
+        upgradeBlocked.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+
+        // Create SBI savings ending in 1234 and archive it.
+        const string archivedName = "Old SBI Savings";
+        using var oldSbiResp = await harness.Client.PostAsJsonAsync("/api/accounts", new
+        {
+            kind = AccountKinds.Savings,
+            name = archivedName,
+            institution = Institutions.Sbi,
+            maskedIdentifier = "1234",
+            openingDate = "2026-04-01",
+            openingBalance = "0.00",
+        });
+        oldSbiResp.StatusCode.ShouldBe(HttpStatusCode.Created);
+        var oldSbi = (await oldSbiResp.Content.ReadFromJsonAsync<AccountDto>())!;
+
+        using (var archiveResp = await harness.Client.PatchAsJsonAsync($"/api/accounts/{oldSbi.Id}", new { archived = true }))
+        {
+            archiveResp.StatusCode.ShouldBe(HttpStatusCode.OK);
+        }
+
+        // Creating another SBI account with 1234 is blocked (409) even though the existing one is archived.
+        using (var dupArchivedResp = await harness.Client.PostAsJsonAsync("/api/accounts", new
+        {
+            kind = AccountKinds.Fd,
+            name = "Duplicate SBI FD",
+            institution = Institutions.Sbi,
+            maskedIdentifier = "1234",
+            openingDate = "2026-05-01",
+            maturityDate = "2027-05-01",
+            openingBalance = "0.00",
+        }))
+        {
+            dupArchivedResp.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+            using var errDoc = JsonDocument.Parse(await dupArchivedResp.Content.ReadAsStringAsync());
+            errDoc.RootElement.GetProperty("code").GetString().ShouldBe("conflict");
+            var detail = errDoc.RootElement.GetProperty("detail").GetString()!;
+            detail.ShouldContain("archived");
+            detail.ShouldContain(archivedName);
+        }
+
+        // Same last 4 digits at a DIFFERENT institution (Axis) succeeds.
+        using var axisResp = await harness.Client.PostAsJsonAsync("/api/accounts", new
+        {
+            kind = AccountKinds.CreditCard,
+            name = "Axis Card 1234",
+            institution = Institutions.Axis,
+            maskedIdentifier = "1234",
+            openingDate = "2026-04-01",
+            openingBalance = "0.00",
+        });
+        axisResp.StatusCode.ShouldBe(HttpStatusCode.Created);
+        var axisCard = (await axisResp.Content.ReadFromJsonAsync<AccountDto>())!;
+
+        // Create second SBI savings with 5678, then try patching it to 1234 -> 409 Conflict.
+        using var secondSbiResp = await harness.Client.PostAsJsonAsync("/api/accounts", new
+        {
+            kind = AccountKinds.Savings,
+            name = "Second SBI Savings",
+            institution = Institutions.Sbi,
+            maskedIdentifier = "5678",
+            openingDate = "2026-04-01",
+            openingBalance = "0.00",
+        });
+        secondSbiResp.StatusCode.ShouldBe(HttpStatusCode.Created);
+        var secondSbi = (await secondSbiResp.Content.ReadFromJsonAsync<AccountDto>())!;
+
+        using (var patchDupResp = await harness.Client.PatchAsJsonAsync($"/api/accounts/{secondSbi.Id}", new
+        {
+            maskedIdentifier = "1234",
+        }))
+        {
+            patchDupResp.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+        }
+
+        // Changing institution of Axis 1234 card to SBI (colliding with archived SBI 1234) -> 409 Conflict.
+        using (var patchInstDupResp = await harness.Client.PatchAsJsonAsync($"/api/accounts/{axisCard.Id}", new
+        {
+            institution = Institutions.Sbi,
+        }))
+        {
+            patchInstDupResp.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+        }
+
+        LogScan.AssertClean(harness.LogSink, [archivedName, "Axis Card 1234", "Second SBI Savings"]);
     }
 }

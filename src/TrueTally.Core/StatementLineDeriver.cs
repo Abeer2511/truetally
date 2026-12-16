@@ -33,7 +33,9 @@ public sealed record StatementLineDeriveInput(
     string? BucketOverride,
     IReadOnlyList<DerivedSplitInput> Splits,
     DerivedSystemContext System,
-    bool UseSalaryClearing = false);
+    bool UseSalaryClearing = false,
+    Money? InrOverrideAmount = null,
+    FxDetails? AccountFx = null);
 
 /// <summary>
 /// Builds the balanced derived ledger entry for a statement line from its effective classification (architecture §4.4, D-055).
@@ -49,13 +51,14 @@ public static class StatementLineDeriver
         ArgumentNullException.ThrowIfNull(input.System);
 
         var safeDescription = TruncateDescription(input.LineDescription);
-        var accountPosting = LedgerSignConventions.StatementLineAccountPosting(input.LineAmount, input.Direction);
+        var effectiveAmount = input.InrOverrideAmount ?? input.LineAmount;
+        var accountPosting = LedgerSignConventions.StatementLineAccountPosting(effectiveAmount, input.Direction);
         var effectiveKind = ResolveEntryKind(input);
 
         var builder = EntryBuilder
             .Create(input.PostingDate, effectiveKind, EntryOrigins.Derived, safeDescription)
             .WithSourceLine(input.StatementLineId)
-            .AddAccountPosting(input.AccountId, input.AccountKind, accountPosting);
+            .AddAccountPosting(input.AccountId, input.AccountKind, accountPosting, fx: input.AccountFx);
 
         switch (effectiveKind)
         {
@@ -112,7 +115,7 @@ public static class StatementLineDeriver
                         category.Id,
                         category.Kind,
                         category.Name,
-                        input.LineAmount,
+                        effectiveAmount,
                         ResolveBucketOverride(category, input.BucketOverride));
                 }
                 else
@@ -144,7 +147,7 @@ public static class StatementLineDeriver
                     builder.AddAccountPosting(
                         input.System.SalaryClearingAccountId,
                         AccountKinds.Clearing,
-                        -input.LineAmount);
+                        -effectiveAmount);
                 }
                 else if (input.Category is { } category)
                 {
@@ -152,7 +155,7 @@ public static class StatementLineDeriver
                         category.Id,
                         category.Kind,
                         category.Name,
-                        -input.LineAmount);
+                        -effectiveAmount);
                 }
                 else
                 {
@@ -185,7 +188,7 @@ public static class StatementLineDeriver
                         category.Id,
                         category.Kind,
                         category.Name,
-                        -input.LineAmount,
+                        -effectiveAmount,
                         ResolveBucketOverride(category, input.BucketOverride));
                 }
                 else

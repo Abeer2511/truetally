@@ -730,12 +730,17 @@ public sealed class CounterpartyService(
                 ctx,
                 confirmedTransfer);
 
-            var built = StatementLineDeriver.Derive(resolved.DeriveInput);
             var existingEntry = existingEntriesByLineId.GetValueOrDefault(line.Id);
             IReadOnlyList<PostingEntity> existingPostings = existingEntry is not null
                 && postingsByEntryId.TryGetValue(existingEntry.Id, out var list)
                     ? list
                     : [];
+
+            var deriveInput = EffectiveClassificationResolver.WithExistingForeignFx(
+                line,
+                resolved.DeriveInput,
+                existingPostings);
+            var built = StatementLineDeriver.Derive(deriveInput);
 
             if (EffectiveClassificationResolver.DerivedEntriesMatch(existingEntry, existingPostings, built))
             {

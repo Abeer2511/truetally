@@ -145,6 +145,11 @@ export interface paths {
         };
         get: operations["listAccounts"];
         put?: never;
+        /**
+         * @description Create a new account and post its initial opening_balance entry when non-zero.
+         *     Last 4 digits (`maskedIdentifier`) are required for `savings`, `credit_card`, `fd`, `rd`, and `loan`
+         *     accounts, and when set must be unique per institution (including archived accounts, 409 conflict).
+         */
         post: operations["createAccount"];
         delete?: never;
         options?: never;
@@ -175,10 +180,12 @@ export interface paths {
         /**
          * @description Edit account details. Before an account has statements, transactions, or portfolio links
          *     (`canDelete: true`), kind, institution, currency, openingDate, and openingBalance can be
-         *     edited cleanly (fixing opening setup mistakes removes unused opening-balance entries cleanly).
-         *     Once activity exists, changing openingBalance posts a correcting entry (D-055), and
-         *     openingDate must remain on or before the earliest activity without crossing a closed month.
-         *     Archiving needs a balance of exactly 0.00 (409 account_balance_not_zero).
+         *     edited cleanly. Once activity exists, kind, institution, and currency are locked and
+         *     openingDate must stay on or before the earliest statement/transaction without crossing a
+         *     closed month. Changing openingBalance posts a correcting entry (D-055); it never edits old
+         *     postings. Archiving needs a balance of exactly 0.00 (409 account_balance_not_zero).
+         *     Last 4 digits (`maskedIdentifier`) cannot be cleared for `savings`, `credit_card`, `fd`, `rd`,
+         *     or `loan` accounts, and when set must be unique per institution (including archived accounts, 409 conflict).
          */
         patch: operations["updateAccount"];
         trace?: never;
@@ -1205,6 +1212,7 @@ export interface components {
             kind: components["schemas"]["AccountKind"];
             name: string;
             institution: components["schemas"]["Institution"];
+            /** @description Required for savings, credit_card, fd, rd, and loan accounts; optional for other kinds. Unique per institution (including archived accounts). */
             maskedIdentifier?: string;
             currency?: components["schemas"]["Currency"];
             /** Format: date */
@@ -1226,7 +1234,7 @@ export interface components {
             name?: string;
             /** @description Changeable only while canDelete is true (before statements/transactions exist). */
             institution?: components["schemas"]["Institution"];
-            /** @description 4 digits, or empty string / null to clear. */
+            /** @description 4 digits, or empty string / null to clear (clearing is not allowed for savings, credit_card, fd, rd, or loan accounts). Must be unique per institution (including archived accounts). */
             maskedIdentifier?: string | null;
             /** @description Changeable only while canDelete is true (before statements/transactions exist). */
             currency?: components["schemas"]["Currency"];

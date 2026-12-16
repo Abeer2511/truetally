@@ -1291,4 +1291,169 @@ describe("ImportPage", () => {
     expect(lastFormDocType).toBe("payslip");
     expect(lastFormAccountId).toBeNull();
   });
+
+  it("prompts for usdInrRate on INDmoney holdings commits and sends it in commitImport", async () => {
+    let committedPayload: { accountId?: number; usdInrRate?: string | null } | null = null;
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url =
+          typeof input === "string" ? input : input instanceof Request ? input.url : String(input);
+        const method = (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase();
+
+        if (url.includes("/api/accounts") && method === "GET") {
+          return jsonResponse([
+            {
+              id: 21,
+              kind: "us_broker",
+              name: "INDmoney US",
+              institution: "indmoney",
+              maskedIdentifier: null,
+              currency: "USD",
+              openingDate: "2026-04-01",
+              openingBalance: "0.00",
+              balance: "0.00",
+              balanceAsOf: null,
+              coveredTo: null,
+              isSpendingAccount: false,
+              statementDueDay: null,
+              archived: false,
+            },
+          ]);
+        }
+
+        if (url.includes("/api/llm/usage") && method === "GET") {
+          return jsonResponse({
+            month: "2026-12",
+            model: "gpt-4o-mini",
+            openAiKeyConfigured: false,
+            callCount: 0,
+            inputTokens: 0,
+            outputTokens: 0,
+            totalCostUsd: "0.000000",
+            softWarningUsd: "2.00",
+            softWarningTriggered: false,
+            lastCallOutcome: null,
+            lastCallAt: null,
+            recentCalls: [],
+          });
+        }
+
+        if (url.includes("/api/extraction-reviews") && method === "GET") {
+          return jsonResponse([]);
+        }
+
+        if (url.endsWith("/api/documents") && method === "GET") {
+          return jsonResponse([
+            {
+              id: 77,
+              docType: "indmoney_holdings",
+              accountId: 21,
+              originalFilename: "holdings.xlsx",
+              pageCount: 1,
+              status: "parsed",
+              rejectCode: null,
+              rejectDetail: null,
+              parserName: "indmoney_holdings",
+              parserVersion: "1.0.0",
+              selectedDocType: null,
+              detectedDocType: "indmoney_holdings",
+              selectedAccountId: null,
+              mismatchWarnings: [],
+              receivedAt: "2026-12-16T10:00:00Z",
+              committedAt: null,
+              jobId: 77,
+            },
+          ]);
+        }
+
+        if (url.includes("/api/documents/77/preview") && method === "GET") {
+          return jsonResponse({
+            documentId: 77,
+            sectionIndex: 0,
+            docType: "indmoney_holdings",
+            accountId: 21,
+            candidateAccountIds: [21],
+            periodStart: "2026-12-16",
+            periodEnd: "2026-12-16",
+            openingBalance: "0.00",
+            closingBalance: "100.05",
+            totalLines: 1,
+            newLines: 1,
+            existingLines: 0,
+            possibleDuplicates: [],
+            lines: [
+              {
+                postingDate: "2026-12-16",
+                amount: "100.05",
+                direction: "C",
+                reference: "AAPL",
+                description: "AAPL — Apple Inc (1.0005 units @ $100)",
+                runningBalance: "100.00",
+                page: 1,
+                rowOnPage: 7,
+              },
+            ],
+            checks: [
+              { name: "running_balance", passed: true },
+              { name: "opening_closing", passed: true },
+            ],
+            roundingAdjustments: [],
+            overlapsClosedMonth: null,
+            mismatchWarnings: [],
+            committed: false,
+            sections: [],
+          });
+        }
+
+        if (url.endsWith("/api/documents/77/commit") && method === "POST") {
+          const bodyText =
+            typeof init?.body === "string" ? init.body : await (input as Request).text();
+          committedPayload = JSON.parse(bodyText) as {
+            accountId?: number;
+            usdInrRate?: string | null;
+          };
+          return jsonResponse({
+            documentId: 77,
+            status: "committed",
+            linesAdded: 1,
+            linesAlreadyPresent: 0,
+            linesRemoved: 0,
+            reopenedMonths: [],
+          });
+        }
+
+        throw new Error(`Unexpected request: ${method} ${url}`);
+      }),
+    );
+
+    render(
+      <QueryClientProvider client={createAppQueryClient()}>
+        <MemoryRouter>
+          <ImportPage />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    fireEvent.click(await screen.findByRole("button", { name: "Preview" }));
+
+    const rateInput = await screen.findByLabelText("USD → INR rate (required)");
+    const commitBtn = screen.getByRole("button", { name: "Commit import" });
+    expect(commitBtn).toBeDisabled();
+
+    fireEvent.change(rateInput, { target: { value: "0" } });
+    expect(await screen.findByRole("alert")).toHaveTextContent(/positive USD to INR rate/i);
+    expect(commitBtn).toBeDisabled();
+
+    fireEvent.change(rateInput, { target: { value: "86.50" } });
+    expect(commitBtn).toBeEnabled();
+    fireEvent.click(commitBtn);
+
+    await waitFor(() => {
+      expect(committedPayload).not.toBeNull();
+    });
+    expect(committedPayload!.accountId).toBe(21);
+    expect(committedPayload!.usdInrRate).toBe("86.50");
+  });
 });

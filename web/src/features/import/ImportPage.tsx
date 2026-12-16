@@ -103,6 +103,17 @@ const NON_ACCOUNT_DOC_TYPES = new Set<DocType>([
   "payslip",
   "form16",
 ]);
+const INDMONEY_DOC_TYPES = new Set<DocType>([
+  "indmoney_lrs",
+  "indmoney_wallet",
+  "indmoney_holdings",
+]);
+const USD_INR_RATE_PATTERN = /^\d{1,12}(?:\.\d{1,6})?$/;
+
+function isValidUsdInrRate(raw: string): boolean {
+  const trimmed = raw.trim();
+  return USD_INR_RATE_PATTERN.test(trimmed) && /[1-9]/.test(trimmed);
+}
 
 function getLiveAccountMismatchWarning(
   docType: DocType,
@@ -118,6 +129,14 @@ function getLiveAccountMismatchWarning(
 
   if (BANK_DOC_TYPES.has(docType) && selectedAccount.kind === "credit_card") {
     return `Selected account "${selectedAccount.name}" is a credit card, while this file is a bank statement (${docType}).`;
+  }
+
+  if (
+    INDMONEY_DOC_TYPES.has(docType) &&
+    selectedAccount.kind !== "us_broker" &&
+    selectedAccount.kind !== "investment"
+  ) {
+    return `Selected account "${selectedAccount.name}" (${selectedAccount.kind}) is not a US broker account, while this file is ${docType}.`;
   }
 
   return null;
@@ -139,7 +158,13 @@ function isDocumentPreviewable(status: DocumentItem["status"] | undefined): bool
   return status === "parsed" || status === "committed" || status === "undone";
 }
 
-function ExtractedLinesTable({ lines }: { lines: PreviewLine[] }) {
+function ExtractedLinesTable({
+  lines,
+  currency = "INR",
+}: {
+  lines: PreviewLine[];
+  currency?: string;
+}) {
   if (lines.length === 0) {
     return (
       <p className="text-xs text-muted-foreground">
@@ -181,10 +206,10 @@ function ExtractedLinesTable({ lines }: { lines: PreviewLine[] }) {
                 )}
               >
                 {line.direction === "D" ? "-" : "+"}
-                {formatMoney(line.amount)}
+                {formatMoney(line.amount, currency)}
               </td>
               <td className="whitespace-nowrap px-3 text-right text-secondary-foreground tabular-nums">
-                {line.runningBalance ? formatMoney(line.runningBalance) : "—"}
+                {line.runningBalance ? formatMoney(line.runningBalance, currency) : "—"}
               </td>
               <td className="whitespace-nowrap px-3 text-right text-muted-foreground tabular-nums">
                 p{line.page} r{line.rowOnPage}
@@ -213,6 +238,7 @@ export function ImportPage() {
   const [retryDocType, setRetryDocType] = useState<DocType | "">("");
   const [retryAccountId, setRetryAccountId] = useState<number | "">("");
   const [selectedAccountId, setSelectedAccountId] = useState<number | "">("");
+  const [usdInrRate, setUsdInrRate] = useState<string>("");
   const [duplicateDecisions, setDuplicateDecisions] = useState<Record<number, "keep" | "skip">>({});
   const [lastResult, setLastResult] = useState<ImportResult | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -332,6 +358,7 @@ export function ImportPage() {
     const suggested =
       preview.accountId ?? preview.candidateAccountIds[0] ?? activeDoc?.selectedAccountId;
     setSelectedAccountId(suggested ?? "");
+    setUsdInrRate("");
 
     const initialDecisions: Record<number, "keep" | "skip"> = {};
     for (const dup of preview.possibleDuplicates) {
@@ -378,16 +405,18 @@ export function ImportPage() {
   });
 
   const commitMutation = useMutation({
-    mutationFn: ({ documentId, accountId, sectionIndex, decisions }: {
+    mutationFn: ({ documentId, accountId, sectionIndex, decisions, usdInrRate: rate }: {
       documentId: number;
       accountId?: number;
       sectionIndex?: number;
       decisions: Array<{ lineIndex: number; decision: "keep" | "skip" }>;
+      usdInrRate?: string;
     }) =>
       commitImport(documentId, {
         accountId,
         sectionIndex,
         duplicateDecisions: decisions.length > 0 ? decisions : undefined,
+        usdInrRate: rate ? rate.trim() : undefined,
       }),
     onMutate: () => {
       setActionError(null);
@@ -581,6 +610,16 @@ export function ImportPage() {
     preview !== undefined &&
     activeDoc !== null &&
     (preview.committed ?? (activeDoc.status === "committed" && (preview.sections?.length ?? 0) <= 1));
+
+  const previewCurrency =
+    preview && INDMONEY_DOC_TYPES.has(preview.docType) ? "USD" : "INR";
+  const requiresUsdInrRate = preview?.docType === "indmoney_holdings";
+  const allowsOptionalUsdInrRate = preview?.docType === "indmoney_wallet";
+  const usdInrRateValid = isValidUsdInrRate(usdInrRate);
+  const usdInrRateError =
+    usdInrRate.trim().length > 0 && !usdInrRateValid
+      ? "Enter a positive USD to INR rate (up to 6 decimal places, e.g. 86.50)."
+      : null;
 
   const lastImportedDoc = documents.find((d) => d.status === "committed") ?? documents[0];
 
@@ -1180,13 +1219,13 @@ export function ImportPage() {
                           <div>
                             <p className="text-xs text-muted-foreground">Opening balance</p>
                             <p className="mt-1 text-sm font-medium text-foreground tabular-nums">
-                              {formatMoney(preview.openingBalance)}
+                              {formatMoney(preview.openingBalance, previewCurrency)}
                             </p>
                           </div>
                           <div>
                             <p className="text-xs text-muted-foreground">Closing balance</p>
                             <p className="mt-1 text-sm font-medium text-foreground tabular-nums">
-                              {formatMoney(preview.closingBalance)}
+                              {formatMoney(preview.closingBalance, previewCurrency)}
                             </p>
                           </div>
                           <div>
@@ -1350,7 +1389,7 @@ export function ImportPage() {
                           : preview.totalLines}
                         )
                       </h3>
-                      <ExtractedLinesTable lines={preview.lines ?? []} />
+                      <ExtractedLinesTable lines={preview.lines ?? []} currency={previewCurrency} />
                     </div>
 
                     <div className="flex flex-wrap items-end justify-between gap-4 border-t border-border pt-4">
@@ -1413,12 +1452,46 @@ export function ImportPage() {
                             ) : null}
                           </div>
 
+                          {requiresUsdInrRate || allowsOptionalUsdInrRate ? (
+                            <div className="flex flex-col gap-1">
+                              <label
+                                htmlFor="commit-usd-inr-rate"
+                                className="text-xs font-medium text-secondary-foreground"
+                              >
+                                {requiresUsdInrRate
+                                  ? "USD → INR rate (required)"
+                                  : "USD → INR rate (optional)"}
+                              </label>
+                              <input
+                                id="commit-usd-inr-rate"
+                                type="text"
+                                inputMode="decimal"
+                                value={usdInrRate}
+                                onChange={(event) => setUsdInrRate(event.target.value)}
+                                placeholder="e.g. 86.50"
+                                className="h-nav-row w-full rounded-md border border-input bg-card px-3 text-sm text-foreground tabular-nums sm:w-auto"
+                              />
+                              <p className="text-xs text-muted-foreground">
+                                {requiresUsdInrRate
+                                  ? "Enter the INDmoney USD→INR rate on the snapshot date."
+                                  : "Only needed if no LRS deposit rate is recorded yet."}
+                              </p>
+                              {usdInrRateError ? (
+                                <p className="text-xs text-destructive" role="alert">
+                                  {usdInrRateError}
+                                </p>
+                              ) : null}
+                            </div>
+                          ) : null}
+
                           <Button
                             type="button"
                             disabled={
                               commitMutation.isPending ||
                               selectedAccountId === "" ||
-                              preview.totalLines === 0
+                              preview.totalLines === 0 ||
+                              (requiresUsdInrRate && !usdInrRateValid) ||
+                              usdInrRateError !== null
                             }
                             onClick={() => {
                               const decisions = preview.possibleDuplicates.map((dup) => ({
@@ -1433,6 +1506,7 @@ export function ImportPage() {
                                     : undefined,
                                 sectionIndex: resolvedSectionIndex,
                                 decisions,
+                                usdInrRate: usdInrRateValid ? usdInrRate.trim() : undefined,
                               });
                             }}
                           >

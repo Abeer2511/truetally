@@ -449,7 +449,7 @@ Goal: bring credit cards, payslips/tax, retirement (EPF/PPF), mutual funds/stock
 - [ ] **S4-16 INDmoney `.xlsx` fixtures (LRS, wallet, holdings).** Owner: him.
   - Provide sanitized `.xlsx` fixtures (real header/sheet layouts with fake data/amounts) for INDmoney LRS report, wallet statement, and holdings export under `tests/TrueTally.Importers.Tests/Fixtures/indmoney/`.
 
-- [ ] **S4-17 INDmoney `.xlsx` importers & USD-INR rate prompt.** Owner: agent. Depends: S4-02, S4-16.
+- [x] **S4-17 INDmoney `.xlsx` importers & USD-INR rate prompt.** Owner: agent. Depends: S4-02, S4-16.
   - Deterministic ClosedXML parsers (`architecture §4.8`, D-075): LRS (skip summary block, `Transaction Date`, summary check, `lrs` transfer + GST fee), Wallet (`Date`, `Money Movement` sign, clean line breaks, commissions as fees), Holdings (`As Of Date`, column prefix matching, `Qty * Price = Market Value` and P&L checks to 4 decimals, `$0.10`/ticker reconciliation with rebuilt wallet holdings -> review queue on larger gaps).
   - Update Import Preview UI to ask for `usdInrRate` on INDmoney holdings commits (D-075) and record USD + INR `valuation_snapshots`.
 
@@ -495,3 +495,5 @@ Code checks on every number and citation; the recommendation lifecycle; and meas
 ## Stage 9: Deferred (outline)
 
 OCR, Ollama, reminders (`.ics`, then push) and phone access with login. Each is built only when a real need has appeared and is written down in `progress.md`.
+
+> **Carry-over note (FAQ knowledge base & in-app helper chatbot):** Build a knowledge base (KB) covering usage and labelling FAQs (e.g., deposit maturity splits, transfers vs. pairing, outward remittances, manual reversals) to power an in-app chatbot that helps sort out labelling and ledger questions. Revisit when ready.

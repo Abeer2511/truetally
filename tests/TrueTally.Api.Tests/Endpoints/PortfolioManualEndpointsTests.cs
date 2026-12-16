@@ -32,6 +32,7 @@ public sealed class PortfolioManualEndpointsTests
             kind = AccountKinds.Fd,
             name = "SBI FD Pool",
             institution = Institutions.Sbi,
+            maskedIdentifier = "5101",
             openingDate = "2026-01-01",
             maturityDate = "2027-01-01",
             openingBalance = "200000.00",
@@ -47,6 +48,7 @@ public sealed class PortfolioManualEndpointsTests
             kind = AccountKinds.Loan,
             name = "Home Loan",
             institution = Institutions.Sbi,
+            maskedIdentifier = "5102",
             openingDate = "2026-01-01",
             openingBalance = "-1500000.00",
         }))

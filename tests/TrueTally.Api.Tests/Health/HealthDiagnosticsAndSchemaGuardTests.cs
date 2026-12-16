@@ -38,6 +38,7 @@ public sealed class HealthDiagnosticsAndSchemaGuardTests
             kind = "savings",
             name = secretBankName,
             institution = "sbi",
+            maskedIdentifier = "6101",
             openingDate = "2026-01-01",
             openingBalance = "5000.00",
         }))

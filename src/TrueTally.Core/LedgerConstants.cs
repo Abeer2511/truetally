@@ -19,6 +19,13 @@ public static class AccountKinds
     [
         Savings, CreditCard, Cash, Epf, Ppf, Fd, Rd, Investment, UsBroker, Loan, MoneyLent, Clearing,
     ];
+
+    /// <summary>
+    /// Returns true for account kinds issued with a bank, card, deposit, or loan account number
+    /// whose last 4 digits must be recorded when creating or editing the account.
+    /// </summary>
+    public static bool RequiresMaskedIdentifier(string kind) =>
+        kind is Savings or CreditCard or Fd or Rd or Loan;
 }
 
 public static class Institutions

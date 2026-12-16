@@ -11,7 +11,8 @@ public sealed record TransferCandidateLine(
     string? Reference,
     string EffectiveEntryKind,
     bool HasManualSpendOrIncomeLabel,
-    bool HasDirectAccountTarget = false);
+    bool HasDirectAccountTarget = false,
+    bool IsLrsAccount = false);
 
 public sealed record ExistingTransferLinkPair(
     int FromAccountId,
@@ -96,12 +97,14 @@ public static class TransferMatcher
 
         foreach (var outflow in outflows)
         {
-            var transferKind = outflow.EffectiveEntryKind switch
-            {
-                EntryKinds.CardPayment => TransferKinds.CardPayment,
-                EntryKinds.Investment => TransferKinds.Investment,
-                _ => TransferKinds.OwnAccount,
-            };
+            var defaultTransferKind = outflow.IsLrsAccount
+                ? TransferKinds.Lrs
+                : outflow.EffectiveEntryKind switch
+                {
+                    EntryKinds.CardPayment => TransferKinds.CardPayment,
+                    EntryKinds.Investment => TransferKinds.Investment,
+                    _ => TransferKinds.OwnAccount,
+                };
 
             var eligibleInflows = inflows
                 .Where(inflow =>
@@ -124,9 +127,10 @@ public static class TransferMatcher
                 if (upiMatches.Count == 1)
                 {
                     var match = upiMatches[0];
+                    var kind = ResolvePairKind(defaultTransferKind, outflow, match);
                     claimedInflows.Add((match.AccountId, match.LineKey));
                     proposals.Add(new ProposedTransferLink(
-                        Kind: transferKind,
+                        Kind: kind,
                         FromAccountId: outflow.AccountId,
                         FromLineKey: outflow.LineKey,
                         ToAccountId: match.AccountId,
@@ -140,8 +144,9 @@ public static class TransferMatcher
                 {
                     foreach (var match in upiMatches)
                     {
+                        var kind = ResolvePairKind(defaultTransferKind, outflow, match);
                         proposals.Add(new ProposedTransferLink(
-                            Kind: transferKind,
+                            Kind: kind,
                             FromAccountId: outflow.AccountId,
                             FromLineKey: outflow.LineKey,
                             ToAccountId: match.AccountId,
@@ -155,7 +160,7 @@ public static class TransferMatcher
             }
 
             // 2. Equal amount within window for that account pair -> suggested.
-            var windowDays = transferKind == TransferKinds.CardPayment
+            var windowDays = defaultTransferKind == TransferKinds.CardPayment
                 ? CardPaymentWindowDays
                 : DefaultWindowDays;
 
@@ -167,8 +172,9 @@ public static class TransferMatcher
             {
                 foreach (var match in windowMatches)
                 {
+                    var kind = ResolvePairKind(defaultTransferKind, outflow, match);
                     proposals.Add(new ProposedTransferLink(
-                        Kind: transferKind,
+                        Kind: kind,
                         FromAccountId: outflow.AccountId,
                         FromLineKey: outflow.LineKey,
                         ToAccountId: match.AccountId,
@@ -182,7 +188,7 @@ public static class TransferMatcher
 
             // 3. Nothing found -> unmatched ("waiting for the other side").
             proposals.Add(new ProposedTransferLink(
-                Kind: transferKind,
+                Kind: defaultTransferKind,
                 FromAccountId: outflow.AccountId,
                 FromLineKey: outflow.LineKey,
                 ToAccountId: null,
@@ -193,4 +199,7 @@ public static class TransferMatcher
 
         return proposals;
     }
+
+    private static string ResolvePairKind(string defaultTransferKind, TransferCandidateLine outflow, TransferCandidateLine inflow) =>
+        outflow.IsLrsAccount || inflow.IsLrsAccount ? TransferKinds.Lrs : defaultTransferKind;
 }

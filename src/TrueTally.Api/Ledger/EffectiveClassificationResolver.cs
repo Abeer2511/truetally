@@ -464,6 +464,75 @@ public static class EffectiveClassificationResolver
         return existingNormalized.SequenceEqual(targetNormalized);
     }
 
+    public static StatementLineDeriveInput WithExistingForeignFx(
+        StatementLineEntity line,
+        StatementLineDeriveInput deriveInput,
+        IReadOnlyList<PostingEntity> existingPostings)
+    {
+        if (string.Equals(line.Currency, "INR", StringComparison.OrdinalIgnoreCase)
+            || deriveInput.InrOverrideAmount is not null)
+        {
+            return deriveInput;
+        }
+
+        var fxPosting = existingPostings.FirstOrDefault(p =>
+            p.AccountId == line.AccountId
+            && p.OriginalAmount is not null
+            && p.OriginalCurrency is not null
+            && p.FxRate is not null);
+
+        if (fxPosting is null || fxPosting.Amount == 0m)
+        {
+            return deriveInput;
+        }
+
+        var inrAbs = Money.FromDecimal(Math.Abs(fxPosting.Amount));
+        var fxDetails = new FxDetails(
+            fxPosting.OriginalAmount!.Value,
+            fxPosting.OriginalCurrency!,
+            fxPosting.FxRate!.Value,
+            fxPosting.FxSource ?? FxSources.Derived);
+
+        return deriveInput with
+        {
+            InrOverrideAmount = inrAbs,
+            AccountFx = fxDetails,
+        };
+    }
+
+    public static async Task<StatementLineDeriveInput> WithExistingForeignFxAsync(
+        TrueTallyDbContext db,
+        StatementLineEntity line,
+        StatementLineDeriveInput deriveInput,
+        CancellationToken cancellationToken)
+    {
+        if (string.Equals(line.Currency, "INR", StringComparison.OrdinalIgnoreCase)
+            || deriveInput.InrOverrideAmount is not null)
+        {
+            return deriveInput;
+        }
+
+        var entryId = await db.Entries
+            .AsNoTracking()
+            .Where(e => e.StatementLineId == line.Id)
+            .Select(static e => (long?)e.Id)
+            .FirstOrDefaultAsync(cancellationToken)
+            .ConfigureAwait(false);
+
+        if (entryId is null)
+        {
+            return deriveInput;
+        }
+
+        var postings = await db.Postings
+            .AsNoTracking()
+            .Where(p => p.EntryId == entryId.Value)
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false);
+
+        return WithExistingForeignFx(line, deriveInput, postings);
+    }
+
     private static string SafeResolveEntryKind(StatementLineDeriveInput input)
     {
         try

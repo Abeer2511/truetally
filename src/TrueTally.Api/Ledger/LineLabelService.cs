@@ -410,9 +410,6 @@ public sealed partial class LineLabelService(
             manualSplits: [],
             classificationContext);
 
-        var built = StatementLineDeriver.Derive(resolved.DeriveInput);
-
-        derivedKind = built.Kind;
         var currentEntry = await db.Entries
             .AsNoTracking()
             .FirstOrDefaultAsync(e => e.StatementLineId == line.Id, cancellationToken)
@@ -424,6 +421,14 @@ public sealed partial class LineLabelService(
                 .Where(p => p.EntryId == currentEntry.Id)
                 .ToListAsync(cancellationToken)
                 .ConfigureAwait(false);
+
+        var deriveInput = EffectiveClassificationResolver.WithExistingForeignFx(
+            line,
+            resolved.DeriveInput,
+            currentPostings);
+        var built = StatementLineDeriver.Derive(deriveInput);
+
+        derivedKind = built.Kind;
 
         if (existingLabel is not null
             || !EffectiveClassificationResolver.DerivedEntriesMatch(currentEntry, currentPostings, built))
@@ -1261,7 +1266,10 @@ public sealed partial class LineLabelService(
 
         await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
 
-        var built = StatementLineDeriver.Derive(deriveInput);
+        var fxAwareInput = await EffectiveClassificationResolver
+            .WithExistingForeignFxAsync(db, line, deriveInput, cancellationToken)
+            .ConfigureAwait(false);
+        var built = StatementLineDeriver.Derive(fxAwareInput);
         var (oldEntryId, newEntryId) = await StatementImportDataOperations
             .ReplaceDerivedEntryAsync(db, built, now, cancellationToken)
             .ConfigureAwait(false);

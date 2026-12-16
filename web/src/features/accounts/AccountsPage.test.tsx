@@ -106,7 +106,7 @@ describe("AccountsPage create and edit", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Add account" }));
     fireEvent.change(screen.getByLabelText("Account name"), { target: { value: "SBI Savings" } });
-    fireEvent.change(screen.getByLabelText("Last 4 digits (optional)"), { target: { value: "5951" } });
+    fireEvent.change(screen.getByLabelText("Last 4 digits"), { target: { value: "5951" } });
     fireEvent.change(screen.getByLabelText(/Opening balance/), { target: { value: "22592.51" } });
     fireEvent.click(screen.getByRole("button", { name: "Save account" }));
 
@@ -711,6 +711,7 @@ describe("AccountsPage create and edit", () => {
     fireEvent.change(screen.getByLabelText("Account name"), { target: { value: "SBI Pulse" } });
     fireEvent.change(screen.getByLabelText("Kind"), { target: { value: "credit_card" } });
     fireEvent.change(screen.getByLabelText("Institution"), { target: { value: "sbi_card" } });
+    fireEvent.change(screen.getByLabelText("Last 4 digits"), { target: { value: "7732" } });
     fireEvent.change(screen.getByLabelText("First statement starts on"), {
       target: { value: "2026-07-09" },
     });
@@ -724,6 +725,7 @@ describe("AccountsPage create and edit", () => {
       kind: "credit_card",
       name: "SBI Pulse",
       institution: "sbi_card",
+      maskedIdentifier: "7732",
       openingDate: "2026-07-08",
       openingBalance: "-9782.51",
     });
@@ -858,7 +860,7 @@ describe("AccountsPage create and edit", () => {
       );
     });
 
-    // Unused account: setup fields are editable, last 4 can be cleared, and Delete removes the account.
+    // Unused account: setup fields are editable, last 4 cannot be cleared on required kinds, and Delete removes the account.
     const unusedRow = screen.getByText("Wrong Mistake Account").closest("tr")!;
     fireEvent.click(within(unusedRow).getByRole("button", { name: "Edit" }));
     expect(screen.getByLabelText("Kind")).not.toBeDisabled();
@@ -872,6 +874,13 @@ describe("AccountsPage create and edit", () => {
     fireEvent.change(screen.getByLabelText(/Amount owed before first statement/), {
       target: { value: "1200.00" },
     });
+    const editForm = screen.getByLabelText("Edit account").querySelector("form")!;
+    fireEvent.submit(editForm);
+    expect(
+      await screen.findByText(/Last 4 digits are required for savings, credit card, FD, RD, and loan accounts\./i),
+    ).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText("Last 4 digits"), { target: { value: "4321" } });
     fireEvent.click(screen.getByRole("button", { name: "Update account" }));
 
     await waitFor(() => {
@@ -881,7 +890,7 @@ describe("AccountsPage create and edit", () => {
           name: "Fixed Mistake Card",
           kind: "credit_card",
           institution: "sbi_card",
-          maskedIdentifier: "",
+          maskedIdentifier: "4321",
           openingDate: "2026-10-05",
           openingBalance: "-1200.00",
           statementDueDay: null,
@@ -900,5 +909,108 @@ describe("AccountsPage create and edit", () => {
     await waitFor(() => {
       expect(screen.queryByText("Fixed Mistake Card")).not.toBeInTheDocument();
     });
+  });
+
+  it("requires last 4 digits for savings/card/fd/rd/loan and leaves it optional for cash, surfacing duplicate 409 errors", async () => {
+    const accounts: Array<Record<string, unknown>> = [];
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = typeof input === "string" ? input : input instanceof Request ? input.url : String(input);
+        const method = (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase();
+
+        if (url.includes("/api/accounts") && method === "GET") {
+          return jsonResponse(accounts);
+        }
+        if (
+          (url.endsWith("/api/fixed-deposits")
+            || url.endsWith("/api/insurance-policies")
+            || url.endsWith("/api/loans")
+            || url.includes("/api/valuations"))
+          && method === "GET"
+        ) {
+          return jsonResponse([]);
+        }
+        if (url.endsWith("/api/accounts") && method === "POST") {
+          const body = JSON.parse(
+            typeof init?.body === "string" ? init.body : await (input as Request).text(),
+          ) as Record<string, unknown>;
+          if (body.institution === "sbi" && body.maskedIdentifier === "1234") {
+            return new Response(
+              JSON.stringify({
+                title: "Duplicate last 4 digits",
+                detail:
+                  'An archived SBI account ("SBI Old") already uses last 4 digits 1234. Unarchive it instead of creating a duplicate.',
+                code: "conflict",
+              }),
+              { status: 409, headers: { "Content-Type": "application/problem+json" } },
+            );
+          }
+          const created = {
+            id: 50,
+            kind: body.kind,
+            name: body.name,
+            institution: body.institution,
+            maskedIdentifier: body.maskedIdentifier ?? null,
+            currency: body.currency ?? "INR",
+            openingDate: body.openingDate,
+            openingBalance: body.openingBalance,
+            maturityDate: null,
+            annualRatePercent: null,
+            principalOrInstalment: null,
+            maturityAmount: null,
+            matured: false,
+            readyToArchive: false,
+            balance: body.openingBalance,
+            balanceAsOf: body.openingDate,
+            isSpendingAccount: false,
+            statementDueDay: null,
+            coveredTo: null,
+            archived: false,
+            canDelete: true,
+          };
+          accounts.push(created);
+          return jsonResponse(created, 201);
+        }
+
+        throw new Error(`Unexpected request: ${method} ${url}`);
+      }),
+    );
+
+    render(
+      <QueryClientProvider client={createAppQueryClient()}>
+        <LedgerFilterProvider>
+          <MemoryRouter>
+            <AccountsPage />
+          </MemoryRouter>
+        </LedgerFilterProvider>
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByText(/No personal accounts yet/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Add account" }));
+
+    // Savings requires Last 4 digits (no "(optional)" label, blocks submit when blank).
+    fireEvent.change(screen.getByLabelText("Account name"), { target: { value: "SBI Savings Dup" } });
+    const addForm = screen.getByLabelText("Add account").querySelector("form")!;
+    fireEvent.submit(addForm);
+    expect(
+      await screen.findByText(/Last 4 digits are required for savings, credit card, FD, RD, and loan accounts\./i),
+    ).toBeInTheDocument();
+
+    // Entering colliding digits surfaces the API's 409 archived-account hint.
+    fireEvent.change(screen.getByLabelText("Last 4 digits"), { target: { value: "1234" } });
+    fireEvent.submit(addForm);
+    expect(
+      await screen.findByText(/An archived SBI account \("SBI Old"\) already uses last 4 digits 1234\./i),
+    ).toBeInTheDocument();
+
+    // Cash keeps Last 4 digits optional and succeeds without them.
+    fireEvent.change(screen.getByLabelText("Kind"), { target: { value: "cash" } });
+    fireEvent.change(screen.getByLabelText("Account name"), { target: { value: "Home Cash" } });
+    fireEvent.change(screen.getByLabelText("Last 4 digits (optional)"), { target: { value: "" } });
+    fireEvent.submit(addForm);
+    expect(await screen.findByText("Home Cash")).toBeInTheDocument();
   });
 });

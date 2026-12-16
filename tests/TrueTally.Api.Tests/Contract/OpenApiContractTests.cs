@@ -1304,6 +1304,7 @@ public sealed class OpenApiContractTests
                         kind = AccountKinds.Loan,
                         name = "Contract Car Loan",
                         institution = Institutions.Sbi,
+                        maskedIdentifier = "7001",
                         openingDate = "2026-01-01",
                         openingBalance = "-400000.00",
                     }))

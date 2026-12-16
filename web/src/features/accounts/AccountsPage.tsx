@@ -32,6 +32,38 @@ import { PortfolioSections } from "./PortfolioSections";
 type CreatableAccountKind = Exclude<Account["kind"], "clearing">;
 type AccountInstitution = Account["institution"];
 
+function requiresMaskedIdentifier(kind: CreatableAccountKind): boolean {
+  return (
+    kind === "savings"
+    || kind === "credit_card"
+    || kind === "fd"
+    || kind === "rd"
+    || kind === "loan"
+  );
+}
+
+function validateMaskedIdentifierInput(
+  raw: string,
+  required: boolean,
+): { value: string; error: string | null } {
+  const trimmed = raw.trim();
+  if (required && !trimmed) {
+    return {
+      value: trimmed,
+      error: "Last 4 digits are required for savings, credit card, FD, RD, and loan accounts.",
+    };
+  }
+  if (trimmed && !/^\d{4}$/.test(trimmed)) {
+    return {
+      value: trimmed,
+      error: required
+        ? "Last 4 digits must be exactly 4 digits."
+        : "Last 4 digits must be exactly 4 digits (or leave blank).",
+    };
+  }
+  return { value: trimmed, error: null };
+}
+
 const RATE_PERCENT_PATTERN = /^\d{1,3}(?:\.\d{1,4})?$/;
 
 function parseRateInput(raw: string): { value: string | null; valid: boolean } {
@@ -351,11 +383,12 @@ export function AccountsPage() {
       }
     }
 
-    const trimmedMasked = newMasked.trim();
-    if (trimmedMasked && !/^\d{4}$/.test(trimmedMasked)) {
-      setActionError("Last 4 digits must be exactly 4 digits (or leave blank).");
+    const maskedCheck = validateMaskedIdentifierInput(newMasked, requiresMaskedIdentifier(newKind));
+    if (maskedCheck.error) {
+      setActionError(maskedCheck.error);
       return;
     }
+    const trimmedMasked = maskedCheck.value;
 
     let dueDayNum: number | undefined;
     if (newKind === "credit_card" && newDueDay.trim()) {
@@ -471,11 +504,15 @@ export function AccountsPage() {
       }
     }
 
-    const trimmedMasked = editMasked.trim();
-    if (trimmedMasked && !/^\d{4}$/.test(trimmedMasked)) {
-      setActionError("Last 4 digits must be exactly 4 digits (or leave blank).");
+    const maskedMustBePresent =
+      requiresMaskedIdentifier(editKind)
+      && (Boolean(editingAccount.maskedIdentifier) || editKind !== editingAccount.kind);
+    const maskedCheck = validateMaskedIdentifierInput(editMasked, maskedMustBePresent);
+    if (maskedCheck.error) {
+      setActionError(maskedCheck.error);
       return;
     }
+    const trimmedMasked = maskedCheck.value;
 
     let dueDayVal: number | null | undefined;
     if (editKind === "credit_card") {
@@ -687,12 +724,13 @@ export function AccountsPage() {
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-4">
               <div className="flex flex-col gap-1">
                 <label htmlFor="acc-masked" className="text-xs font-medium text-secondary-foreground">
-                  Last 4 digits (optional)
+                  {requiresMaskedIdentifier(newKind) ? "Last 4 digits" : "Last 4 digits (optional)"}
                 </label>
                 <input
                   id="acc-masked"
                   type="text"
                   maxLength={4}
+                  required={requiresMaskedIdentifier(newKind)}
                   placeholder="e.g. 5951"
                   value={newMasked}
                   onChange={(event) => setNewMasked(event.target.value)}
@@ -985,12 +1023,16 @@ export function AccountsPage() {
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-4">
               <div className="flex flex-col gap-1">
                 <label htmlFor="edit-acc-masked" className="text-xs font-medium text-secondary-foreground">
-                  Last 4 digits
+                  {requiresMaskedIdentifier(editKind) ? "Last 4 digits" : "Last 4 digits (optional)"}
                 </label>
                 <input
                   id="edit-acc-masked"
                   type="text"
                   maxLength={4}
+                  required={
+                    requiresMaskedIdentifier(editKind)
+                    && (Boolean(editingAccount.maskedIdentifier) || editKind !== editingAccount.kind)
+                  }
                   value={editMasked}
                   onChange={(event) => setEditMasked(event.target.value)}
                   className="h-nav-row rounded-md border border-input bg-card px-3 text-sm text-foreground tabular-nums"
