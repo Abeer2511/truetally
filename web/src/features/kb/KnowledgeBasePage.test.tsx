@@ -12,7 +12,7 @@ describe("KnowledgeBasePage", () => {
     );
 
     expect(screen.getByRole("heading", { name: "Knowledge base" })).toBeInTheDocument();
-    expect(screen.getByText("7 guides")).toBeInTheDocument();
+    expect(screen.getByText("8 guides")).toBeInTheDocument();
 
     // First article is selected by default.
     expect(
@@ -58,6 +58,15 @@ describe("KnowledgeBasePage", () => {
     ).toBeInTheDocument();
     expect(screen.getAllByText(/Loan interest/i).length).toBeGreaterThan(0);
     expect(screen.getAllByText(/Loan from Father/i).length).toBeGreaterThan(0);
+
+    fireEvent.click(screen.getByRole("button", { name: "Investments & Mutual Funds" }));
+    expect(
+      screen.getByRole("heading", {
+        name: "How do I label Mutual Fund SIPs, dividends, and redemptions?",
+      }),
+    ).toBeInTheDocument();
+    expect(screen.getAllByText(/Mutual Funds/i).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/Transfers in transit/i).length).toBeGreaterThan(0);
 
     // Search across all topics after resetting category to All.
     fireEvent.click(screen.getByRole("button", { name: "All" }));
