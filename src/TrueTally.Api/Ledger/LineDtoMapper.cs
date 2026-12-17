@@ -1,8 +1,10 @@
 using System.Globalization;
 using System.Text;
 using System.Text.Json.Serialization;
+using Microsoft.EntityFrameworkCore;
 using TrueTally.Api.Endpoints;
 using TrueTally.Core;
+using TrueTally.Data;
 using TrueTally.Data.Entities;
 
 namespace TrueTally.Api.Ledger;
@@ -38,10 +40,34 @@ public sealed record PagedResultDto<T>(
     [property: JsonPropertyName("nextCursor")] string? NextCursor);
 
 public sealed record BulkLabelResultDto(
-    [property: JsonPropertyName("updated")] int Updated);
+    [property: JsonPropertyName("updated")] int Updated,
+    [property: JsonPropertyName("items")] IReadOnlyList<LineDto> Items);
 
 public static class LineDtoMapper
 {
+    public static async Task<Dictionary<int, string>> LoadSourceFilenamesAsync(
+        TrueTallyDbContext db,
+        IEnumerable<StatementLineEntity> lines,
+        CancellationToken cancellationToken)
+    {
+        var docIds = lines
+            .Where(static l => l.FirstDocumentId > 0)
+            .Select(static l => l.FirstDocumentId)
+            .Distinct()
+            .ToList();
+
+        if (docIds.Count == 0)
+        {
+            return [];
+        }
+
+        return await db.SourceDocuments
+            .AsNoTracking()
+            .Where(d => docIds.Contains(d.Id))
+            .ToDictionaryAsync(static d => d.Id, static d => d.OriginalFilename, cancellationToken)
+            .ConfigureAwait(false);
+    }
+
     public static LineDto ToLineDto(
         StatementLineEntity line,
         LabelEntity? label,
@@ -49,7 +75,8 @@ public static class LineDtoMapper
         EntryEntity? entry,
         IReadOnlyDictionary<int, CategoryEntity> categoriesById,
         string? transferState = null,
-        ResolvedClassification? ruleClassification = null)
+        ResolvedClassification? ruleClassification = null,
+        string? sourceFilename = null)
     {
         var hasManualLabel = label is not null && label.Source == LabelSources.Manual;
         var labelSource = hasManualLabel
@@ -116,7 +143,9 @@ public static class LineDtoMapper
             DecideLater: label?.DecideLater ?? false,
             Splits: splitDtos,
             EntryId: entry?.Id,
-            TransferState: transferState);
+            TransferState: transferState,
+            SourceDocumentId: line.FirstDocumentId > 0 ? line.FirstDocumentId : null,
+            SourceFilename: sourceFilename);
     }
 
     public static EntryDto ToEntryDto(

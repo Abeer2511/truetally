@@ -1450,6 +1450,8 @@ export interface components {
             entryId: number | null;
             /** @enum {string|null} */
             transferState: "unmatched" | "suggested" | "confirmed" | "rejected" | null;
+            sourceDocumentId: number | null;
+            sourceFilename: string | null;
         };
         /**
          * @description Targets exactly one of categoryId or accountId. On a credit line labelled transfer,
@@ -1467,6 +1469,8 @@ export interface components {
             entryKind?: components["schemas"]["EntryKind"];
             counterpartyId?: number | null;
             categoryId?: number | null;
+            /** @description Optional full-amount target account for transfer or investment entries (for example in bulk labelling). */
+            targetAccountId?: number | null;
             bucket?: components["schemas"]["NullableBucket"];
             note?: string | null;
             decideLater?: boolean;
@@ -2825,6 +2829,7 @@ export interface operations {
                 content: {
                     "application/json": {
                         updated: number;
+                        items: components["schemas"]["Line"][];
                     };
                 };
             };

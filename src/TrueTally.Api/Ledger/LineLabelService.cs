@@ -59,7 +59,8 @@ public sealed partial class LineLabelService(
         string? Bucket,
         string? Note,
         bool DecideLater,
-        IReadOnlyList<ParsedSplit> Splits);
+        IReadOnlyList<ParsedSplit> Splits,
+        int? TargetAccountId = null);
 
     public async Task<PagedResultDto<LineDto>> ListLinesAsync(
         ListLinesQuery query,
@@ -137,11 +138,9 @@ public sealed partial class LineLabelService(
                 var filtered = new List<StatementLineEntity>(Math.Min(candidateRows.Count, query.Limit + 1));
                 foreach (var row in candidateRows)
                 {
-                    var matchesRule = CounterpartyRuleMatcher.FindWinningRule(
-                        EffectiveClassificationResolver.ToMatchableLine(row),
-                        ctx.MatchableRules) is not null;
+                    var isAutoClassified = EffectiveClassificationResolver.IsAutoClassifiedByRuleOrParser(row, ctx);
 
-                    if (query.LabelState == "ruled" ? matchesRule : !matchesRule)
+                    if (query.LabelState == "ruled" ? isAutoClassified : !isAutoClassified)
                     {
                         filtered.Add(row);
                         if (filtered.Count > query.Limit)
@@ -188,10 +187,8 @@ public sealed partial class LineLabelService(
             allCandidates = allCandidates
                 .Where(row =>
                 {
-                    var matchesRule = CounterpartyRuleMatcher.FindWinningRule(
-                        EffectiveClassificationResolver.ToMatchableLine(row),
-                        ctx.MatchableRules) is not null;
-                    return query.LabelState == "ruled" ? matchesRule : !matchesRule;
+                    var isAutoClassified = EffectiveClassificationResolver.IsAutoClassifiedByRuleOrParser(row, ctx);
+                    return query.LabelState == "ruled" ? isAutoClassified : !isAutoClassified;
                 })
                 .ToList();
         }
@@ -604,7 +601,8 @@ public sealed partial class LineLabelService(
             LogLabelAndDerivation(record.Line, record.OldEntryId, record.NewEntryId, record.Kind);
         }
 
-        return new BulkLabelResultDto(targetLines.Count);
+        var mapped = await MapLineDtosAsync(db, targetLines, cancellationToken).ConfigureAwait(false);
+        return new BulkLabelResultDto(targetLines.Count, mapped);
     }
 
     public async Task<PagedResultDto<EntryDto>> ListEntriesAsync(
@@ -1075,6 +1073,10 @@ public sealed partial class LineLabelService(
             .LoadContextAsync(db, cancellationToken)
             .ConfigureAwait(false);
 
+        var sourceFilenames = await LineDtoMapper
+            .LoadSourceFilenamesAsync(db, lines, cancellationToken)
+            .ConfigureAwait(false);
+
         var transferLinks = await db.TransferLinks
             .AsNoTracking()
             .Where(tl =>
@@ -1112,7 +1114,8 @@ public sealed partial class LineLabelService(
                 entry,
                 classificationContext.CategoriesById,
                 transferState,
-                ruleClassification));
+                ruleClassification,
+                sourceFilenames.GetValueOrDefault(line.FirstDocumentId)));
         }
 
         return result;
@@ -1243,6 +1246,25 @@ public sealed partial class LineLabelService(
             });
         }
 
+        if (parsed.Splits.Count == 0 && parsed.TargetAccountId is int targetAccId)
+        {
+            db.LabelSplits.Add(new LabelSplitEntity
+            {
+                LabelId = label.Id,
+                CategoryId = null,
+                AccountId = targetAccId,
+                Amount = line.Amount,
+                Bucket = null,
+                CreatedAt = now,
+            });
+        }
+
+        var persistedSplitCount = parsed.Splits.Count > 0
+            ? parsed.Splits.Count
+            : parsed.TargetAccountId is not null
+                ? 1
+                : 0;
+
         db.AuditLog.Add(new AuditLogEntity
         {
             At = now,
@@ -1259,7 +1281,7 @@ public sealed partial class LineLabelService(
                 label.CounterpartyId,
                 label.Bucket,
                 label.DecideLater,
-                SplitCount = parsed.Splits.Count,
+                SplitCount = persistedSplitCount,
             }),
             CreatedAt = now,
         });
@@ -1353,6 +1375,11 @@ public sealed partial class LineLabelService(
             throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Choose either a single category or split rows, not both.");
         }
 
+        if (parsed.TargetAccountId is not null && (parsed.Splits.Count > 0 || parsed.CategoryId is not null))
+        {
+            throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Choose either a target account, a category, or split rows.");
+        }
+
         CategoryEntity? topCategory = null;
         if (parsed.CategoryId is int catId)
         {
@@ -1428,6 +1455,10 @@ public sealed partial class LineLabelService(
                     (_, CategoryKinds.Suspense) => EntryKinds.Unclassified,
                     _ => throw new LineLabelProblemException(400, "validation_failed", "Validation failed", ApiMessages.DescribeCategoryForDirectionMismatch(line.Direction, topCategory.Kind)),
                 };
+            }
+            else if (parsed.TargetAccountId is not null)
+            {
+                effectiveEntryKind = EntryKinds.Transfer;
             }
             else if (parsed.DecideLater)
             {
@@ -1540,6 +1571,45 @@ public sealed partial class LineLabelService(
         }
 
         // Single-target label validation.
+        if (parsed.TargetAccountId is int targetAccId)
+        {
+            if (effectiveEntryKind is not (EntryKinds.Transfer or EntryKinds.Investment))
+            {
+                throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Target account can only be chosen for Transfer or Investment entries.");
+            }
+
+            if (!accountsById.TryGetValue(targetAccId, out var targetAcc)
+                || targetAcc.Kind == AccountKinds.Clearing
+                || (targetAcc.ArchivedAt is not null && !(preservedSplitAccountIds?.Contains(targetAccId) ?? false)))
+            {
+                throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "The selected target account was not found, has been archived, or cannot be selected.");
+            }
+
+            if (targetAccId == line.AccountId)
+            {
+                throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Target account cannot be the same as the transaction's own account.");
+            }
+
+            if (parsed.Bucket is not null && parsed.Bucket != Buckets.None)
+            {
+                throw new LineLabelProblemException(400, "validation_failed", "Validation failed", $"{ApiMessages.FormatEntryKind(effectiveEntryKind)} entries cannot have a Need or Want bucket.");
+            }
+
+            return new StatementLineDeriveInput(
+                StatementLineId: line.Id,
+                AccountId: line.AccountId,
+                AccountKind: lineAccount.Kind,
+                PostingDate: line.PostingDate,
+                LineAmount: lineMoney,
+                Direction: line.Direction,
+                LineDescription: line.Description,
+                EffectiveEntryKind: effectiveEntryKind,
+                Category: null,
+                BucketOverride: null,
+                Splits: [new DerivedSplitInput(null, new DerivedAccountRef(targetAcc.Id, targetAcc.Kind), lineMoney, null)],
+                System: systemContext);
+        }
+
         DerivedCategoryRef? resolvedCategory = null;
         if (effectiveEntryKind is EntryKinds.Spend or EntryKinds.Income or EntryKinds.Refund)
         {
@@ -1668,6 +1738,7 @@ public sealed partial class LineLabelService(
 
         int? counterpartyId = ParseNullableInt(root, "counterpartyId");
         int? categoryId = ParseNullableInt(root, "categoryId");
+        int? targetAccountId = ParseNullableInt(root, "targetAccountId");
 
         string? bucket = null;
         if (root.TryGetProperty("bucket", out var bucketEl) && bucketEl.ValueKind != JsonValueKind.Null)
@@ -1755,7 +1826,7 @@ public sealed partial class LineLabelService(
             }
         }
 
-        return new ParsedLabelInput(entryKind, counterpartyId, categoryId, bucket, note, decideLater, splits);
+        return new ParsedLabelInput(entryKind, counterpartyId, categoryId, bucket, note, decideLater, splits, targetAccountId);
     }
 
     private static int? ParseNullableInt(JsonElement obj, string propertyName)
@@ -1771,6 +1842,7 @@ public sealed partial class LineLabelService(
             {
                 "categoryId" => "category",
                 "accountId" => "account",
+                "targetAccountId" => "target account",
                 "counterpartyId" => "counterparty",
                 _ => propertyName,
             };

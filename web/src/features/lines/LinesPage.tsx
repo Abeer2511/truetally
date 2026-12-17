@@ -12,6 +12,7 @@ import {
   type Category,
   type LabelInput,
   type LineItem,
+  type LinesPage as LinesPageData,
   type LinesQuery,
   type SplitItem,
 } from "@/api/client";
@@ -21,6 +22,8 @@ import {
   useLedgerFilters,
 } from "@/app/LedgerFilterContext";
 import { LineFilterBar } from "./LineFilterBar";
+import { LineSourceInfo } from "./LineSourceInfo";
+import { ImportPreviewDialog, type ImportPreviewSource } from "@/features/import/ImportPreviewDialog";
 import { TransferPairingTray } from "@/features/transfers/TransferPairingTray";
 import { filterAccountOptions } from "@/lib/accountPickers";
 import { formatDateOnly } from "@/lib/dates";
@@ -134,6 +137,46 @@ function validateKindForDirections(
   return null;
 }
 
+function getPairingEligibilityError(
+  pickedLines: ReadonlyArray<LineItem>,
+  moneyLentAccountIds: ReadonlySet<number>,
+): string | null {
+  if (pickedLines.some((l) => l.entryKind === "unclassified")) {
+    return "Classify all selected lines before pairing them.";
+  }
+  const hasNonLoanPaired = pickedLines.some((l) => {
+    const hasLentSplit = l.splits.some(
+      (s) => s.accountId !== null && s.accountId !== undefined && moneyLentAccountIds.has(s.accountId),
+    );
+    return l.transferState === "confirmed" && !hasLentSplit;
+  });
+  if (hasNonLoanPaired) {
+    return "Already-paired lines cannot be paired again (except partial loan splits).";
+  }
+  return null;
+}
+
+function buildFallbackBulkUpdatedLines(
+  pickedLines: ReadonlyArray<LineItem>,
+  input: LabelInput,
+): LineItem[] {
+  const kind = input.entryKind ?? "unclassified";
+  const isAccountTarget =
+    (kind === "transfer" || kind === "investment") && typeof input.targetAccountId === "number";
+  return pickedLines.map((line) => ({
+    ...line,
+    labelSource: "manual",
+    ruleId: null,
+    entryKind: kind,
+    categoryId: input.categoryId ?? null,
+    bucket: input.bucket ?? null,
+    decideLater: input.decideLater ?? false,
+    splits: isAccountTarget
+      ? [{ categoryId: null, accountId: input.targetAccountId!, amount: line.amount, bucket: null }]
+      : [],
+  }));
+}
+
 export function LinesPage({
   initialLabelState = "any",
   embedded = false,
@@ -177,6 +220,7 @@ export function LinesPage({
   const [sortDir, setSortDir] = useState<SortDirection>("desc");
   const [cursor, setCursor] = useState<string | undefined>(undefined);
   const [loadedExtraPages, setLoadedExtraPages] = useState<LineItem[]>([]);
+  const [previewSource, setPreviewSource] = useState<ImportPreviewSource | null>(null);
 
   const [selectedRefs, setSelectedRefs] = useState<Set<string>>(new Set());
   const [bulkEntryKind, setBulkEntryKind] = useState<EditorEntryKind>(
@@ -185,10 +229,13 @@ export function LinesPage({
   const [bulkCategoryId, setBulkCategoryId] = useState<number | "">(
     defaultBulkCategoryId ?? "",
   );
+  const [bulkTargetAccountId, setBulkTargetAccountId] = useState<number | "">("");
   const [bulkBucket, setBulkBucket] = useState<"" | "need" | "want">(
     defaultBulkBucket ?? "",
   );
   const [bulkDecideLater, setBulkDecideLater] = useState(false);
+  const [showAllBulkTransferTargets, setShowAllBulkTransferTargets] = useState(false);
+  const [lastBulkUpdatedLines, setLastBulkUpdatedLines] = useState<LineItem[]>([]);
 
   const [editingLine, setEditingLine] = useState<LineItem | null>(null);
   const [editorMode, setEditorMode] = useState<"single" | "split">("single");
@@ -422,6 +469,119 @@ export function LinesPage({
     cursor,
   ]);
 
+  const selectedLines = useMemo(
+    () => lines.filter((l) => selectedRefs.has(lineRefId(l))),
+    [lines, selectedRefs],
+  );
+
+  const singleSelectedAccountId = useMemo(() => {
+    if (selectedLines.length === 0) {
+      return null;
+    }
+    const firstId = selectedLines[0].accountId;
+    return selectedLines.every((l) => l.accountId === firstId) ? firstId : null;
+  }, [selectedLines]);
+
+  const filteredBulkTransferTargets = useMemo(() => {
+    const candidates =
+      singleSelectedAccountId !== null
+        ? visibleAccounts.filter((acc) => acc.id !== singleSelectedAccountId)
+        : visibleAccounts;
+    const singleDate = selectedLines.length === 1 ? selectedLines[0].postingDate : undefined;
+    return filterAccountOptions(candidates, {
+      mode: "transfer",
+      showAll: showAllBulkTransferTargets,
+      transactionDate: singleDate,
+      selectedAccountIds: typeof bulkTargetAccountId === "number" ? [bulkTargetAccountId] : [],
+    });
+  }, [
+    visibleAccounts,
+    singleSelectedAccountId,
+    selectedLines,
+    showAllBulkTransferTargets,
+    bulkTargetAccountId,
+  ]);
+
+  const bulkTransferTargetAccounts = filteredBulkTransferTargets.visible;
+  const hiddenBulkDepositCount = filteredBulkTransferTargets.hiddenDepositCount;
+
+  function submitBulkLabel(stageAfter: boolean) {
+    const pickedLines = lines.filter((l) => selectedRefs.has(lineRefId(l)));
+    if (pickedLines.length === 0) {
+      setFeedback(null);
+      setActionError("Select at least one line first.");
+      return;
+    }
+
+    const directionError = validateKindForDirections(
+      bulkEntryKind,
+      pickedLines.map((l) => l.direction),
+      true,
+    );
+    if (directionError) {
+      setFeedback(null);
+      setActionError(directionError);
+      return;
+    }
+
+    const needsCategory =
+      bulkEntryKind === "spend" || bulkEntryKind === "income" || bulkEntryKind === "refund";
+    if (needsCategory && typeof bulkCategoryId !== "number") {
+      setFeedback(null);
+      setActionError("Please select a category before applying.");
+      return;
+    }
+
+    const isAccountTargetKind =
+      bulkEntryKind === "transfer" || bulkEntryKind === "investment";
+    if (
+      isAccountTargetKind &&
+      typeof bulkTargetAccountId === "number" &&
+      pickedLines.some((l) => l.accountId === bulkTargetAccountId)
+    ) {
+      setFeedback(null);
+      setActionError(
+        "Target account cannot be the same as a selected transaction's own account. Unselect lines from that account or choose Transfers in transit.",
+      );
+      return;
+    }
+
+    if (stageAfter) {
+      if (bulkEntryKind === "unclassified") {
+        setFeedback(null);
+        setActionError("Choose a classification before staging lines to pair.");
+        return;
+      }
+
+      const hasNonLoanPaired = pickedLines.some((l) => {
+        const hasLentSplit = l.splits.some(
+          (s) => s.accountId !== null && s.accountId !== undefined && moneyLentAccountIds.has(s.accountId),
+        );
+        return l.transferState === "confirmed" && !hasLentSplit;
+      });
+      if (hasNonLoanPaired) {
+        setFeedback(null);
+        setActionError("Already-paired lines cannot be paired again (except partial loan splits).");
+        return;
+      }
+    }
+
+    const refs = pickedLines.map((l) => ({ accountId: l.accountId, lineKey: l.lineKey }));
+    const cat =
+      typeof bulkCategoryId === "number" ? categoryById.get(bulkCategoryId) : undefined;
+    const label: LabelInput = {
+      entryKind: bulkEntryKind,
+      categoryId: bulkCategories.length > 0 && typeof bulkCategoryId === "number" ? bulkCategoryId : null,
+      targetAccountId:
+        isAccountTargetKind && typeof bulkTargetAccountId === "number"
+          ? bulkTargetAccountId
+          : null,
+      bucket: cat?.kind === "expense" && bulkBucket !== "" ? bulkBucket : null,
+      decideLater: bulkDecideLater,
+    };
+    bulkLabelMutation.mutate({ refs, input: label, pickedLines, stageAfter });
+  }
+
   function toggleSort(field: LineSortField) {
     if (sortBy === field) {
       setSortDir((prev) => (prev === "asc" ? "desc" : "asc"));
@@ -543,6 +703,7 @@ export function LinesPage({
     setCursor(undefined);
     setLoadedExtraPages([]);
     setSelectedRefs(new Set());
+    setLastBulkUpdatedLines([]);
   }
 
   function resetFilters() {
@@ -602,14 +763,44 @@ export function LinesPage({
     mutationFn: ({ refs, input }: {
       refs: Array<{ accountId: number; lineKey: string }>;
       input: LabelInput;
+      pickedLines: LineItem[];
+      stageAfter: boolean;
     }) => bulkLabelLines(refs, input),
     onMutate: () => {
       setActionError(null);
       setFeedback(null);
+      setLastBulkUpdatedLines([]);
     },
-    onSuccess: (result) => {
-      setSelectedRefs(new Set());
-      setFeedback(`Updated ${result.updated} line(s).`);
+    onSuccess: (result, variables) => {
+      const updatedLines =
+        result.items && result.items.length > 0
+          ? result.items
+          : buildFallbackBulkUpdatedLines(variables.pickedLines, variables.input);
+
+      if (variables.stageAfter) {
+        stagePairLines(updatedLines);
+        setSelectedRefs(new Set());
+        setLastBulkUpdatedLines([]);
+        setFeedback(`Updated ${result.updated} line(s) and staged them in the pairing tray.`);
+      } else if (labelStateFilter === "unlabelled" && !isExternal) {
+        setSelectedRefs(new Set());
+        setLastBulkUpdatedLines(updatedLines);
+        setFeedback(`Updated ${result.updated} line(s).`);
+      } else {
+        if (!isExternal) {
+          const updatedByRef = new Map(updatedLines.map((l) => [lineRefId(l), l]));
+          queryClient.setQueryData<LinesPageData>(["lines", baseQueryParams], (prev) =>
+            prev
+              ? {
+                  ...prev,
+                  items: prev.items.map((item) => updatedByRef.get(lineRefId(item)) ?? item),
+                }
+              : prev,
+          );
+        }
+        setLastBulkUpdatedLines([]);
+        setFeedback(`Updated ${result.updated} line(s).`);
+      }
       invalidateAfterMutation();
     },
     onError: (err) => {
@@ -1252,10 +1443,47 @@ export function LinesPage({
       {feedback ? (
         <div
           role="status"
-          className="flex items-center gap-2 rounded-lg border border-positive bg-positive-soft p-4 text-sm text-positive"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-positive bg-positive-soft p-4 text-sm text-positive"
         >
-          <CheckCircle2 className="h-icon-sm w-icon-sm shrink-0" aria-hidden="true" />
-          <p>{feedback}</p>
+          <div className="flex items-center gap-2">
+            <CheckCircle2 className="h-icon-sm w-icon-sm shrink-0" aria-hidden="true" />
+            <p>{feedback}</p>
+          </div>
+          {!isExternal && lastBulkUpdatedLines.length > 0 ? (
+            <div className="flex flex-wrap items-center gap-2">
+              {getPairingEligibilityError(lastBulkUpdatedLines, moneyLentAccountIds) === null ? (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => {
+                    stagePairLines(lastBulkUpdatedLines);
+                    const count = lastBulkUpdatedLines.length;
+                    setLastBulkUpdatedLines([]);
+                    setFeedback(`Staged ${count} line(s) in the pairing tray.`);
+                  }}
+                >
+                  <Link2 className="size-icon-sm" aria-hidden="true" />
+                  Stage to pair
+                </Button>
+              ) : null}
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => {
+                  const refsToRestore = new Set(lastBulkUpdatedLines.map(lineRefId));
+                  setLabelStateFilter("any");
+                  setCursor(undefined);
+                  setLoadedExtraPages([]);
+                  setSelectedRefs(refsToRestore);
+                  setLastBulkUpdatedLines([]);
+                }}
+              >
+                Show in Any
+              </Button>
+            </div>
+          ) : null}
         </div>
       ) : null}
 
@@ -1281,9 +1509,19 @@ export function LinesPage({
           aria-label="Bulk label selected lines"
           className="flex flex-wrap items-end gap-3 rounded-lg border border-border bg-surface-raised p-3"
         >
-          <span className="text-sm font-medium text-foreground">
-            {selectedRefs.size} selected
-          </span>
+          <div className="flex items-center gap-2 self-center">
+            <span className="text-sm font-medium text-foreground">
+              {selectedRefs.size} selected
+            </span>
+            <Button
+              type="button"
+              size="xs"
+              variant="ghost"
+              onClick={() => setSelectedRefs(new Set())}
+            >
+              Clear selection
+            </Button>
+          </div>
 
           <div className="flex flex-col gap-1">
             <label htmlFor="bulk-kind" className="text-xs text-secondary-foreground">
@@ -1292,7 +1530,14 @@ export function LinesPage({
             <select
               id="bulk-kind"
               value={bulkEntryKind}
-              onChange={(event) => setBulkEntryKind(event.target.value as EditorEntryKind)}
+              onChange={(event) => {
+                const nextKind = event.target.value as EditorEntryKind;
+                setBulkEntryKind(nextKind);
+                if (nextKind !== "transfer" && nextKind !== "investment") {
+                  setBulkTargetAccountId("");
+                  setShowAllBulkTransferTargets(false);
+                }
+              }}
               className="h-8 rounded-md border border-input bg-card px-2 text-xs text-foreground"
             >
               <option value="spend">Spend</option>
@@ -1321,6 +1566,40 @@ export function LinesPage({
                 {bulkCategories.map((cat) => (
                   <option key={cat.id} value={cat.id}>
                     {cat.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          ) : null}
+
+          {bulkEntryKind === "transfer" || bulkEntryKind === "investment" ? (
+            <div className="flex flex-col gap-1">
+              <div className="flex items-center justify-between gap-2">
+                <label htmlFor="bulk-target-account" className="text-xs text-secondary-foreground">
+                  Target account (optional)
+                </label>
+                {hiddenBulkDepositCount > 0 ? (
+                  <button
+                    type="button"
+                    onClick={() => setShowAllBulkTransferTargets((prev) => !prev)}
+                    className="text-xs font-medium text-primary underline"
+                  >
+                    {showAllBulkTransferTargets ? "Hide inactive FDs" : "Show all accounts"}
+                  </button>
+                ) : null}
+              </div>
+              <select
+                id="bulk-target-account"
+                value={bulkTargetAccountId}
+                onChange={(event) =>
+                  setBulkTargetAccountId(event.target.value ? Number(event.target.value) : "")
+                }
+                className="h-8 rounded-md border border-input bg-card px-2 text-xs text-foreground"
+              >
+                <option value="">Transfers in transit (default)</option>
+                {bulkTransferTargetAccounts.map((acc) => (
+                  <option key={acc.id} value={acc.id}>
+                    {acc.name} ({acc.kind})
                   </option>
                 ))}
               </select>
@@ -1358,74 +1637,49 @@ export function LinesPage({
             type="button"
             size="sm"
             disabled={bulkLabelMutation.isPending}
-            onClick={() => {
-              const pickedLines = lines.filter((l) => selectedRefs.has(lineRefId(l)));
-              const directionError = validateKindForDirections(
-                bulkEntryKind,
-                pickedLines.map((l) => l.direction),
-                true,
-              );
-              if (directionError) {
-                setFeedback(null);
-                setActionError(directionError);
-                return;
-              }
-
-              const needsCategory =
-                bulkEntryKind === "spend" || bulkEntryKind === "income" || bulkEntryKind === "refund";
-              if (needsCategory && typeof bulkCategoryId !== "number") {
-                setFeedback(null);
-                setActionError("Please select a category before applying.");
-                return;
-              }
-
-              const refs = pickedLines.map((l) => ({ accountId: l.accountId, lineKey: l.lineKey }));
-
-              const cat =
-                typeof bulkCategoryId === "number" ? categoryById.get(bulkCategoryId) : undefined;
-              const label: LabelInput = {
-                entryKind: bulkEntryKind,
-                categoryId: bulkCategories.length > 0 && typeof bulkCategoryId === "number" ? bulkCategoryId : null,
-                bucket: cat?.kind === "expense" && bulkBucket !== "" ? bulkBucket : null,
-                decideLater: bulkDecideLater,
-              };
-              bulkLabelMutation.mutate({ refs, input: label });
-            }}
+            onClick={() => submitBulkLabel(false)}
           >
             {bulkLabelMutation.isPending ? "Applying..." : "Apply to selected"}
           </Button>
           {!isExternal ? (
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              onClick={() => {
-                const picked = lines.filter((l) => selectedRefs.has(lineRefId(l)));
-                if (picked.some((l) => l.entryKind === "unclassified")) {
-                  setFeedback(null);
-                  setActionError("Classify all selected lines before pairing them.");
-                  return;
+            <>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={bulkLabelMutation.isPending || bulkEntryKind === "unclassified"}
+                title={
+                  bulkEntryKind === "unclassified"
+                    ? "Choose a classification before staging lines to pair"
+                    : "Apply this label to selected lines and stage them into the pairing tray"
                 }
-                const hasNonLoanPaired = picked.some((l) => {
-                  const hasLentSplit = l.splits.some(
-                    (s) => s.accountId !== null && s.accountId !== undefined && moneyLentAccountIds.has(s.accountId),
-                  );
-                  return l.transferState === "confirmed" && !hasLentSplit;
-                });
-                if (hasNonLoanPaired) {
-                  setFeedback(null);
-                  setActionError("Already-paired lines cannot be paired again (except partial loan splits).");
-                  return;
-                }
-                stagePairLines(picked);
-                setSelectedRefs(new Set());
-                setActionError(null);
-                setFeedback(`Staged ${picked.length} line(s) in the pairing tray.`);
-              }}
-            >
-              <Link2 className="size-icon-sm" aria-hidden="true" />
-              Stage to pair
-            </Button>
+                onClick={() => submitBulkLabel(true)}
+              >
+                <Link2 className="size-icon-sm" aria-hidden="true" />
+                Apply &amp; stage to pair
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => {
+                  const picked = lines.filter((l) => selectedRefs.has(lineRefId(l)));
+                  const eligibilityError = getPairingEligibilityError(picked, moneyLentAccountIds);
+                  if (eligibilityError) {
+                    setFeedback(null);
+                    setActionError(eligibilityError);
+                    return;
+                  }
+                  stagePairLines(picked);
+                  setSelectedRefs(new Set());
+                  setActionError(null);
+                  setFeedback(`Staged ${picked.length} line(s) in the pairing tray.`);
+                }}
+              >
+                <Link2 className="size-icon-sm" aria-hidden="true" />
+                Stage to pair
+              </Button>
+            </>
           ) : null}
         </section>
       ) : null}
@@ -1453,6 +1707,7 @@ export function LinesPage({
                         aria-label="Select all visible lines"
                         checked={allVisibleSelected}
                         onChange={(event) => {
+                          setLastBulkUpdatedLines([]);
                           if (event.target.checked) {
                             setSelectedRefs(new Set(lines.map(lineRefId)));
                           } else {
@@ -1532,6 +1787,7 @@ export function LinesPage({
                               aria-label={`Select line ${line.description}`}
                               checked={isChecked}
                               onChange={(event) => {
+                                setLastBulkUpdatedLines([]);
                                 setSelectedRefs((prev) => {
                                   const next = new Set(prev);
                                   if (event.target.checked) {
@@ -1664,6 +1920,25 @@ export function LinesPage({
                                   Unlabel
                                 </Button>
                               ) : null}
+                              <LineSourceInfo
+                                sourceDocumentId={line.sourceDocumentId}
+                                sourceFilename={line.sourceFilename}
+                                onOpenPreview={() => {
+                                  if (line.sourceDocumentId !== null && line.sourceFilename) {
+                                    setPreviewSource({
+                                      documentId: line.sourceDocumentId,
+                                      filename: line.sourceFilename,
+                                      accountId: line.accountId,
+                                      highlightLine: {
+                                        postingDate: line.postingDate,
+                                        amount: line.amount,
+                                        direction: line.direction,
+                                        description: line.description,
+                                      },
+                                    });
+                                  }
+                                }}
+                              />
                             </div>
                           </td>
                         </tr>
@@ -1698,6 +1973,12 @@ export function LinesPage({
           </div>
         )}
       </section>
+
+      <ImportPreviewDialog
+        source={previewSource}
+        accounts={accounts}
+        onClose={() => setPreviewSource(null)}
+      />
     </div>
   );
 }

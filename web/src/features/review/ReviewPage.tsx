@@ -26,6 +26,8 @@ import {
 } from "@/app/LedgerFilterContext";
 import { LineFilterBar } from "@/features/lines/LineFilterBar";
 import { LinesPage } from "@/features/lines/LinesPage";
+import { LineSourceInfo } from "@/features/lines/LineSourceInfo";
+import { ImportPreviewDialog, type ImportPreviewSource } from "@/features/import/ImportPreviewDialog";
 import { TransfersPanel } from "@/features/transfers/TransfersPanel";
 import { filterAccountOptions } from "@/lib/accountPickers";
 import { formatDateOnly } from "@/lib/dates";
@@ -172,6 +174,7 @@ export function ReviewPage({ initialTab = "unknown" }: { initialTab?: ReviewTab 
 
   const [feedback, setFeedback] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [previewSource, setPreviewSource] = useState<ImportPreviewSource | null>(null);
 
   const serializedSearchClauses = useMemo(
     () => serializeSearchClauses(filters.searchClauses),
@@ -1135,9 +1138,30 @@ export function ReviewPage({ initialTab = "unknown" }: { initialTab?: ReviewTab 
                             <span className="truncate">
                               {formatDateOnly(sample.postingDate)} · {sample.description}
                             </span>
-                            <span className="font-medium text-foreground tabular-nums">
-                              {sample.direction === "D" ? "-" : "+"}
-                              {formatInr(sample.amount)}
+                            <span className="flex items-center gap-2 font-medium text-foreground tabular-nums">
+                              <span>
+                                {sample.direction === "D" ? "-" : "+"}
+                                {formatInr(sample.amount)}
+                              </span>
+                              <LineSourceInfo
+                                sourceDocumentId={sample.sourceDocumentId}
+                                sourceFilename={sample.sourceFilename}
+                                onOpenPreview={() => {
+                                  if (sample.sourceDocumentId !== null && sample.sourceFilename) {
+                                    setPreviewSource({
+                                      documentId: sample.sourceDocumentId,
+                                      filename: sample.sourceFilename,
+                                      accountId: sample.accountId,
+                                      highlightLine: {
+                                        postingDate: sample.postingDate,
+                                        amount: sample.amount,
+                                        direction: sample.direction,
+                                        description: sample.description,
+                                      },
+                                    });
+                                  }
+                                }}
+                              />
                             </span>
                           </li>
                         ))}
@@ -1301,6 +1325,12 @@ export function ReviewPage({ initialTab = "unknown" }: { initialTab?: ReviewTab 
       ) : null}
 
       {activeTab === "lines" ? <LinesPage initialLabelState="unlabelled" embedded /> : null}
+
+      <ImportPreviewDialog
+        source={previewSource}
+        accounts={accounts}
+        onClose={() => setPreviewSource(null)}
+      />
     </div>
   );
 }

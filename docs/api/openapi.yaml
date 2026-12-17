@@ -601,9 +601,12 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [updated]
+                required: [updated, items]
                 properties:
                   updated: { type: integer }
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/Line' }
         '400': { $ref: '#/components/responses/Problem' }
         '401': { $ref: '#/components/responses/Problem' }
   /api/review/unknown-payees:
@@ -1944,7 +1947,7 @@ components:
         lineKey: { $ref: '#/components/schemas/LineKey' }
     Line:
       type: object
-      required: [accountId, lineKey, postingDate, amount, direction, reference, description, runningBalance, channel, upiKind, counterpartyName, counterpartyVpa, labelSource, ruleId, entryKind, counterpartyId, categoryId, bucket, note, decideLater, splits, entryId, transferState]
+      required: [accountId, lineKey, postingDate, amount, direction, reference, description, runningBalance, channel, upiKind, counterpartyName, counterpartyVpa, labelSource, ruleId, entryKind, counterpartyId, categoryId, bucket, note, decideLater, splits, entryId, transferState, sourceDocumentId, sourceFilename]
       properties:
         accountId: { type: integer }
         lineKey: { $ref: '#/components/schemas/LineKey' }
@@ -1973,6 +1976,8 @@ components:
         transferState:
           type: [string, 'null']
           enum: [unmatched, suggested, confirmed, rejected, null]
+        sourceDocumentId: { type: [integer, 'null'] }
+        sourceFilename: { type: [string, 'null'] }
     Split:
       type: object
       description: |
@@ -1991,6 +1996,9 @@ components:
         entryKind: { $ref: '#/components/schemas/EntryKind' }
         counterpartyId: { type: [integer, 'null'] }
         categoryId: { type: [integer, 'null'] }
+        targetAccountId:
+          type: [integer, 'null']
+          description: Optional full-amount target account for transfer or investment entries (for example in bulk labelling).
         bucket: { $ref: '#/components/schemas/NullableBucket' }
         note: { type: [string, 'null'], maxLength: 400 }
         decideLater: { type: boolean }

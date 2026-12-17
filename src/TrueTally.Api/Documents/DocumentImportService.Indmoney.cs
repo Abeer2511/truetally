@@ -513,30 +513,8 @@ public sealed partial class DocumentImportService
 
     private static (string EntryKind, CategoryEntity? Category) ResolveWalletCashflowTarget(
         StatementLineEntity line,
-        IEnumerable<CategoryEntity> categories)
-    {
-        var refCode = line.Reference ?? string.Empty;
-        if (refCode.Equals("IND-DIVIDEND", StringComparison.OrdinalIgnoreCase))
-        {
-            var cat = categories.FirstOrDefault(static c => c.Kind == CategoryKinds.Income && c.Name == "Dividends")
-                ?? ResolveRoundingIncomeCategory(categories);
-            return (EntryKinds.Income, cat);
-        }
-
-        if (refCode.Equals("IND-DIVIDEND_TAX", StringComparison.OrdinalIgnoreCase))
-        {
-            var cat = categories.FirstOrDefault(static c => c.Kind == CategoryKinds.Tax && c.Name == SystemNames.IncomeTaxCategory)
-                ?? ResolveRoundingExpenseCategory(categories);
-            return (EntryKinds.Spend, cat);
-        }
-
-        if (line.Direction == LineDirections.Credit)
-        {
-            return (EntryKinds.Income, ResolveRoundingIncomeCategory(categories));
-        }
-
-        return (EntryKinds.Spend, ResolveRoundingExpenseCategory(categories));
-    }
+        IEnumerable<CategoryEntity> categories) =>
+        EffectiveClassificationResolver.ResolveWalletCashflowTarget(line, categories);
 
     private static bool IsIndmoneyWalletTradeLine(StagedStatementLineEntity line) =>
         !string.IsNullOrWhiteSpace(line.Reference)

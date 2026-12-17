@@ -278,6 +278,96 @@ public sealed class LineLabelAndDeriverTests
         LogScan.AssertClean(harness.LogSink, ["FRESH"]);
     }
 
+    [Fact]
+    public async Task Bulk_label_supports_target_account_across_different_amounts_and_returns_updated_lines()
+    {
+        await using var dbOwner = new TemporaryLocalDbDatabase();
+        await dbOwner.InitializeAsync();
+
+        var clock = new FakeTimeProvider(new DateTimeOffset(2026, 12, 10, 10, 0, 0, TimeSpan.Zero));
+        await using var harness = await ApiTestHostHarness.StartAsync(
+            connectionString: dbOwner.ConnectionString,
+            timeProvider: clock);
+        await harness.UnlockAsync();
+
+        var savingsId = await CreateAccountAsync(harness.Client, "SBI Savings", AccountKinds.Savings, Institutions.Sbi, "5951");
+        var rdCreate = await harness.Client.PostAsJsonAsync("/api/accounts", new
+        {
+            kind = AccountKinds.Rd,
+            name = "Axis RD",
+            institution = Institutions.Axis,
+            maskedIdentifier = "9001",
+            currency = "INR",
+            openingDate = "2026-10-01",
+            maturityDate = "2027-10-01",
+            openingBalance = "0.00",
+            isSpendingAccount = false,
+        });
+        rdCreate.StatusCode.ShouldBe(HttpStatusCode.Created);
+        using var rdDoc = JsonDocument.Parse(await rdCreate.Content.ReadAsStringAsync());
+        var rdId = rdDoc.RootElement.GetProperty("id").GetInt32();
+
+        var pdfBytes = DocumentEndpointsTests.BuildSyntheticSbiPdf(
+            maskedAccount: "XXXXXXX5951",
+            opening: 10000.00m,
+            rows:
+            [
+                ("05-10-26", "NEFT/RD1/OCT", "R1", 0m, 1000.00m, 9000.00m),
+                ("05-11-26", "NEFT/RD2/NOV", "R2", 0m, 2500.00m, 6500.00m),
+            ],
+            closingDate: "30-11-26",
+            closing: 6500.00m);
+        await UploadParseAndCommitAsync(harness, pdfBytes, "sbi-rd.pdf", savingsId);
+
+        var linesPage = await harness.Client.GetFromJsonAsync<PagedResultDto<LineDto>>($"/api/lines?accountId={savingsId}");
+        linesPage!.Items.Count.ShouldBe(2);
+        var lineRefs = linesPage.Items.Select(l => new { accountId = l.AccountId, lineKey = l.LineKey }).ToArray();
+
+        // Validation: wrong entry kind, combined categoryId, and self-account target must fail cleanly.
+        var badKind = await harness.Client.PostAsJsonAsync("/api/labels/bulk", new
+        {
+            lines = lineRefs,
+            label = new { entryKind = "spend", targetAccountId = rdId },
+        });
+        badKind.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+
+        var badBoth = await harness.Client.PostAsJsonAsync("/api/labels/bulk", new
+        {
+            lines = lineRefs,
+            label = new { entryKind = "transfer", categoryId = 11, targetAccountId = rdId },
+        });
+        badBoth.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+
+        var selfTarget = await harness.Client.PostAsJsonAsync("/api/labels/bulk", new
+        {
+            lines = lineRefs,
+            label = new { entryKind = "transfer", targetAccountId = savingsId },
+        });
+        selfTarget.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+
+        // Valid bulk transfer targeting Axis RD across lines of different amounts (1000.00 and 2500.00).
+        var bulkOk = await harness.Client.PostAsJsonAsync("/api/labels/bulk", new
+        {
+            lines = lineRefs,
+            label = new { entryKind = "transfer", targetAccountId = rdId },
+        });
+        bulkOk.StatusCode.ShouldBe(HttpStatusCode.OK);
+        var bulkResult = await bulkOk.Content.ReadFromJsonAsync<BulkLabelResultDto>();
+        bulkResult!.Updated.ShouldBe(2);
+        bulkResult.Items.Count.ShouldBe(2);
+        bulkResult.Items.ShouldAllBe(i =>
+            i.EntryKind == EntryKinds.Transfer
+            && i.LabelSource == "manual"
+            && i.Splits.Count == 1
+            && i.Splits[0].AccountId == rdId);
+        bulkResult.Items.Select(static i => i.Splits[0].Amount).ShouldBe(["2500.00", "1000.00"], ignoreOrder: true);
+
+        var rdAccount = await harness.Client.GetFromJsonAsync<AccountDto>($"/api/accounts/{rdId}");
+        rdAccount!.Balance.ShouldBe("3500.00");
+
+        LogScan.AssertClean(harness.LogSink, ["NEFT/RD1/OCT", "NEFT/RD2/NOV"]);
+    }
+
     private static async Task<int> CreateAccountAsync(
         HttpClient client,
         string name,

@@ -891,4 +891,456 @@ describe("LinesPage", () => {
       Array.from((screen.getByLabelText("Target account (optional)") as HTMLSelectElement).options).map((o) => o.text),
     ).toContain("One-Year FD (fd)");
   });
+
+  it("allows choosing Target account in bulk Transfer labelling and blocks self-account conflicts", async () => {
+    const key1 = "1".repeat(64);
+    const key2 = "2".repeat(64);
+    let lastBulkBody: Record<string, unknown> | null = null;
+
+    const makeLine = (
+      accountId: number,
+      lineKey: string,
+      postingDate: string,
+      amount: string,
+      description: string,
+    ) => ({
+      accountId,
+      lineKey,
+      postingDate,
+      amount,
+      direction: "D" as const,
+      reference: "TX",
+      description,
+      runningBalance: "9000.00",
+      channel: "neft" as const,
+      upiKind: null,
+      counterpartyName: null,
+      counterpartyVpa: null,
+      labelSource: "none" as const,
+      ruleId: null,
+      entryKind: "unclassified" as const,
+      counterpartyId: null,
+      categoryId: null,
+      bucket: null,
+      note: null,
+      decideLater: false,
+      splits: [],
+      entryId: 100,
+      transferState: null,
+    });
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = typeof input === "string" ? input : input instanceof Request ? input.url : String(input);
+        const method = (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase();
+
+        if (url.includes("/api/accounts")) {
+          return jsonResponse([
+            {
+              id: 10,
+              kind: "savings",
+              name: "SBI Savings",
+              institution: "sbi",
+              maskedIdentifier: "5951",
+              currency: "INR",
+              openingDate: "2026-01-01",
+              openingBalance: "10000.00",
+              maturityDate: null,
+              matured: false,
+              readyToArchive: false,
+              balance: "10000.00",
+              balanceAsOf: "2026-06-01",
+              coveredTo: "2026-10-31",
+              isSpendingAccount: true,
+              statementDueDay: null,
+              archived: false,
+            },
+            {
+              id: 11,
+              kind: "savings",
+              name: "Axis Savings",
+              institution: "axis",
+              maskedIdentifier: "3811",
+              currency: "INR",
+              openingDate: "2026-01-01",
+              openingBalance: "5000.00",
+              maturityDate: null,
+              matured: false,
+              readyToArchive: false,
+              balance: "5000.00",
+              balanceAsOf: "2026-06-01",
+              coveredTo: "2026-10-31",
+              isSpendingAccount: true,
+              statementDueDay: null,
+              archived: false,
+            },
+            {
+              id: 21,
+              kind: "rd",
+              name: "Monthly RD",
+              institution: "axis",
+              maskedIdentifier: "9001",
+              currency: "INR",
+              openingDate: "2026-01-01",
+              openingBalance: "0.00",
+              maturityDate: "2027-01-01",
+              matured: false,
+              readyToArchive: false,
+              balance: "0.00",
+              balanceAsOf: null,
+              coveredTo: null,
+              isSpendingAccount: false,
+              statementDueDay: null,
+              archived: false,
+            },
+          ]);
+        }
+
+        if (url.endsWith("/api/categories")) {
+          return jsonResponse([
+            { id: 1, kind: "expense", name: "Groceries", parentId: null, defaultBucket: "need", isSystem: false, archived: false },
+          ]);
+        }
+
+        if (url.includes("/api/lines?")) {
+          return jsonResponse({
+            items: [
+              makeLine(10, key1, "2026-10-05", "1000.00", "RD INSTALMENT OCT"),
+              makeLine(11, key2, "2026-11-05", "2500.00", "RD INSTALMENT NOV"),
+            ],
+            nextCursor: null,
+          });
+        }
+
+        if (url.endsWith("/api/labels/bulk") && method === "POST") {
+          const bodyText = typeof init?.body === "string" ? init.body : await (input as Request).text();
+          lastBulkBody = JSON.parse(bodyText);
+          return jsonResponse({ updated: 2, items: [] });
+        }
+
+        throw new Error(`Unexpected request: ${method} ${url}`);
+      }),
+    );
+
+    render(
+      <QueryClientProvider client={createAppQueryClient()}>
+        <MemoryRouter>
+          <LedgerFilterProvider>
+            <LinesPage />
+          </LedgerFilterProvider>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByText("RD INSTALMENT OCT")).toBeInTheDocument();
+
+    // Selecting only line 1 (SBI Savings) hides SBI Savings from Target account options.
+    fireEvent.click(screen.getByLabelText("Select line RD INSTALMENT OCT"));
+    fireEvent.change(screen.getByLabelText("Entry kind"), { target: { value: "transfer" } });
+    const targetSelect = screen.getByLabelText("Target account (optional)") as HTMLSelectElement;
+    expect(Array.from(targetSelect.options).map((o) => o.text)).toContain("Monthly RD (rd)");
+    expect(Array.from(targetSelect.options).map((o) => o.text)).not.toContain("SBI Savings (savings)");
+
+    // Also select line 2 (Axis Savings) -> picking SBI Savings as target triggers self-account validation error.
+    fireEvent.click(screen.getByLabelText("Select line RD INSTALMENT NOV"));
+    fireEvent.change(targetSelect, { target: { value: "10" } });
+    fireEvent.click(screen.getByRole("button", { name: "Apply to selected" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Target account cannot be the same as a selected transaction's own account",
+    );
+    expect(lastBulkBody).toBeNull();
+
+    // Picking Monthly RD and applying sends targetAccountId: 21.
+    fireEvent.change(targetSelect, { target: { value: "21" } });
+    fireEvent.click(screen.getByRole("button", { name: "Apply to selected" }));
+    await waitFor(() => {
+      expect(lastBulkBody).not.toBeNull();
+    });
+    expect(lastBulkBody).toMatchObject({
+      lines: [
+        { accountId: 10, lineKey: key1 },
+        { accountId: 11, lineKey: key2 },
+      ],
+      label: {
+        entryKind: "transfer",
+        categoryId: null,
+        targetAccountId: 21,
+      },
+    });
+  });
+
+  it("supports Apply & stage to pair on Unlabelled, offers post-apply Stage to pair / Show in Any, and keeps selection on Any", async () => {
+    const outKey = "a".repeat(64);
+    const inKey = "b".repeat(64);
+    const outKey2 = "c".repeat(64);
+    const inKey2 = "d".repeat(64);
+
+    type MutableLine = {
+      accountId: number;
+      lineKey: string;
+      postingDate: string;
+      amount: string;
+      direction: "D" | "C";
+      reference: string;
+      description: string;
+      runningBalance: string;
+      channel: "upi";
+      upiKind: "P2A";
+      counterpartyName: string;
+      counterpartyVpa: string;
+      labelSource: "none" | "manual";
+      ruleId: null;
+      entryKind: "unclassified" | "transfer";
+      counterpartyId: null;
+      categoryId: null;
+      bucket: null;
+      note: null;
+      decideLater: false;
+      splits: [];
+      entryId: number;
+      transferState: "confirmed" | null;
+    };
+
+    const store: MutableLine[] = [
+      {
+        accountId: 10,
+        lineKey: outKey,
+        postingDate: "2026-10-10",
+        amount: "5000.00",
+        direction: "D",
+        reference: "T1",
+        description: "OUTFLOW PAIR 1",
+        runningBalance: "5000.00",
+        channel: "upi",
+        upiKind: "P2A",
+        counterpartyName: "SELF",
+        counterpartyVpa: "self@okaxis",
+        labelSource: "none",
+        ruleId: null,
+        entryKind: "unclassified",
+        counterpartyId: null,
+        categoryId: null,
+        bucket: null,
+        note: null,
+        decideLater: false,
+        splits: [],
+        entryId: 1,
+        transferState: null,
+      },
+      {
+        accountId: 11,
+        lineKey: inKey,
+        postingDate: "2026-10-10",
+        amount: "5000.00",
+        direction: "C",
+        reference: "T1",
+        description: "INFLOW PAIR 1",
+        runningBalance: "10000.00",
+        channel: "upi",
+        upiKind: "P2A",
+        counterpartyName: "SELF",
+        counterpartyVpa: "self@oksbi",
+        labelSource: "none",
+        ruleId: null,
+        entryKind: "unclassified",
+        counterpartyId: null,
+        categoryId: null,
+        bucket: null,
+        note: null,
+        decideLater: false,
+        splits: [],
+        entryId: 2,
+        transferState: null,
+      },
+      {
+        accountId: 10,
+        lineKey: outKey2,
+        postingDate: "2026-10-12",
+        amount: "2000.00",
+        direction: "D",
+        reference: "T2",
+        description: "OUTFLOW PAIR 2",
+        runningBalance: "3000.00",
+        channel: "upi",
+        upiKind: "P2A",
+        counterpartyName: "SELF",
+        counterpartyVpa: "self@okaxis",
+        labelSource: "none",
+        ruleId: null,
+        entryKind: "unclassified",
+        counterpartyId: null,
+        categoryId: null,
+        bucket: null,
+        note: null,
+        decideLater: false,
+        splits: [],
+        entryId: 3,
+        transferState: null,
+      },
+      {
+        accountId: 11,
+        lineKey: inKey2,
+        postingDate: "2026-10-12",
+        amount: "2000.00",
+        direction: "C",
+        reference: "T2",
+        description: "INFLOW PAIR 2",
+        runningBalance: "12000.00",
+        channel: "upi",
+        upiKind: "P2A",
+        counterpartyName: "SELF",
+        counterpartyVpa: "self@oksbi",
+        labelSource: "none",
+        ruleId: null,
+        entryKind: "unclassified",
+        counterpartyId: null,
+        categoryId: null,
+        bucket: null,
+        note: null,
+        decideLater: false,
+        splits: [],
+        entryId: 4,
+        transferState: null,
+      },
+    ];
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = typeof input === "string" ? input : input instanceof Request ? input.url : String(input);
+        const method = (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase();
+
+        if (url.includes("/api/accounts")) {
+          return jsonResponse([
+            {
+              id: 10,
+              kind: "savings",
+              name: "SBI Savings",
+              institution: "sbi",
+              maskedIdentifier: "5951",
+              currency: "INR",
+              openingDate: "2026-01-01",
+              openingBalance: "10000.00",
+              maturityDate: null,
+              matured: false,
+              readyToArchive: false,
+              balance: "3000.00",
+              balanceAsOf: "2026-10-12",
+              coveredTo: "2026-10-31",
+              isSpendingAccount: true,
+              statementDueDay: null,
+              archived: false,
+            },
+            {
+              id: 11,
+              kind: "savings",
+              name: "Axis Savings",
+              institution: "axis",
+              maskedIdentifier: "3811",
+              currency: "INR",
+              openingDate: "2026-01-01",
+              openingBalance: "5000.00",
+              maturityDate: null,
+              matured: false,
+              readyToArchive: false,
+              balance: "12000.00",
+              balanceAsOf: "2026-10-12",
+              coveredTo: "2026-10-31",
+              isSpendingAccount: true,
+              statementDueDay: null,
+              archived: false,
+            },
+          ]);
+        }
+
+        if (url.endsWith("/api/categories")) {
+          return jsonResponse([
+            { id: 1, kind: "expense", name: "Groceries", parentId: null, defaultBucket: "need", isSystem: false, archived: false },
+          ]);
+        }
+
+        if (url.includes("/api/lines?")) {
+          const isUnlabelled = url.includes("labelState=unlabelled");
+          const items = isUnlabelled
+            ? store.filter((l) => l.labelSource === "none")
+            : store;
+          return jsonResponse({ items, nextCursor: null });
+        }
+
+        if (url.endsWith("/api/labels/bulk") && method === "POST") {
+          const bodyText = typeof init?.body === "string" ? init.body : await (input as Request).text();
+          const parsed = JSON.parse(bodyText) as {
+            lines: Array<{ accountId: number; lineKey: string }>;
+            label: { entryKind: "transfer" };
+          };
+          const updatedItems: MutableLine[] = [];
+          for (const ref of parsed.lines) {
+            const match = store.find(
+              (l) => l.accountId === ref.accountId && l.lineKey === ref.lineKey,
+            );
+            if (match) {
+              match.labelSource = "manual";
+              match.entryKind = parsed.label.entryKind;
+              updatedItems.push({ ...match });
+            }
+          }
+          return jsonResponse({ updated: updatedItems.length, items: updatedItems });
+        }
+
+        throw new Error(`Unexpected request: ${method} ${url}`);
+      }),
+    );
+
+    render(
+      <QueryClientProvider client={createAppQueryClient()}>
+        <MemoryRouter>
+          <LedgerFilterProvider>
+            <LinesPage initialLabelState="unlabelled" />
+          </LedgerFilterProvider>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    // 1. Select pair 1 on Unlabelled, set Transfer, and click "Apply & stage to pair".
+    expect(await screen.findByText("OUTFLOW PAIR 1")).toBeInTheDocument();
+    fireEvent.click(screen.getByLabelText("Select line OUTFLOW PAIR 1"));
+    fireEvent.click(screen.getByLabelText("Select line INFLOW PAIR 1"));
+    fireEvent.change(screen.getByLabelText("Entry kind"), { target: { value: "transfer" } });
+    fireEvent.click(screen.getByRole("button", { name: "Apply & stage to pair" }));
+
+    // Even though they vanish from Unlabelled table, they are immediately staged in the pairing tray!
+    const tray = await screen.findByRole("region", { name: "Pair or settle staged lines" });
+    expect(within(tray).getByText(/Pair \/ settle staged lines \(2\)/)).toBeInTheDocument();
+    expect(within(tray).getByText("OUTFLOW PAIR 1")).toBeInTheDocument();
+    expect(within(tray).getByRole("button", { name: "Confirm pairing (1)" })).toBeEnabled();
+    await waitFor(() => {
+      expect(within(screen.getByRole("table")).queryByText("OUTFLOW PAIR 1")).not.toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Clear tray" }));
+
+    // 2. Select pair 2 on Unlabelled and click "Apply to selected" -> offers "Stage to pair" and "Show in Any".
+    fireEvent.click(screen.getByLabelText("Select line OUTFLOW PAIR 2"));
+    fireEvent.click(screen.getByLabelText("Select line INFLOW PAIR 2"));
+    fireEvent.click(screen.getByRole("button", { name: "Apply to selected" }));
+
+    const statusBanner = await screen.findByRole("status");
+    expect(within(statusBanner).getByText("Updated 2 line(s).")).toBeInTheDocument();
+    expect(within(statusBanner).getByRole("button", { name: "Stage to pair" })).toBeInTheDocument();
+
+    // Clicking "Show in Any" switches filter to Any AND restores selection on those 2 rows.
+    fireEvent.click(within(statusBanner).getByRole("button", { name: "Show in Any" }));
+    expect(await screen.findByText("OUTFLOW PAIR 2")).toBeInTheDocument();
+    expect(screen.getByText("2 selected")).toBeInTheDocument();
+    expect((screen.getByLabelText("Select line OUTFLOW PAIR 2") as HTMLInputElement).checked).toBe(true);
+    expect((screen.getByLabelText("Select line INFLOW PAIR 2") as HTMLInputElement).checked).toBe(true);
+
+    // Clicking "Apply to selected" while on Any preserves selection so Stage to pair works directly.
+    fireEvent.click(screen.getByRole("button", { name: "Apply to selected" }));
+    await waitFor(() => {
+      expect(screen.getByText("Updated 2 line(s).")).toBeInTheDocument();
+    });
+    expect(screen.getByText("2 selected")).toBeInTheDocument();
+    expect((screen.getByLabelText("Select line OUTFLOW PAIR 2") as HTMLInputElement).checked).toBe(true);
+  });
 });

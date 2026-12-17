@@ -17,7 +17,6 @@ import {
   type DocType,
   type DocumentItem,
   type ImportResult,
-  type PreviewLine,
   type UploadResult,
 } from "@/api/client";
 import { filterAccountOptions } from "@/lib/accountPickers";
@@ -29,6 +28,7 @@ import { cn } from "@/lib/utils";
 import { Button } from "@/ui/button";
 import { StatusBadge } from "@/ui/status-badge";
 import { ExtractionReviewPanel } from "./ExtractionReviewPanel";
+import { ExtractedLinesTable } from "./ExtractedLinesTable";
 
 interface ParsedRejectDetail {
   check: string;
@@ -156,70 +156,6 @@ function docStatusTone(status: DocumentItem["status"]): "ok" | "warn" | "down" {
 
 function isDocumentPreviewable(status: DocumentItem["status"] | undefined): boolean {
   return status === "parsed" || status === "committed" || status === "undone";
-}
-
-function ExtractedLinesTable({
-  lines,
-  currency = "INR",
-}: {
-  lines: PreviewLine[];
-  currency?: string;
-}) {
-  if (lines.length === 0) {
-    return (
-      <p className="text-xs text-muted-foreground">
-        No transaction lines extracted in this section.
-      </p>
-    );
-  }
-
-  return (
-    <div
-      className="overflow-auto rounded-md border border-border"
-      style={{ height: "calc(var(--sidebar-width) + var(--space-16))" }}
-    >
-      <table className="w-full border-collapse text-left text-xs">
-        <thead className="sticky top-0 bg-surface-raised">
-          <tr className="h-table-row-dense border-b border-border text-muted-foreground">
-            <th className="px-3 font-medium">Date</th>
-            <th className="px-3 font-medium">Description</th>
-            <th className="px-3 font-medium">Ref</th>
-            <th className="px-3 text-right font-medium">Amount</th>
-            <th className="px-3 text-right font-medium">Balance</th>
-            <th className="px-3 text-right font-medium">Page / Row</th>
-          </tr>
-        </thead>
-        <tbody className="divide-y divide-border bg-card">
-          {lines.map((line, idx) => (
-            <tr key={`${line.page}-${line.rowOnPage}-${idx}`} className="h-table-row-dense">
-              <td className="whitespace-nowrap px-3 text-secondary-foreground tabular-nums">
-                {formatDateOnly(line.postingDate)}
-              </td>
-              <td className="px-3 font-medium text-foreground">{line.description}</td>
-              <td className="whitespace-nowrap px-3 text-muted-foreground tabular-nums">
-                {line.reference ?? "—"}
-              </td>
-              <td
-                className={cn(
-                  "whitespace-nowrap px-3 text-right font-medium tabular-nums",
-                  line.direction === "C" ? "text-positive" : "text-foreground",
-                )}
-              >
-                {line.direction === "D" ? "-" : "+"}
-                {formatMoney(line.amount, currency)}
-              </td>
-              <td className="whitespace-nowrap px-3 text-right text-secondary-foreground tabular-nums">
-                {line.runningBalance ? formatMoney(line.runningBalance, currency) : "—"}
-              </td>
-              <td className="whitespace-nowrap px-3 text-right text-muted-foreground tabular-nums">
-                p{line.page} r{line.rowOnPage}
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
-  );
 }
 
 export function ImportPage() {

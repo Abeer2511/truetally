@@ -72,7 +72,9 @@ public sealed record LineDto(
     [property: JsonPropertyName("decideLater")] bool DecideLater,
     [property: JsonPropertyName("splits")] IReadOnlyList<SplitDto> Splits,
     [property: JsonPropertyName("entryId")] long? EntryId,
-    [property: JsonPropertyName("transferState")] string? TransferState);
+    [property: JsonPropertyName("transferState")] string? TransferState,
+    [property: JsonPropertyName("sourceDocumentId")] int? SourceDocumentId,
+    [property: JsonPropertyName("sourceFilename")] string? SourceFilename);
 
 public sealed record PossibleDuplicateDto(
     [property: JsonPropertyName("lineIndex")] int LineIndex,

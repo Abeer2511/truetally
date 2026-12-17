@@ -423,7 +423,7 @@ export async function clearLineLabel(
 export async function bulkLabelLines(
   lines: LineRef[],
   label: LabelInput,
-): Promise<{ updated: number }> {
+): Promise<{ updated: number; items?: LineItem[] }> {
   const result = await api.POST("/api/labels/bulk", {
     body: { lines, label },
   });

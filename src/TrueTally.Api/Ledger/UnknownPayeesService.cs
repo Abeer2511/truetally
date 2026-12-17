@@ -68,9 +68,7 @@ public sealed class UnknownPayeesService(IDbContextFactory<TrueTallyDbContext> d
         var unlabelledLines = candidateLines
             .Where(l =>
                 !confirmedTransferLineKeys.Contains((l.AccountId, l.LineKey))
-                && CounterpartyRuleMatcher.FindWinningRule(
-                    EffectiveClassificationResolver.ToMatchableLine(l),
-                    ctx.MatchableRules) is null)
+                && !EffectiveClassificationResolver.IsAutoClassifiedByRuleOrParser(l, ctx))
             .ToList();
 
         if (unlabelledLines.Count == 0)

@@ -3,6 +3,7 @@ using TrueTally.Core;
 using TrueTally.Data;
 using TrueTally.Data.Entities;
 using TrueTally.Data.Import;
+using TrueTally.Importers;
 
 namespace TrueTally.Api.Ledger;
 
@@ -183,6 +184,12 @@ public static class EffectiveClassificationResolver
                 CategoryId: null,
                 Bucket: null,
                 DeriveInput: deriveInput);
+        }
+
+        var parserAuto = TryResolveParserAutoClassification(line, lineAccount.Kind, ctx);
+        if (parserAuto is not null)
+        {
+            return parserAuto;
         }
 
         var fallbackInput = new StatementLineDeriveInput(
@@ -531,6 +538,145 @@ public static class EffectiveClassificationResolver
             .ConfigureAwait(false);
 
         return WithExistingForeignFx(line, deriveInput, postings);
+    }
+
+    /// <summary>
+    /// Returns true when an unlabelled line is already classified by an active counterparty rule
+    /// or a deterministic parser classification (such as INDmoney wallet cashflows or LRS transfers).
+    /// </summary>
+    public static bool IsAutoClassifiedByRuleOrParser(
+        StatementLineEntity line,
+        ClassificationContext ctx)
+    {
+        ArgumentNullException.ThrowIfNull(line);
+        ArgumentNullException.ThrowIfNull(ctx);
+
+        if (CounterpartyRuleMatcher.FindWinningRule(ToMatchableLine(line), ctx.MatchableRules) is not null)
+        {
+            return true;
+        }
+
+        return IsAutoClassifiedByParser(line);
+    }
+
+    /// <summary>
+    /// Returns true when the statement line comes from a parser whose rows carry deterministic
+    /// built-in classification (INDmoney wallet cashflows and LRS funding transfers).
+    /// </summary>
+    public static bool IsAutoClassifiedByParser(StatementLineEntity line)
+    {
+        ArgumentNullException.ThrowIfNull(line);
+        return string.Equals(line.ParserName, IndmoneyWalletParser.ParserName, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(line.ParserName, IndmoneyLrsParser.ParserName, StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// Resolves deterministic target entry kind and category for an INDmoney wallet cashflow line.
+    /// </summary>
+    public static (string EntryKind, CategoryEntity? Category) ResolveWalletCashflowTarget(
+        StatementLineEntity line,
+        IEnumerable<CategoryEntity> categories)
+    {
+        ArgumentNullException.ThrowIfNull(line);
+        ArgumentNullException.ThrowIfNull(categories);
+
+        var categoryList = categories as IReadOnlyCollection<CategoryEntity> ?? categories.ToList();
+        var refCode = line.Reference ?? string.Empty;
+        if (refCode.Equals("IND-DIVIDEND", StringComparison.OrdinalIgnoreCase))
+        {
+            var cat = categoryList.FirstOrDefault(static c => c.Kind == CategoryKinds.Income && c.Name == "Dividends")
+                ?? FindFallbackCategory(categoryList, CategoryKinds.Income, "Other income");
+            return (EntryKinds.Income, cat);
+        }
+
+        if (refCode.Equals("IND-DIVIDEND_TAX", StringComparison.OrdinalIgnoreCase))
+        {
+            var cat = categoryList.FirstOrDefault(static c => c.Kind == CategoryKinds.Tax && c.Name == SystemNames.IncomeTaxCategory)
+                ?? FindFallbackCategory(categoryList, CategoryKinds.Expense, "Bank and card fees");
+            return (EntryKinds.Spend, cat);
+        }
+
+        if (line.Direction == LineDirections.Credit)
+        {
+            return (EntryKinds.Income, FindFallbackCategory(categoryList, CategoryKinds.Income, "Other income"));
+        }
+
+        return (EntryKinds.Spend, FindFallbackCategory(categoryList, CategoryKinds.Expense, "Bank and card fees"));
+    }
+
+    private static CategoryEntity? FindFallbackCategory(
+        IReadOnlyCollection<CategoryEntity> categories,
+        string kind,
+        string preferredName) =>
+        categories.FirstOrDefault(c => c.Kind == kind && c.Name == preferredName)
+        ?? categories.Where(c => c.Kind == kind && c.ArchivedAt == null).OrderBy(static c => c.Id).FirstOrDefault()
+        ?? categories.Where(c => c.Kind == kind).OrderBy(static c => c.Id).FirstOrDefault();
+
+    private static ResolvedClassification? TryResolveParserAutoClassification(
+        StatementLineEntity line,
+        string accountKind,
+        ClassificationContext ctx)
+    {
+        if (string.Equals(line.ParserName, IndmoneyWalletParser.ParserName, StringComparison.OrdinalIgnoreCase))
+        {
+            var (entryKind, category) = ResolveWalletCashflowTarget(line, ctx.CategoriesById.Values);
+            if (category is null)
+            {
+                return null;
+            }
+
+            var categoryRef = new DerivedCategoryRef(category.Id, category.Kind, category.Name, category.DefaultBucket);
+            var deriveInput = new StatementLineDeriveInput(
+                StatementLineId: line.Id,
+                AccountId: line.AccountId,
+                AccountKind: accountKind,
+                PostingDate: line.PostingDate,
+                LineAmount: Money.FromDecimal(line.Amount),
+                Direction: line.Direction,
+                LineDescription: line.Description,
+                EffectiveEntryKind: entryKind,
+                Category: categoryRef,
+                BucketOverride: null,
+                Splits: [],
+                System: ctx.SystemContext);
+
+            return new ResolvedClassification(
+                LabelSource: "rule",
+                RuleId: null,
+                CounterpartyId: null,
+                EffectiveEntryKind: SafeResolveEntryKind(deriveInput),
+                CategoryId: category.Id,
+                Bucket: category.DefaultBucket,
+                DeriveInput: deriveInput);
+        }
+
+        if (string.Equals(line.ParserName, IndmoneyLrsParser.ParserName, StringComparison.OrdinalIgnoreCase))
+        {
+            var deriveInput = new StatementLineDeriveInput(
+                StatementLineId: line.Id,
+                AccountId: line.AccountId,
+                AccountKind: accountKind,
+                PostingDate: line.PostingDate,
+                LineAmount: Money.FromDecimal(line.Amount),
+                Direction: line.Direction,
+                LineDescription: line.Description,
+                EffectiveEntryKind: EntryKinds.Transfer,
+                Category: null,
+                BucketOverride: null,
+                Splits: [],
+                System: ctx.SystemContext);
+
+            return new ResolvedClassification(
+                LabelSource: "rule",
+                RuleId: null,
+                CounterpartyId: null,
+                EffectiveEntryKind: EntryKinds.Transfer,
+                CategoryId: null,
+                Bucket: null,
+                DeriveInput: deriveInput);
+        }
+
+        return null;
     }
 
     private static string SafeResolveEntryKind(StatementLineDeriveInput input)

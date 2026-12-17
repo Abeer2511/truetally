@@ -720,6 +720,9 @@ public sealed partial class DocumentImportService(
                     .Where(e => e.StatementLineId != null && lineIds.Contains(e.StatementLineId.Value))
                     .ToDictionaryAsync(static e => e.StatementLineId!.Value, cancellationToken)
                     .ConfigureAwait(false);
+            var sourceFilenames = await LineDtoMapper
+                .LoadSourceFilenamesAsync(db, existingByKey.Values, cancellationToken)
+                .ConfigureAwait(false);
 
             newLines = 0;
             foreach (var line in stagedLines)
@@ -761,7 +764,8 @@ public sealed partial class DocumentImportService(
                             existingLabel,
                             existingSplits,
                             entryMap.GetValueOrDefault(existing.Id),
-                            categoriesById);
+                            categoriesById,
+                            sourceFilename: sourceFilenames.GetValueOrDefault(existing.FirstDocumentId));
                     })
                     .ToList();
 
