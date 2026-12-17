@@ -13,16 +13,18 @@ import {
   type AccountPatch,
 } from "@/api/client";
 import { useLedgerFilters } from "@/app/LedgerFilterContext";
-import { isDepositKind } from "@/lib/accountPickers";
+import { isDepositKind, isMoneyLentKind } from "@/lib/accountPickers";
 import { formatDateOnly, shiftIsoDate } from "@/lib/dates";
 import { toDisplayErrorMessage } from "@/lib/errors";
 import {
   absMoneyString,
+  formatInr,
   formatMoney,
   isNegativeMoney,
   negateMoneyString,
   normalizeMoneyInput,
   parsePaise,
+  sumMoneyStrings,
 } from "@/lib/money";
 import { cn } from "@/lib/utils";
 import { Button } from "@/ui/button";
@@ -145,6 +147,7 @@ export function AccountsPage() {
 
   const [showAddForm, setShowAddForm] = useState(false);
   const [newName, setNewName] = useState("");
+  const [newLoanGroup, setNewLoanGroup] = useState("");
   const [newKind, setNewKind] = useState<CreatableAccountKind>("savings");
   const [newInstitution, setNewInstitution] = useState<AccountInstitution>("sbi");
   const [newMasked, setNewMasked] = useState("");
@@ -164,6 +167,7 @@ export function AccountsPage() {
   const [editInstitution, setEditInstitution] = useState<AccountInstitution>("sbi");
   const [editCurrency, setEditCurrency] = useState("INR");
   const [editName, setEditName] = useState("");
+  const [editLoanGroup, setEditLoanGroup] = useState("");
   const [editMasked, setEditMasked] = useState("");
   const [editOpeningDate, setEditOpeningDate] = useState("");
   const [editFirstStatementStart, setEditFirstStatementStart] = useState("");
@@ -196,7 +200,7 @@ export function AccountsPage() {
   );
 
   const nonDepositAccounts = useMemo(
-    () => accounts.filter((a) => !isDepositKind(a.kind)),
+    () => accounts.filter((a) => !isDepositKind(a.kind) && !isMoneyLentKind(a.kind)),
     [accounts],
   );
 
@@ -205,8 +209,24 @@ export function AccountsPage() {
     [accounts],
   );
 
+  const loanPartyAccounts = useMemo(
+    () => accounts.filter((a) => isMoneyLentKind(a.kind)),
+    [accounts],
+  );
+
+  const activeLoanParties = useMemo(
+    () => loanPartyAccounts.filter((a) => !a.archived),
+    [loanPartyAccounts],
+  );
+
+  const totalLoanBalance = useMemo(
+    () => sumMoneyStrings(activeLoanParties.map((a) => a.balance)),
+    [activeLoanParties],
+  );
+
   function resetAddFormFields() {
     setNewName("");
+    setNewLoanGroup("");
     setNewMasked("");
     setNewMaturityDate("");
     setNewOpeningBalance("0.00");
@@ -227,6 +247,7 @@ export function AccountsPage() {
     setEditInstitution(account.institution);
     setEditCurrency(account.currency);
     setEditName(account.name);
+    setEditLoanGroup(account.loanGroup ?? "");
     setEditMasked(account.maskedIdentifier ?? "");
     setEditOpeningDate(account.openingDate);
     setEditFirstStatementStart(shiftIsoDate(account.openingDate, 1) ?? account.openingDate);
@@ -443,6 +464,7 @@ export function AccountsPage() {
     const payload: AccountInput = {
       kind: newKind,
       name: trimmedName,
+      ...(isMoneyLentKind(newKind) && newLoanGroup.trim() ? { loanGroup: newLoanGroup.trim() } : {}),
       institution: newInstitution,
       currency: newKind === "us_broker" ? "USD" : "INR",
       openingDate: resolvedOpeningDate,
@@ -592,6 +614,7 @@ export function AccountsPage() {
 
     const patch: AccountPatch = {
       name: trimmedName,
+      ...(isMoneyLentKind(editKind) ? { loanGroup: editLoanGroup.trim() || null } : {}),
       openingDate: resolvedOpeningDate,
       openingBalance: normalizedBalance,
       ...setupPatch,
@@ -685,8 +708,11 @@ export function AccountsPage() {
                   onChange={(event) => {
                     const kind = event.target.value as CreatableAccountKind;
                     setNewKind(kind);
-                    if (kind === "cash") {
+                    if (kind === "cash" || kind === "money_lent") {
                       setNewInstitution("self");
+                    }
+                    if (!isMoneyLentKind(kind)) {
+                      setNewLoanGroup("");
                     }
                     if (!isDepositKind(kind)) {
                       setNewMaturityDate("");
@@ -815,7 +841,33 @@ export function AccountsPage() {
                       onChange={(event) => setNewOpeningDate(event.target.value)}
                       className="h-nav-row rounded-md border border-input bg-card px-3 text-sm text-foreground"
                     />
-                    {isDepositKind(newKind) ? (
+                    {isMoneyLentKind(newKind) ? (
+              <div className="grid grid-cols-1 gap-3 border-t border-border pt-3 sm:grid-cols-2">
+                <div className="flex flex-col gap-1">
+                  <label htmlFor="acc-loan-group" className="text-xs font-medium text-secondary-foreground">
+                    Loan group (optional)
+                  </label>
+                  <input
+                    id="acc-loan-group"
+                    type="text"
+                    maxLength={60}
+                    placeholder="e.g. Friend loan or Family loan"
+                    value={newLoanGroup}
+                    onChange={(event) => setNewLoanGroup(event.target.value)}
+                    className="h-nav-row rounded-md border border-input bg-card px-3 text-sm text-foreground"
+                  />
+                </div>
+                <p className="self-end pb-1 text-xs text-muted-foreground">
+                  Tip: you can manage grouped loan people and view each person&apos;s ledger on{" "}
+                  <Link to="/loans" className="font-medium text-primary underline">
+                    Loan parties
+                  </Link>
+                  .
+                </p>
+              </div>
+            ) : null}
+
+            {isDepositKind(newKind) ? (
                       <div className="mt-2 flex flex-col gap-1">
                         <label htmlFor="acc-maturity-date" className="text-xs font-medium text-secondary-foreground">
                           Maturity date
@@ -851,6 +903,32 @@ export function AccountsPage() {
                 </>
               )}
             </div>
+
+            {isMoneyLentKind(newKind) ? (
+              <div className="grid grid-cols-1 gap-3 border-t border-border pt-3 sm:grid-cols-2">
+                <div className="flex flex-col gap-1">
+                  <label htmlFor="acc-loan-group" className="text-xs font-medium text-secondary-foreground">
+                    Loan group (optional)
+                  </label>
+                  <input
+                    id="acc-loan-group"
+                    type="text"
+                    maxLength={60}
+                    placeholder="e.g. Friend loan or Family loan"
+                    value={newLoanGroup}
+                    onChange={(event) => setNewLoanGroup(event.target.value)}
+                    className="h-nav-row rounded-md border border-input bg-card px-3 text-sm text-foreground"
+                  />
+                </div>
+                <p className="self-end pb-1 text-xs text-muted-foreground">
+                  Tip: you can manage grouped loan people and view each person&apos;s ledger on{" "}
+                  <Link to="/loans" className="font-medium text-primary underline">
+                    Loan parties
+                  </Link>
+                  .
+                </p>
+              </div>
+            ) : null}
 
             {isDepositKind(newKind) ? (
               <div className="grid grid-cols-1 gap-3 border-t border-border pt-3 sm:grid-cols-3">
@@ -1131,7 +1209,26 @@ export function AccountsPage() {
                     />
                   </div>
 
-                  {isDepositKind(editKind) ? (
+                  {isMoneyLentKind(editKind) ? (
+              <div className="grid grid-cols-1 gap-3 border-t border-border pt-3 sm:grid-cols-2">
+                <div className="flex flex-col gap-1">
+                  <label htmlFor="edit-acc-loan-group" className="text-xs font-medium text-secondary-foreground">
+                    Loan group (optional)
+                  </label>
+                  <input
+                    id="edit-acc-loan-group"
+                    type="text"
+                    maxLength={60}
+                    placeholder="e.g. Friend loan or Family loan"
+                    value={editLoanGroup}
+                    onChange={(event) => setEditLoanGroup(event.target.value)}
+                    className="h-nav-row rounded-md border border-input bg-card px-3 text-sm text-foreground"
+                  />
+                </div>
+              </div>
+            ) : null}
+
+            {isDepositKind(editKind) ? (
                     <div className="flex flex-col gap-1">
                       <label htmlFor="edit-acc-maturity" className="text-xs font-medium text-secondary-foreground">
                         Maturity date
@@ -1149,6 +1246,25 @@ export function AccountsPage() {
                 </>
               )}
             </div>
+
+            {isMoneyLentKind(editKind) ? (
+              <div className="grid grid-cols-1 gap-3 border-t border-border pt-3 sm:grid-cols-2">
+                <div className="flex flex-col gap-1">
+                  <label htmlFor="edit-acc-loan-group" className="text-xs font-medium text-secondary-foreground">
+                    Loan group (optional)
+                  </label>
+                  <input
+                    id="edit-acc-loan-group"
+                    type="text"
+                    maxLength={60}
+                    placeholder="e.g. Friend loan or Family loan"
+                    value={editLoanGroup}
+                    onChange={(event) => setEditLoanGroup(event.target.value)}
+                    className="h-nav-row rounded-md border border-input bg-card px-3 text-sm text-foreground"
+                  />
+                </div>
+              </div>
+            ) : null}
 
             {isDepositKind(editKind) ? (
               <div className="grid grid-cols-1 gap-3 border-t border-border pt-3 sm:grid-cols-3">
@@ -1623,6 +1739,24 @@ export function AccountsPage() {
                     </tbody>
                   </table>
                 </div>
+              </div>
+            ) : null}
+
+            {loanPartyAccounts.length > 0 ? (
+              <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-5">
+                <div>
+                  <h2 className="text-base font-medium text-foreground">Loan parties</h2>
+                  <p className="text-xs text-muted-foreground tabular-nums">
+                    {activeLoanParties.length} active {activeLoanParties.length === 1 ? "person" : "people"} · Total lent{" "}
+                    <span className="font-medium text-foreground">{formatInr(totalLoanBalance)}</span>
+                  </p>
+                </div>
+                <Link
+                  to="/loans"
+                  className="text-sm font-medium text-primary underline-offset-4 hover:underline"
+                >
+                  Manage loan parties →
+                </Link>
               </div>
             ) : null}
           </div>

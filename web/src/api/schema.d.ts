@@ -1179,6 +1179,8 @@ export interface components {
             id: number;
             kind: components["schemas"]["AccountKind"];
             name: string;
+            /** @description Optional group name for money_lent accounts (for example "Friend loan" or "Family loan"); null otherwise. */
+            loanGroup: string | null;
             institution: components["schemas"]["Institution"];
             maskedIdentifier: string | null;
             currency: components["schemas"]["Currency"];
@@ -1211,6 +1213,8 @@ export interface components {
         AccountInput: {
             kind: components["schemas"]["AccountKind"];
             name: string;
+            /** @description Optional group name when kind is money_lent (null or empty if ungrouped); not allowed for other kinds. */
+            loanGroup?: string | null;
             institution: components["schemas"]["Institution"];
             /** @description Required for savings, credit_card, fd, rd, and loan accounts; optional for other kinds. Unique per institution (including archived accounts). */
             maskedIdentifier?: string;
@@ -1232,6 +1236,8 @@ export interface components {
             /** @description Changeable only while canDelete is true (before statements/transactions exist); cannot become clearing. */
             kind?: components["schemas"]["AccountKind"];
             name?: string;
+            /** @description Optional group name for money_lent accounts (null or empty string clears it); not allowed for other kinds. */
+            loanGroup?: string | null;
             /** @description Changeable only while canDelete is true (before statements/transactions exist). */
             institution?: components["schemas"]["Institution"];
             /** @description 4 digits, or empty string / null to clear (clearing is not allowed for savings, credit_card, fd, rd, or loan accounts). Must be unique per institution (including archived accounts). */

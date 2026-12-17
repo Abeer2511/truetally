@@ -12,7 +12,7 @@ describe("KnowledgeBasePage", () => {
     );
 
     expect(screen.getByRole("heading", { name: "Knowledge base" })).toBeInTheDocument();
-    expect(screen.getByText("5 guides")).toBeInTheDocument();
+    expect(screen.getByText("7 guides")).toBeInTheDocument();
 
     // First article is selected by default.
     expect(
@@ -41,6 +41,23 @@ describe("KnowledgeBasePage", () => {
         name: "When transferring money from Account 1 to Account 2, how do I label the debit and credit, and what does Pair do?",
       }),
     ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Income & Taxes" }));
+    expect(
+      screen.getByRole("heading", {
+        name: "How do I label stock dividends and dividend tax?",
+      }),
+    ).toBeInTheDocument();
+    expect(screen.getAllByText(/Income tax \(TDS\)/i).length).toBeGreaterThan(0);
+
+    fireEvent.click(screen.getByRole("button", { name: "Loans & EMIs" }));
+    expect(
+      screen.getByRole("heading", {
+        name: "How do I label EMI credits and interest debits in a loan account?",
+      }),
+    ).toBeInTheDocument();
+    expect(screen.getAllByText(/Loan interest/i).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/Loan from Father/i).length).toBeGreaterThan(0);
 
     // Search across all topics after resetting category to All.
     fireEvent.click(screen.getByRole("button", { name: "All" }));

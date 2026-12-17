@@ -1343,4 +1343,120 @@ describe("LinesPage", () => {
     expect(screen.getByText("2 selected")).toBeInTheDocument();
     expect((screen.getByLabelText("Select line OUTFLOW PAIR 2") as HTMLInputElement).checked).toBe(true);
   });
+
+  it("hides loan parties from Filter accounts and groups them by loanGroup in Target account dropdown", async () => {
+    const lineKey = "f".repeat(64);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = typeof input === "string" ? input : input instanceof Request ? input.url : String(input);
+        if (url.includes("/api/accounts")) {
+          return jsonResponse([
+            {
+              id: 10,
+              kind: "savings",
+              name: "SBI Savings",
+              loanGroup: null,
+              institution: "sbi",
+              maskedIdentifier: "5951",
+              currency: "INR",
+              openingDate: "2026-04-01",
+              openingBalance: "10000.00",
+              balance: "10000.00",
+              balanceAsOf: "2026-10-01",
+              coveredTo: "2026-10-31",
+              isSpendingAccount: true,
+              statementDueDay: null,
+              archived: false,
+            },
+            {
+              id: 15,
+              kind: "money_lent",
+              name: "Rahul",
+              loanGroup: "Friend loan",
+              institution: "self",
+              maskedIdentifier: null,
+              currency: "INR",
+              openingDate: "2026-04-01",
+              openingBalance: "0.00",
+              balance: "0.00",
+              balanceAsOf: null,
+              coveredTo: null,
+              isSpendingAccount: false,
+              statementDueDay: null,
+              archived: false,
+            },
+          ]);
+        }
+        if (url.endsWith("/api/categories")) {
+          return jsonResponse([
+            { id: 22, kind: "expense", name: "Dining out", parentId: null, defaultBucket: "want", isSystem: false, archived: false },
+          ]);
+        }
+        if (url.includes("/api/lines?")) {
+          return jsonResponse({
+            items: [
+              {
+                accountId: 10,
+                lineKey,
+                postingDate: "2026-10-15",
+                amount: "500.00",
+                direction: "D",
+                reference: "123456",
+                description: "UPI/DR/123456/RAHUL",
+                runningBalance: "9500.00",
+                channel: "upi",
+                upiKind: "P2A",
+                counterpartyName: "Rahul",
+                counterpartyVpa: "rahul@oksbi",
+                labelSource: "none",
+                ruleId: null,
+                entryKind: "unclassified",
+                counterpartyId: null,
+                categoryId: null,
+                bucket: null,
+                note: null,
+                decideLater: false,
+                splits: [],
+                entryId: 1001,
+                transferState: null,
+                sourceDocumentId: null,
+                sourceFilename: null,
+              },
+            ],
+            nextCursor: null,
+          });
+        }
+        throw new Error(`Unexpected request: ${url}`);
+      }),
+    );
+
+    render(
+      <QueryClientProvider client={createAppQueryClient()}>
+        <MemoryRouter>
+          <LedgerFilterProvider>
+            <LinesPage />
+          </LedgerFilterProvider>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByText("UPI/DR/123456/RAHUL")).toBeInTheDocument();
+
+    // Filter accounts hides Rahul by default until Show all accounts is clicked.
+    fireEvent.click(screen.getByRole("button", { name: "Filter accounts" }));
+    const dialog = screen.getByRole("dialog", { name: "Select accounts" });
+    expect(within(dialog).getByLabelText("SBI Savings")).toBeInTheDocument();
+    expect(within(dialog).queryByLabelText("Rahul")).not.toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Show all accounts" }));
+    expect(within(dialog).getByLabelText("Rahul")).toBeInTheDocument();
+
+    // Target account dropdown groups Rahul inside "Loan parties — Friend loan".
+    fireEvent.click(screen.getByRole("button", { name: "Label" }));
+    fireEvent.change(screen.getByLabelText("Entry kind"), { target: { value: "transfer" } });
+    const targetSelect = screen.getByLabelText("Target account (optional)");
+    const optgroup = targetSelect.querySelector('optgroup[label="Loan parties — Friend loan"]');
+    expect(optgroup).not.toBeNull();
+    expect(within(optgroup as HTMLElement).getByRole("option", { name: "Rahul" })).toBeInTheDocument();
+  });
 });

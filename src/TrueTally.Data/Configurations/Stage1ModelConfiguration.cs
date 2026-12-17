@@ -57,12 +57,16 @@ internal static class Stage1ModelConfiguration
                 t.HasCheckConstraint(
                     "CK_accounts_maturity_amount_kind",
                     "[maturity_amount] IS NULL OR ([kind] IN ('fd', 'rd') AND [maturity_amount] > 0)");
+                t.HasCheckConstraint(
+                    "CK_accounts_loan_group_kind",
+                    "[loan_group] IS NULL OR [kind] = 'money_lent'");
             });
 
             b.HasKey(x => x.Id);
             b.Property(x => x.Id).HasColumnName("id").UseIdentityColumn();
             b.Property(x => x.Kind).HasColumnName("kind").HasColumnType("varchar(20)").IsRequired();
             b.Property(x => x.Name).HasColumnName("name").HasColumnType("nvarchar(100)").IsRequired();
+            b.Property(x => x.LoanGroup).HasColumnName("loan_group").HasColumnType("nvarchar(60)");
             b.Property(x => x.Institution).HasColumnName("institution").HasColumnType("varchar(30)").IsRequired();
             b.Property(x => x.MaskedIdentifier).HasColumnName("masked_identifier").HasColumnType("varchar(8)");
             b.Property(x => x.Currency).HasColumnName("currency").HasColumnType("char(3)").HasDefaultValue("INR").ValueGeneratedNever().IsRequired();

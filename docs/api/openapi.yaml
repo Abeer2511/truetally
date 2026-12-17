@@ -1636,11 +1636,15 @@ components:
 
     Account:
       type: object
-      required: [id, kind, name, institution, maskedIdentifier, currency, openingDate, openingBalance, maturityDate, annualRatePercent, principalOrInstalment, maturityAmount, matured, readyToArchive, balance, balanceAsOf, isSpendingAccount, statementDueDay, coveredTo, archived, canDelete]
+      required: [id, kind, name, loanGroup, institution, maskedIdentifier, currency, openingDate, openingBalance, maturityDate, annualRatePercent, principalOrInstalment, maturityAmount, matured, readyToArchive, balance, balanceAsOf, isSpendingAccount, statementDueDay, coveredTo, archived, canDelete]
       properties:
         id: { type: integer }
         kind: { $ref: '#/components/schemas/AccountKind' }
         name: { type: string }
+        loanGroup:
+          type: [string, 'null']
+          maxLength: 60
+          description: Optional group name for money_lent accounts (for example "Friend loan" or "Family loan"); null otherwise.
         institution: { $ref: '#/components/schemas/Institution' }
         maskedIdentifier: { type: [string, 'null'], pattern: '^\d{4}$' }
         currency: { $ref: '#/components/schemas/Currency' }
@@ -1677,6 +1681,10 @@ components:
       properties:
         kind: { $ref: '#/components/schemas/AccountKind' }
         name: { type: string, minLength: 1, maxLength: 100 }
+        loanGroup:
+          type: [string, 'null']
+          maxLength: 60
+          description: Optional group name when kind is money_lent (null or empty if ungrouped); not allowed for other kinds.
         institution: { $ref: '#/components/schemas/Institution' }
         maskedIdentifier:
           type: string
@@ -1703,6 +1711,10 @@ components:
           $ref: '#/components/schemas/AccountKind'
           description: Changeable only while canDelete is true (before statements/transactions exist); cannot become clearing.
         name: { type: string, minLength: 1, maxLength: 100 }
+        loanGroup:
+          type: [string, 'null']
+          maxLength: 60
+          description: Optional group name for money_lent accounts (null or empty string clears it); not allowed for other kinds.
         institution:
           $ref: '#/components/schemas/Institution'
           description: Changeable only while canDelete is true (before statements/transactions exist).

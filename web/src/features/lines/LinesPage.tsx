@@ -26,6 +26,7 @@ import { LineSourceInfo } from "./LineSourceInfo";
 import { ImportPreviewDialog, type ImportPreviewSource } from "@/features/import/ImportPreviewDialog";
 import { TransferPairingTray } from "@/features/transfers/TransferPairingTray";
 import { filterAccountOptions } from "@/lib/accountPickers";
+import { GroupedAccountOptions } from "@/lib/GroupedAccountOptions";
 import { formatDateOnly } from "@/lib/dates";
 import { toDisplayErrorMessage } from "@/lib/errors";
 import {
@@ -1065,13 +1066,12 @@ export function LinesPage({
                 className="h-nav-row rounded-md border border-input bg-card px-3 text-sm text-foreground"
               >
                 <option value="">Transfers in transit (default)</option>
-                {transferTargetAccounts
-                  .filter((acc) => acc.id !== editingLine.accountId)
-                  .map((acc) => (
-                    <option key={acc.id} value={acc.id}>
-                      {acc.archived ? `${acc.name} (archived)` : `${acc.name} (${acc.kind})`}
-                    </option>
-                  ))}
+                <GroupedAccountOptions
+                  accounts={transferTargetAccounts.filter((acc) => acc.id !== editingLine.accountId)}
+                  formatRegularLabel={(acc) =>
+                    acc.archived ? `${acc.name} (archived)` : `${acc.name} (${acc.kind})`
+                  }
+                />
               </select>
             </div>
           ) : null}
@@ -1220,12 +1220,18 @@ export function LinesPage({
                     className="h-8 rounded-md border border-input bg-card px-2 text-xs text-foreground sm:col-span-2"
                   >
                     <option value="">Select account...</option>
-                    {(editEntryKind === "spend" ? moneyLentAccounts : transferTargetAccounts).map(
-                      (acc) => (
-                        <option key={acc.id} value={acc.id}>
-                          {acc.archived ? `${acc.name} (archived)` : `${acc.name} (${acc.kind})`}
-                        </option>
-                      ),
+                    {editEntryKind === "spend" ? (
+                      <GroupedAccountOptions
+                        accounts={moneyLentAccounts}
+                        loanGroupPrefix=""
+                      />
+                    ) : (
+                      <GroupedAccountOptions
+                        accounts={transferTargetAccounts}
+                        formatRegularLabel={(acc) =>
+                          acc.archived ? `${acc.name} (archived)` : `${acc.name} (${acc.kind})`
+                        }
+                      />
                     )}
                   </select>
                 )}
@@ -1597,11 +1603,12 @@ export function LinesPage({
                 className="h-8 rounded-md border border-input bg-card px-2 text-xs text-foreground"
               >
                 <option value="">Transfers in transit (default)</option>
-                {bulkTransferTargetAccounts.map((acc) => (
-                  <option key={acc.id} value={acc.id}>
-                    {acc.name} ({acc.kind})
-                  </option>
-                ))}
+                <GroupedAccountOptions
+                  accounts={bulkTransferTargetAccounts}
+                  formatRegularLabel={(acc) =>
+                    acc.archived ? `${acc.name} (archived)` : `${acc.name} (${acc.kind})`
+                  }
+                />
               </select>
             </div>
           ) : null}

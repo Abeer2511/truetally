@@ -15,6 +15,7 @@ public sealed record AccountDto(
     [property: JsonPropertyName("id")] int Id,
     [property: JsonPropertyName("kind")] string Kind,
     [property: JsonPropertyName("name")] string Name,
+    [property: JsonPropertyName("loanGroup")] string? LoanGroup,
     [property: JsonPropertyName("institution")] string Institution,
     [property: JsonPropertyName("maskedIdentifier")] string? MaskedIdentifier,
     [property: JsonPropertyName("currency")] string Currency,
@@ -117,6 +118,11 @@ public static partial class AccountEndpoints
                 }
 
                 var name = rawName.Trim();
+
+                if (!TryParseOptionalLoanGroup(root, isMoneyLent: kind == AccountKinds.MoneyLent, out var loanGroup, out _, out var loanGroupError))
+                {
+                    return ApiMessages.ValidationProblem(loanGroupError!);
+                }
 
                 if (!TryGetRequiredString(root, "institution", out var institution)
                     || !Institutions.All.Contains(institution))
@@ -268,6 +274,7 @@ public static partial class AccountEndpoints
                 {
                     Kind = kind,
                     Name = name,
+                    LoanGroup = loanGroup,
                     Institution = institution,
                     MaskedIdentifier = maskedIdentifier,
                     Currency = currency,
@@ -382,6 +389,7 @@ public static partial class AccountEndpoints
                 var now = timeProvider.GetUtcNow();
                 var oldKind = account.Kind;
                 var oldName = account.Name;
+                var oldLoanGroup = account.LoanGroup;
                 var oldInstitution = account.Institution;
                 var oldMasked = account.MaskedIdentifier;
                 var oldCurrency = account.Currency;
@@ -548,6 +556,29 @@ public static partial class AccountEndpoints
                         account.Name = newName;
                         setupChanged = true;
                     }
+                }
+
+                if (TryParseOptionalLoanGroup(
+                    root,
+                    isMoneyLent: account.Kind == AccountKinds.MoneyLent,
+                    out var parsedLoanGroup,
+                    out var hasLoanGroup,
+                    out var patchLoanGroupError))
+                {
+                    if (hasLoanGroup && !string.Equals(parsedLoanGroup, account.LoanGroup, StringComparison.Ordinal))
+                    {
+                        account.LoanGroup = parsedLoanGroup;
+                        setupChanged = true;
+                    }
+                    else if (!hasLoanGroup && account.Kind != AccountKinds.MoneyLent && account.LoanGroup is not null)
+                    {
+                        account.LoanGroup = null;
+                        setupChanged = true;
+                    }
+                }
+                else
+                {
+                    return ApiMessages.ValidationProblem(patchLoanGroupError!);
                 }
 
                 var hasMasked = root.TryGetProperty("maskedIdentifier", out var maskedEl);
@@ -742,11 +773,14 @@ public static partial class AccountEndpoints
                         var currentBalance = balances.TryGetValue(account.Id, out var agg) ? agg.Balance : Money.Zero;
                         if (!currentBalance.IsZero)
                         {
+                            var detail = account.Kind == AccountKinds.MoneyLent
+                                ? "This person still has an open loan balance. Record or pair repayments until the balance reaches ₹0.00, then archive them."
+                                : "This account still has money in it. Label the transactions that empty it (for a matured deposit, split the maturity credit between this account and Interest), then archive it.";
                             return TrueTallyProblem.Result(
                                 StatusCodes.Status409Conflict,
                                 "account_balance_not_zero",
                                 "Balance is not zero",
-                                "This account still has money in it. Label the transactions that empty it (for a matured deposit, split the maturity credit between this account and Interest), then archive it.");
+                                detail);
                         }
 
                         account.ArchivedAt = now;
@@ -851,6 +885,7 @@ public static partial class AccountEndpoints
                             {
                                 kind = oldKind,
                                 name = oldName,
+                                loanGroup = oldLoanGroup,
                                 institution = oldInstitution,
                                 maskedIdentifier = oldMasked,
                                 currency = oldCurrency,
@@ -861,6 +896,7 @@ public static partial class AccountEndpoints
                             {
                                 kind = account.Kind,
                                 name = account.Name,
+                                loanGroup = account.LoanGroup,
                                 institution = account.Institution,
                                 maskedIdentifier = account.MaskedIdentifier,
                                 currency = account.Currency,
@@ -1337,6 +1373,7 @@ public static partial class AccountEndpoints
                 Id: a.Id,
                 Kind: a.Kind,
                 Name: a.Name,
+                LoanGroup: a.LoanGroup,
                 Institution: a.Institution,
                 MaskedIdentifier: a.MaskedIdentifier,
                 Currency: a.Currency,
@@ -1372,6 +1409,49 @@ public static partial class AccountEndpoints
 
         value = string.Empty;
         return false;
+    }
+
+    private static bool TryParseOptionalLoanGroup(
+        JsonElement root,
+        bool isMoneyLent,
+        out string? loanGroup,
+        out bool hasLoanGroup,
+        out string? errorMessage)
+    {
+        loanGroup = null;
+        errorMessage = null;
+        hasLoanGroup = root.TryGetProperty("loanGroup", out var groupEl);
+        if (!hasLoanGroup || groupEl.ValueKind == JsonValueKind.Null)
+        {
+            return true;
+        }
+
+        if (groupEl.ValueKind != JsonValueKind.String)
+        {
+            errorMessage = "Loan group must be text (up to 60 characters), or left blank.";
+            return false;
+        }
+
+        var trimmed = groupEl.GetString()?.Trim() ?? string.Empty;
+        if (trimmed.Length == 0)
+        {
+            return true;
+        }
+
+        if (!isMoneyLent)
+        {
+            errorMessage = "Loan group can only be set for Money lent accounts.";
+            return false;
+        }
+
+        if (trimmed.Length > 60)
+        {
+            errorMessage = "Loan group must be 60 characters or fewer.";
+            return false;
+        }
+
+        loanGroup = trimmed;
+        return true;
     }
 
     private static bool TryParseOptionalDepositTerms(

@@ -623,4 +623,163 @@ public sealed class SettingsAccountsCategoriesTests
 
         LogScan.AssertClean(harness.LogSink, [archivedName, "Axis Card 1234", "Second SBI Savings"]);
     }
+
+    [Fact]
+    public async Task Money_lent_loan_group_validation_update_and_zero_balance_archive_flow()
+    {
+        await using var dbOwner = new TemporaryLocalDbDatabase();
+        await dbOwner.InitializeAsync();
+        await using var harness = await ApiTestHostHarness.StartAsync(connectionString: dbOwner.ConnectionString);
+        await harness.UnlockAsync();
+
+        // 1. Reject loanGroup on non-money_lent accounts and > 60 chars.
+        using (var badKindResp = await harness.Client.PostAsJsonAsync("/api/accounts", new
+        {
+            kind = AccountKinds.Savings,
+            name = "Savings With Loan Group",
+            loanGroup = "Friend loan",
+            institution = Institutions.Sbi,
+            maskedIdentifier = "2233",
+            openingDate = "2026-04-01",
+            openingBalance = "0.00",
+        }))
+        {
+            badKindResp.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+        }
+
+        using (var tooLongResp = await harness.Client.PostAsJsonAsync("/api/accounts", new
+        {
+            kind = AccountKinds.MoneyLent,
+            name = "Too Long Group Person",
+            loanGroup = new string('x', 61),
+            institution = Institutions.Self,
+            openingDate = "2026-04-01",
+            openingBalance = "0.00",
+        }))
+        {
+            tooLongResp.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+        }
+
+        // 2. Create savings funding account + grouped loan parties.
+        using var bankResp = await harness.Client.PostAsJsonAsync("/api/accounts", new
+        {
+            kind = AccountKinds.Savings,
+            name = "SBI Loan Source",
+            institution = Institutions.Sbi,
+            maskedIdentifier = "3344",
+            openingDate = "2026-04-01",
+            openingBalance = "10000.00",
+        });
+        bankResp.StatusCode.ShouldBe(HttpStatusCode.Created);
+        var bank = (await bankResp.Content.ReadFromJsonAsync<AccountDto>())!;
+
+        const string personAName = "Loan Party Alpha";
+        using var personAResp = await harness.Client.PostAsJsonAsync("/api/accounts", new
+        {
+            kind = AccountKinds.MoneyLent,
+            name = personAName,
+            loanGroup = "  Friend loan  ",
+            institution = Institutions.Self,
+            openingDate = "2026-04-01",
+            openingBalance = "1500.00",
+        });
+        personAResp.StatusCode.ShouldBe(HttpStatusCode.Created);
+        var personA = (await personAResp.Content.ReadFromJsonAsync<AccountDto>())!;
+        personA.LoanGroup.ShouldBe("Friend loan");
+        personA.Balance.ShouldBe("1500.00");
+
+        // Reject setting loanGroup on a savings account via PATCH.
+        using (var badPatchResp = await harness.Client.PatchAsJsonAsync($"/api/accounts/{bank.Id}", new
+        {
+            loanGroup = "Family loan",
+        }))
+        {
+            badPatchResp.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+        }
+
+        // 3. Cannot archive while balance is non-zero (409 account_balance_not_zero).
+        using (var archiveBlockedResp = await harness.Client.PatchAsJsonAsync($"/api/accounts/{personA.Id}", new
+        {
+            archived = true,
+        }))
+        {
+            archiveBlockedResp.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+            using var errDoc = JsonDocument.Parse(await archiveBlockedResp.Content.ReadAsStringAsync());
+            errDoc.RootElement.GetProperty("code").GetString().ShouldBe("account_balance_not_zero");
+        }
+
+        // 4. Update group (Friend loan -> Family loan) and clear back cleanly.
+        using (var moveGroupResp = await harness.Client.PatchAsJsonAsync($"/api/accounts/{personA.Id}", new
+        {
+            loanGroup = "Family loan",
+        }))
+        {
+            moveGroupResp.StatusCode.ShouldBe(HttpStatusCode.OK);
+            var moved = (await moveGroupResp.Content.ReadFromJsonAsync<AccountDto>())!;
+            moved.LoanGroup.ShouldBe("Family loan");
+        }
+
+        // 5. Repay 1500.00 via manual transfer to bank -> balance becomes 0.00 -> archive + unarchive succeed.
+        using (var repayResp = await harness.Client.PostAsJsonAsync("/api/entries", new
+        {
+            entryDate = "2026-04-15",
+            kind = EntryKinds.Transfer,
+            description = "Loan repaid",
+            postings = new object[]
+            {
+                new { accountId = personA.Id, amount = "-1500.00" },
+                new { accountId = bank.Id, amount = "1500.00" },
+            },
+        }))
+        {
+            repayResp.StatusCode.ShouldBe(HttpStatusCode.Created);
+        }
+
+        using (var archiveOkResp = await harness.Client.PatchAsJsonAsync($"/api/accounts/{personA.Id}", new
+        {
+            archived = true,
+        }))
+        {
+            archiveOkResp.StatusCode.ShouldBe(HttpStatusCode.OK);
+            var archived = (await archiveOkResp.Content.ReadFromJsonAsync<AccountDto>())!;
+            archived.Archived.ShouldBeTrue();
+            archived.Balance.ShouldBe("0.00");
+        }
+
+        using (var unarchiveResp = await harness.Client.PatchAsJsonAsync($"/api/accounts/{personA.Id}", new
+        {
+            archived = false,
+        }))
+        {
+            unarchiveResp.StatusCode.ShouldBe(HttpStatusCode.OK);
+            (await unarchiveResp.Content.ReadFromJsonAsync<AccountDto>())!.Archived.ShouldBeFalse();
+        }
+
+        // 6. Unused money_lent account cleared of loanGroup when kind switches to cash.
+        using var unusedLoanResp = await harness.Client.PostAsJsonAsync("/api/accounts", new
+        {
+            kind = AccountKinds.MoneyLent,
+            name = "Unused Loan Switch",
+            loanGroup = "Friend loan",
+            institution = Institutions.Self,
+            openingDate = "2026-04-01",
+            openingBalance = "0.00",
+        });
+        unusedLoanResp.StatusCode.ShouldBe(HttpStatusCode.Created);
+        var unusedLoan = (await unusedLoanResp.Content.ReadFromJsonAsync<AccountDto>())!;
+        unusedLoan.LoanGroup.ShouldBe("Friend loan");
+
+        using (var switchKindResp = await harness.Client.PatchAsJsonAsync($"/api/accounts/{unusedLoan.Id}", new
+        {
+            kind = AccountKinds.Cash,
+        }))
+        {
+            switchKindResp.StatusCode.ShouldBe(HttpStatusCode.OK);
+            var switched = (await switchKindResp.Content.ReadFromJsonAsync<AccountDto>())!;
+            switched.Kind.ShouldBe(AccountKinds.Cash);
+            switched.LoanGroup.ShouldBeNull();
+        }
+
+        LogScan.AssertClean(harness.LogSink, [personAName, "Friend loan", "Family loan", "1500.00"]);
+    }
 }

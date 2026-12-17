@@ -30,6 +30,7 @@ import { LineSourceInfo } from "@/features/lines/LineSourceInfo";
 import { ImportPreviewDialog, type ImportPreviewSource } from "@/features/import/ImportPreviewDialog";
 import { TransfersPanel } from "@/features/transfers/TransfersPanel";
 import { filterAccountOptions } from "@/lib/accountPickers";
+import { GroupedAccountOptions } from "@/lib/GroupedAccountOptions";
 import { formatDateOnly } from "@/lib/dates";
 import { toDisplayErrorMessage } from "@/lib/errors";
 import { formatInr, parsePaise } from "@/lib/money";
@@ -771,11 +772,7 @@ export function ReviewPage({ initialTab = "unknown" }: { initialTab?: ReviewTab 
                     className="mt-1 h-nav-row w-full rounded-md border border-border bg-card px-3 text-sm text-foreground"
                   >
                     <option value="">Select account...</option>
-                    {filteredOwnTargetAccounts.visible.map((a) => (
-                      <option key={a.id} value={a.id}>
-                        {a.name}
-                      </option>
-                    ))}
+                    <GroupedAccountOptions accounts={filteredOwnTargetAccounts.visible} />
                   </select>
                 </div>
               ) : null}

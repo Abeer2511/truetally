@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { Link } from "react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertCircle, CheckCircle2, Link2, X } from "lucide-react";
 import {
@@ -441,12 +442,22 @@ export function TransfersPanel({ embedded = false }: { embedded?: boolean }) {
             <p className="text-lg font-medium text-foreground tabular-nums">
               {formatInr(totalLoansOwed)}
             </p>
+            <Link
+              to="/loans"
+              className="mt-1 inline-block text-xs font-medium text-primary underline-offset-4 hover:underline"
+            >
+              Manage loan parties →
+            </Link>
           </div>
         </div>
 
         {moneyLentAccounts.length === 0 ? (
           <p className="mt-4 text-sm text-secondary-foreground">
-            No <code className="rounded-sm bg-surface-raised px-1">money_lent</code> accounts yet. Add one in Accounts to track who owes what.
+            No loan parties yet. Add one in{" "}
+            <Link to="/loans" className="font-medium text-primary underline">
+              Loan parties
+            </Link>{" "}
+            to track who owes what.
           </p>
         ) : (
           <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
@@ -456,7 +467,14 @@ export function TransfersPanel({ embedded = false }: { embedded?: boolean }) {
                 className="flex items-center justify-between rounded-lg border border-border bg-background px-4 py-3"
               >
                 <div>
-                  <div className="text-sm font-medium text-foreground">{acc.name}</div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-sm font-medium text-foreground">{acc.name}</span>
+                    {acc.loanGroup ? (
+                      <span className="rounded-sm bg-surface-raised px-1.5 py-0.5 text-xs text-secondary-foreground">
+                        {acc.loanGroup}
+                      </span>
+                    ) : null}
+                  </div>
                   <div className="text-xs text-muted-foreground">
                     As of {formatDateOnly(acc.balanceAsOf, "Opening")}
                   </div>

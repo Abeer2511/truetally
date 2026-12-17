@@ -37,6 +37,7 @@ public sealed class LocalDbMigrationRoundTripTests(LocalDbDatabaseFixture fixtur
         applied.ShouldContain(m => m.EndsWith("_AccountMaturityDate", StringComparison.Ordinal));
         applied.ShouldContain(m => m.EndsWith("_CardImportAndDepositUx", StringComparison.Ordinal));
         applied.ShouldContain(m => m.EndsWith("_AllowUnusedAccountOpeningCleanup", StringComparison.Ordinal));
+        applied.ShouldContain(m => m.EndsWith("_AddAccountLoanGroup", StringComparison.Ordinal));
         pending.ShouldBeEmpty();
     }
 
@@ -64,6 +65,7 @@ public sealed class LocalDbMigrationRoundTripTests(LocalDbDatabaseFixture fixtur
             var accountMaturityDate = allMigrations.Single(m => m.EndsWith("_AccountMaturityDate", StringComparison.Ordinal));
             var cardImportAndDepositUx = allMigrations.Single(m => m.EndsWith("_CardImportAndDepositUx", StringComparison.Ordinal));
             var allowUnusedAccountCleanup = allMigrations.Single(m => m.EndsWith("_AllowUnusedAccountOpeningCleanup", StringComparison.Ordinal));
+            var addAccountLoanGroup = allMigrations.Single(m => m.EndsWith("_AddAccountLoanGroup", StringComparison.Ordinal));
 
             await migrator.MigrateAsync(initialEmpty);
             (await db.Database.GetAppliedMigrationsAsync()).ShouldBe([initialEmpty]);
@@ -109,11 +111,14 @@ public sealed class LocalDbMigrationRoundTripTests(LocalDbDatabaseFixture fixtur
             await migrator.MigrateAsync(allowUnusedAccountCleanup);
             (await db.Database.GetAppliedMigrationsAsync()).ShouldBe([initialEmpty, stage1, triggers, simplify, backupMirror, staging, stage3, refineCred, ruleAmount, roundingAdjustments, stage4, accountMaturityDate, cardImportAndDepositUx, allowUnusedAccountCleanup]);
 
+            await migrator.MigrateAsync(addAccountLoanGroup);
+            (await db.Database.GetAppliedMigrationsAsync()).ShouldBe([initialEmpty, stage1, triggers, simplify, backupMirror, staging, stage3, refineCred, ruleAmount, roundingAdjustments, stage4, accountMaturityDate, cardImportAndDepositUx, allowUnusedAccountCleanup, addAccountLoanGroup]);
+
             await migrator.MigrateAsync("0");
             (await db.Database.GetAppliedMigrationsAsync()).ShouldBeEmpty();
 
             await migrator.MigrateAsync();
-            (await db.Database.GetAppliedMigrationsAsync()).ShouldBe([initialEmpty, stage1, triggers, simplify, backupMirror, staging, stage3, refineCred, ruleAmount, roundingAdjustments, stage4, accountMaturityDate, cardImportAndDepositUx, allowUnusedAccountCleanup]);
+            (await db.Database.GetAppliedMigrationsAsync()).ShouldBe([initialEmpty, stage1, triggers, simplify, backupMirror, staging, stage3, refineCred, ruleAmount, roundingAdjustments, stage4, accountMaturityDate, cardImportAndDepositUx, allowUnusedAccountCleanup, addAccountLoanGroup]);
         }
         finally
         {
@@ -381,7 +386,11 @@ public sealed class LocalDbMigrationRoundTripTests(LocalDbDatabaseFixture fixtur
             (await ColumnExistsAsync(db, "source_documents", "detected_doc_type")).ShouldBeTrue();
             (await ColumnExistsAsync(db, "source_documents", "selected_account_id")).ShouldBeTrue();
 
-            var account = await db.Accounts.AsNoTracking().SingleAsync(a => a.Name == "HDFC FD");
+            var account = await db.Accounts
+                .AsNoTracking()
+                .Where(a => a.Name == "HDFC FD")
+                .Select(static a => new { a.AnnualRatePercent, a.PrincipalOrInstalment, a.MaturityAmount })
+                .SingleAsync();
             account.AnnualRatePercent.ShouldBeNull();
             account.PrincipalOrInstalment.ShouldBeNull();
             account.MaturityAmount.ShouldBeNull();
@@ -405,8 +414,62 @@ public sealed class LocalDbMigrationRoundTripTests(LocalDbDatabaseFixture fixtur
             fdCount.ShouldBe(1);
 
             await migrator.MigrateAsync(cardImportAndDepositUx);
-            (await db.Accounts.AsNoTracking().CountAsync(a => a.Name == "HDFC FD")).ShouldBe(1);
+            (await db.Accounts.AsNoTracking().Where(a => a.Name == "HDFC FD").Select(static a => a.Id).CountAsync()).ShouldBe(1);
             (await db.SourceDocuments.AsNoTracking().CountAsync()).ShouldBe(1);
+        }
+        finally
+        {
+            await isolatedFixture.DisposeAsync();
+        }
+    }
+
+    [Fact]
+    public async Task AddAccountLoanGroup_migration_preserves_data_and_round_trips()
+    {
+        var isolatedFixture = new LocalDbDatabaseFixture();
+        try
+        {
+            await using var db = isolatedFixture.CreateDbContext();
+            var migrator = db.GetService<IMigrator>();
+
+            var allMigrations = db.Database.GetMigrations().ToList();
+            var allowUnusedAccountCleanup = allMigrations.Single(m => m.EndsWith("_AllowUnusedAccountOpeningCleanup", StringComparison.Ordinal));
+            var addAccountLoanGroup = allMigrations.Single(m => m.EndsWith("_AddAccountLoanGroup", StringComparison.Ordinal));
+
+            await migrator.MigrateAsync(allowUnusedAccountCleanup);
+            await db.Database.ExecuteSqlRawAsync("""
+                INSERT INTO [tt].[accounts]
+                    ([name], [kind], [institution], [currency], [opening_balance], [opening_date], [is_spending_account])
+                VALUES
+                    (N'Rahul', 'money_lent', 'self', 'INR', 1500.00, '2026-04-01', 0);
+                """);
+
+            await migrator.MigrateAsync(addAccountLoanGroup);
+            (await ColumnExistsAsync(db, "accounts", "loan_group")).ShouldBeTrue();
+
+            var rahul = await db.Accounts.AsNoTracking().SingleAsync(a => a.Name == "Rahul");
+            rahul.LoanGroup.ShouldBeNull();
+            rahul.OpeningBalance.ShouldBe(1500.00m);
+
+            await Should.ThrowAsync<SqlException>(() =>
+                db.Database.ExecuteSqlRawAsync("""
+                    INSERT INTO [tt].[accounts]
+                        ([name], [kind], [loan_group], [institution], [currency], [opening_balance], [opening_date], [is_spending_account])
+                    VALUES
+                        (N'Bad Savings Group', 'savings', N'Friend loan', 'sbi', 'INR', 0.00, '2026-04-01', 1);
+                    """));
+
+            await migrator.MigrateAsync(allowUnusedAccountCleanup);
+            (await ColumnExistsAsync(db, "accounts", "loan_group")).ShouldBeFalse();
+
+            var countDown = await db.Database
+                .SqlQueryRaw<int>("SELECT COUNT(*) AS [Value] FROM [tt].[accounts] WHERE [name] = N'Rahul'")
+                .SingleAsync();
+            countDown.ShouldBe(1);
+
+            await migrator.MigrateAsync(addAccountLoanGroup);
+            (await ColumnExistsAsync(db, "accounts", "loan_group")).ShouldBeTrue();
+            (await db.Accounts.AsNoTracking().CountAsync(a => a.Name == "Rahul")).ShouldBe(1);
         }
         finally
         {

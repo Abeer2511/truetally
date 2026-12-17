@@ -5,6 +5,7 @@ public sealed class AccountEntity
     public int Id { get; set; }
     public string Kind { get; set; } = string.Empty;
     public string Name { get; set; } = string.Empty;
+    public string? LoanGroup { get; set; }
     public string Institution { get; set; } = string.Empty;
     public string? MaskedIdentifier { get; set; }
     public string Currency { get; set; } = "INR";

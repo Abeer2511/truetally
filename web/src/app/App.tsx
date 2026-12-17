@@ -8,6 +8,7 @@ import { ImportPage } from "@/features/import/ImportPage";
 import { KnowledgeBasePage } from "@/features/kb/KnowledgeBasePage";
 import { LedgerPage } from "@/features/ledger/LedgerPage";
 import { LinesPage } from "@/features/lines/LinesPage";
+import { LoanPartiesPage } from "@/features/loans/LoanPartiesPage";
 import { MonthsPage } from "@/features/months/MonthsPage";
 import { ReviewPage } from "@/features/review/ReviewPage";
 import { SettingsPage } from "@/features/settings/SettingsPage";
@@ -79,6 +80,7 @@ function SessionGate() {
             <Route path="/lines" element={<LinesPage />} />
             <Route path="/ledger" element={<LedgerPage />} />
             <Route path="/accounts" element={<AccountsPage />} />
+            <Route path="/loans" element={<LoanPartiesPage />} />
             <Route path="/months" element={<MonthsPage />} />
             <Route path="/health" element={<HealthPage />} />
             <Route path="/kb" element={<KnowledgeBasePage />} />

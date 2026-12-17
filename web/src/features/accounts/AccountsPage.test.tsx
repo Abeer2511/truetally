@@ -1013,4 +1013,120 @@ describe("AccountsPage create and edit", () => {
     fireEvent.submit(addForm);
     expect(await screen.findByText("Home Cash")).toBeInTheDocument();
   });
+
+  it("excludes money_lent accounts from the main Accounts table and shows a compact Loan parties summary link", async () => {
+    const accounts = [
+      {
+        id: 10,
+        kind: "savings",
+        name: "SBI Savings",
+        loanGroup: null,
+        institution: "sbi",
+        maskedIdentifier: "5951",
+        currency: "INR",
+        openingDate: "2026-04-01",
+        openingBalance: "10000.00",
+        maturityDate: null,
+        annualRatePercent: null,
+        principalOrInstalment: null,
+        maturityAmount: null,
+        matured: false,
+        readyToArchive: false,
+        balance: "10000.00",
+        balanceAsOf: "2026-10-01",
+        isSpendingAccount: true,
+        statementDueDay: null,
+        coveredTo: "2026-10-31",
+        archived: false,
+        canDelete: false,
+      },
+      {
+        id: 21,
+        kind: "money_lent",
+        name: "Rahul",
+        loanGroup: "Friend loan",
+        institution: "self",
+        maskedIdentifier: null,
+        currency: "INR",
+        openingDate: "2026-04-01",
+        openingBalance: "1500.00",
+        maturityDate: null,
+        annualRatePercent: null,
+        principalOrInstalment: null,
+        maturityAmount: null,
+        matured: false,
+        readyToArchive: false,
+        balance: "1500.00",
+        balanceAsOf: "2026-04-01",
+        isSpendingAccount: false,
+        statementDueDay: null,
+        coveredTo: null,
+        archived: false,
+        canDelete: false,
+      },
+      {
+        id: 22,
+        kind: "money_lent",
+        name: "Uncle",
+        loanGroup: "Family loan",
+        institution: "self",
+        maskedIdentifier: null,
+        currency: "INR",
+        openingDate: "2026-04-01",
+        openingBalance: "2500.00",
+        maturityDate: null,
+        annualRatePercent: null,
+        principalOrInstalment: null,
+        maturityAmount: null,
+        matured: false,
+        readyToArchive: false,
+        balance: "2500.00",
+        balanceAsOf: "2026-04-01",
+        isSpendingAccount: false,
+        statementDueDay: null,
+        coveredTo: null,
+        archived: false,
+        canDelete: false,
+      },
+    ];
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = typeof input === "string" ? input : input instanceof Request ? input.url : String(input);
+        const method = (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase();
+        if (url.includes("/api/accounts") && method === "GET") {
+          return jsonResponse(accounts);
+        }
+        if (
+          (url.endsWith("/api/fixed-deposits")
+            || url.endsWith("/api/insurance-policies")
+            || url.endsWith("/api/loans")
+            || url.includes("/api/valuations"))
+          && method === "GET"
+        ) {
+          return jsonResponse([]);
+        }
+        throw new Error(`Unexpected request: ${method} ${url}`);
+      }),
+    );
+
+    render(
+      <QueryClientProvider client={createAppQueryClient()}>
+        <LedgerFilterProvider>
+          <MemoryRouter>
+            <AccountsPage />
+          </MemoryRouter>
+        </LedgerFilterProvider>
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByText("SBI Savings")).toBeInTheDocument();
+    expect(screen.queryByText("Rahul")).not.toBeInTheDocument();
+    expect(screen.queryByText("Uncle")).not.toBeInTheDocument();
+    expect(screen.getByText("Loan parties")).toBeInTheDocument();
+    expect(screen.getByText(/2 active people/i)).toBeInTheDocument();
+    expect(screen.getByText("₹4,000.00")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /Manage loan parties/i })).toHaveAttribute("href", "/loans");
+  });
 });

@@ -66,6 +66,10 @@ namespace TrueTally.Data.Migrations
                         .HasColumnType("varchar(20)")
                         .HasColumnName("kind");
 
+                    b.Property<string>("LoanGroup")
+                        .HasColumnType("nvarchar(60)")
+                        .HasColumnName("loan_group");
+
                     b.Property<string>("MaskedIdentifier")
                         .HasColumnType("varchar(8)")
                         .HasColumnName("masked_identifier");
@@ -119,6 +123,8 @@ namespace TrueTally.Data.Migrations
                             t.HasCheckConstraint("CK_accounts_institution", "[institution] IN ('sbi', 'axis', 'sbi_card', 'icici', 'indmoney', 'cdsl', 'epfo', 'ppf_bank', 'self')");
 
                             t.HasCheckConstraint("CK_accounts_kind", "[kind] IN ('savings', 'credit_card', 'cash', 'epf', 'ppf', 'fd', 'rd', 'investment', 'us_broker', 'loan', 'money_lent', 'clearing')");
+
+                            t.HasCheckConstraint("CK_accounts_loan_group_kind", "[loan_group] IS NULL OR [kind] = 'money_lent'");
 
                             t.HasCheckConstraint("CK_accounts_maturity_amount_kind", "[maturity_amount] IS NULL OR ([kind] IN ('fd', 'rd') AND [maturity_amount] > 0)");
 

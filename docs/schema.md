@@ -30,6 +30,7 @@ Balance-sheet accounts: places money sits or is owed.
 | id | int identity PK | |
 | kind | varchar(20) not null | `savings`, `credit_card`, `cash`, `epf`, `ppf`, `fd`, `rd`, `investment`, `us_broker`, `loan`, `money_lent`, `clearing` |
 | name | nvarchar(100) not null unique | e.g. "SBI savings", "Axis MyZone" |
+| loan_group | nvarchar(60) null | `money_lent` only; optional group name (e.g. "Friend loan", "Family loan") |
 | institution | varchar(30) not null | `sbi`, `axis`, `sbi_card`, `icici`, `indmoney`, `cdsl`, `epfo`, `ppf_bank`, `self` |
 | masked_identifier | varchar(8) null | last 4 digits only, e.g. `8957` |
 | currency | char(3) not null default 'INR' | `USD` for `us_broker` |
@@ -43,7 +44,7 @@ Balance-sheet accounts: places money sits or is owed.
 | statement_due_day | tinyint null | cards only; for later reminders (D-006) |
 | archived_at | datetimeoffset(3) null | |
 
-CHECK: `maturity_date IS NULL OR kind IN ('fd','rd')`. CHECK: `maturity_date IS NULL OR maturity_date > opening_date`. CHECK: `annual_rate_percent IS NULL OR (kind IN ('fd','rd') AND annual_rate_percent >= 0 AND annual_rate_percent <= 100)`. CHECK: `principal_or_instalment IS NULL OR (kind IN ('fd','rd') AND principal_or_instalment > 0)`. CHECK: `maturity_amount IS NULL OR (kind IN ('fd','rd') AND maturity_amount > 0)`.
+CHECK: `maturity_date IS NULL OR kind IN ('fd','rd')`. CHECK: `maturity_date IS NULL OR maturity_date > opening_date`. CHECK: `annual_rate_percent IS NULL OR (kind IN ('fd','rd') AND annual_rate_percent >= 0 AND annual_rate_percent <= 100)`. CHECK: `principal_or_instalment IS NULL OR (kind IN ('fd','rd') AND principal_or_instalment > 0)`. CHECK: `maturity_amount IS NULL OR (kind IN ('fd','rd') AND maturity_amount > 0)`. CHECK: `loan_group IS NULL OR kind = 'money_lent'`.
 
 Seed rows (migration): `Salary clearing`, `Card payments in transit`, `Transfers in transit`, all `kind = 'clearing'`, `institution = 'self'`, opening balance 0.
 

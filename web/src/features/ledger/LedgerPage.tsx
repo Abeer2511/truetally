@@ -13,6 +13,7 @@ import {
   type ManualEntryInput,
 } from "@/api/client";
 import { filterAccountOptions } from "@/lib/accountPickers";
+import { GroupedAccountOptions } from "@/lib/GroupedAccountOptions";
 import { formatDateOnly } from "@/lib/dates";
 import { toDisplayErrorMessage } from "@/lib/errors";
 import { useLedgerFilters } from "@/app/LedgerFilterContext";
@@ -96,6 +97,7 @@ export function LedgerPage() {
 
   const [showCreateForm, setShowCreateForm] = useState(false);
   const [showAllManualAccounts, setShowAllManualAccounts] = useState(false);
+  const [showAllFilterAccounts, setShowAllFilterAccounts] = useState(false);
   const [entryDate, setEntryDate] = useState("2026-12-10");
   const [manualKind, setManualKind] = useState<ManualKind>("adjustment");
   const [description, setDescription] = useState("");
@@ -172,6 +174,18 @@ export function LedgerPage() {
     }
     return Array.from(merged.values());
   }, [entriesQuery.data?.items, loadedExtraPages, cursor]);
+
+  const filteredFilterAccounts = useMemo(
+    () =>
+      filterAccountOptions(accounts, {
+        mode: "everyday",
+        showAll: showAllFilterAccounts,
+        selectedAccountIds: [accountIdFilter === "" ? null : accountIdFilter],
+      }),
+    [accounts, showAllFilterAccounts, accountIdFilter],
+  );
+  const filterAccountOptionsList = filteredFilterAccounts.visible;
+  const hiddenFilterAccountCount = filteredFilterAccounts.hiddenTotalCount;
 
   const activeAccounts = useMemo(
     () => accounts.filter((a) => !a.archived),
@@ -497,11 +511,10 @@ export function LedgerPage() {
                       className="mt-1 w-full rounded-md border border-border bg-card px-2 py-1.5 text-sm text-foreground"
                     >
                       <option value="">Select account...</option>
-                      {manualAccountOptions.map((a) => (
-                        <option key={a.id} value={a.id}>
-                          {a.name} ({a.kind})
-                        </option>
-                      ))}
+                      <GroupedAccountOptions
+                        accounts={manualAccountOptions}
+                        formatRegularLabel={(a) => `${a.name} (${a.kind})`}
+                      />
                     </select>
                   ) : (
                     <select
@@ -617,9 +630,20 @@ export function LedgerPage() {
       <section className="flex flex-col gap-3 rounded-xl border border-border bg-card p-4">
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
           <div>
-            <label htmlFor="ledger-acc" className="block text-xs font-medium text-secondary-foreground">
-              Account
-            </label>
+            <div className="flex items-center justify-between gap-2">
+              <label htmlFor="ledger-acc" className="block text-xs font-medium text-secondary-foreground">
+                Account
+              </label>
+              {hiddenFilterAccountCount > 0 ? (
+                <button
+                  type="button"
+                  onClick={() => setShowAllFilterAccounts((prev) => !prev)}
+                  className="text-xs font-medium text-primary underline"
+                >
+                  {showAllFilterAccounts ? "Hide deposits & loans" : "Show all accounts"}
+                </button>
+              ) : null}
+            </div>
             <select
               id="ledger-acc"
               value={accountIdFilter}
@@ -631,11 +655,7 @@ export function LedgerPage() {
               className="mt-1 w-full rounded-md border border-border bg-background px-3 py-1.5 text-sm text-foreground"
             >
               <option value="">All accounts</option>
-              {accounts.map((a) => (
-                <option key={a.id} value={a.id}>
-                  {a.name}
-                </option>
-              ))}
+              <GroupedAccountOptions accounts={filterAccountOptionsList} />
             </select>
           </div>
 

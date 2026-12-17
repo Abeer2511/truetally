@@ -212,6 +212,13 @@ public sealed class Stage1SchemaTests(LocalDbDatabaseFixture fixture)
         await AssertInsertFailsAsync(db => db.Accounts.Add(NewAccount($"bad-poi-zero-{graph.Tag}", kind: AccountKinds.Rd, maturityDate: SampleDate.AddDays(30), principalOrInstalment: 0m)));
         await AssertInsertFailsAsync(db => db.Accounts.Add(NewAccount($"bad-matamt-sav-{graph.Tag}", kind: AccountKinds.Savings, maturityAmount: 1000m)));
         await AssertInsertFailsAsync(db => db.Accounts.Add(NewAccount($"bad-matamt-zero-{graph.Tag}", kind: AccountKinds.Fd, maturityDate: SampleDate.AddDays(30), maturityAmount: 0m)));
+        await AssertInsertFailsAsync(db => db.Accounts.Add(NewAccount($"bad-loangrp-{graph.Tag}", kind: AccountKinds.Savings, loanGroup: "Friend loan")));
+
+        await using (var validLoanDb = CreateDbContext())
+        {
+            validLoanDb.Accounts.Add(NewAccount($"ok-loangrp-{graph.Tag}", kind: AccountKinds.MoneyLent, institution: Institutions.Self, loanGroup: "Friend loan"));
+            await validLoanDb.SaveChangesAsync();
+        }
 
         // categories
         await AssertInsertFailsAsync(db => db.Categories.Add(new CategoryEntity
@@ -689,10 +696,12 @@ public sealed class Stage1SchemaTests(LocalDbDatabaseFixture fixture)
         DateOnly? maturityDate = null,
         decimal? annualRatePercent = null,
         decimal? principalOrInstalment = null,
-        decimal? maturityAmount = null) => new()
+        decimal? maturityAmount = null,
+        string? loanGroup = null) => new()
         {
             Kind = kind,
             Name = name,
+            LoanGroup = loanGroup,
             Institution = institution,
             Currency = currency,
             OpeningDate = SampleDate,
