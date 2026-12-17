@@ -255,6 +255,9 @@ public sealed class LlmGatewayTests
         pages.Count.ShouldBe(1);
         pages[0].Lines.ShouldBe(["Hello World", "Row2"]);
         PdfVisualTextExtractor.FormatDocumentPromptText(pages).ShouldContain("=== PAGE 1 ===");
+
+        var columnSeparated = PdfVisualTextExtractor.ExtractPages(doc, columnSeparator: " | ");
+        columnSeparated[0].Lines.ShouldBe(["Hello | World", "Row2"]);
     }
 
     private static LlmStructuredRequest BuildRequest(

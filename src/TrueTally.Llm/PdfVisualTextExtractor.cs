@@ -10,7 +10,9 @@ public sealed record VisualPageText(int PageNumber, IReadOnlyList<string> Lines)
 /// </summary>
 public static class PdfVisualTextExtractor
 {
-    public static IReadOnlyList<VisualPageText> ExtractPages(WordDocument document)
+    public static IReadOnlyList<VisualPageText> ExtractPages(
+        WordDocument document,
+        string? columnSeparator = null)
     {
         ArgumentNullException.ThrowIfNull(document);
 
@@ -50,12 +52,35 @@ public static class PdfVisualTextExtractor
             var lines = new List<string>(groups.Count);
             foreach (var group in groups)
             {
-                var text = string.Join(
-                    " ",
-                    group.Words
-                        .OrderBy(static w => w.Box.X)
-                        .Select(static w => w.Box.Text.Trim())
-                        .Where(static t => t.Length > 0));
+                var ordered = group.Words
+                    .OrderBy(static w => w.Box.X)
+                    .Select(static w => (Word: w.Box, Text: w.Box.Text.Trim()))
+                    .Where(static item => item.Text.Length > 0)
+                    .ToList();
+                if (ordered.Count == 0)
+                {
+                    continue;
+                }
+
+                var sb = new StringBuilder();
+                for (var i = 0; i < ordered.Count; i++)
+                {
+                    if (i > 0)
+                    {
+                        var prev = ordered[i - 1].Word;
+                        var curr = ordered[i].Word;
+                        var gap = curr.X - (prev.X + prev.Width);
+                        var maxHeight = Math.Max(prev.Height, curr.Height);
+                        var separator = columnSeparator is not null && gap > Math.Max(10.0, maxHeight * 2.0)
+                            ? columnSeparator
+                            : " ";
+                        sb.Append(separator);
+                    }
+
+                    sb.Append(ordered[i].Text);
+                }
+
+                var text = sb.ToString();
                 if (!string.IsNullOrWhiteSpace(text))
                 {
                     lines.Add(text);

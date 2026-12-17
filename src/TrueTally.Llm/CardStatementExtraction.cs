@@ -9,7 +9,7 @@ namespace TrueTally.Llm;
 /// </summary>
 public static class CardStatementExtraction
 {
-    public const string PromptVersion = "card-v5";
+    public const string PromptVersion = "card-v6";
     public const string SchemaVersion = "2.1";
 
     private sealed record IssuerExtractionSpec(
@@ -29,10 +29,17 @@ public static class CardStatementExtraction
                 """
                 Issuer rules (Axis Bank Credit Card):
                 - Header summary line: `Previous Balance - Payments - Credits + Purchase + Cash Advance + Other Debit&Charges = Total Payment Due`.
-                - `openingBalance`: copy `Previous Balance` verbatim as a decimal string. Positive if marked `Dr` (owed), negative if marked `Cr` (overpaid credit balance), `0.00` if zero.
-                - `closingBalance`: copy `Total Payment Due` verbatim as a decimal string. Positive if marked `Dr` (owed), negative if marked `Cr` (credit balance), `0.00` if zero. Do NOT use `Minimum Payment Due` or `Credit Limit`.
-                - `summaryDebitParts`: copy the 3 printed summary debit numbers verbatim in order: `[ "<Purchase>", "<Cash Advance>", "<Other Debit&Charges>" ]` (do NOT add them in your head; application code sums the array).
-                - `summaryCreditParts`: copy the 2 printed summary credit numbers verbatim in order: `[ "<Payments>", "<Credits>" ]` (do NOT add them in your head; application code sums the array).
+                - The value row directly below that header has 7 distinct columns left-to-right (separated by `|` column markers; ignore any small-font footnote text to the right of `Total Payment Due`):
+                  1. `Previous Balance` (with `Dr`/`Cr`) -> `openingBalance` (positive if `Dr`, negative if `Cr`, `0.00` if zero).
+                  2. `Payments` (subtracted `-`) -> `summaryCreditParts[0]`
+                  3. `Credits` (subtracted `-`) -> `summaryCreditParts[1]`
+                  4. `Purchase` (added `+`) -> `summaryDebitParts[0]`
+                  5. `Cash Advance` (added `+`) -> `summaryDebitParts[1]`
+                  6. `Other Debit&Charges` (added `+`) -> `summaryDebitParts[2]`
+                  7. `Total Payment Due` (result `=`, with `Dr`/`Cr`) -> `closingBalance` (positive if `Dr`, negative if `Cr`, `0.00` if zero). Do NOT use `Minimum Payment Due` or `Credit Limit`.
+                - `summaryCreditParts`: copy columns 2 and 3 in order as plain decimals without commas: `[ "<Payments>", "<Credits>" ]`.
+                - `summaryDebitParts`: copy columns 4, 5, and 6 in order as plain decimals without commas: `[ "<Purchase>", "<Cash Advance>", "<Other Debit&Charges>" ]`.
+                - CRITICAL column-alignment check: NEVER copy column 3 (`Credits`) into `summaryDebitParts`, and NEVER shift columns left when `Cash Advance` and `Other Debit&Charges` are both `"0.00"`. Always read all 5 middle columns `[Payments, Credits, Purchase, Cash Advance, Other Debit&Charges]` between `Previous Balance` and `Total Payment Due` — the first 2 go ONLY to `summaryCreditParts` (matching `direction = "C"` rows), and the last 3 go ONLY to `summaryDebitParts` (matching `direction = "D"` rows).
                 - `periodStart` and `periodEnd`: parse `Statement Period` (`DD/MM/YYYY - DD/MM/YYYY`) into `YYYY-MM-DD`.
                 - `maskedAccountNumber`: extract the masked card number from `Credit Card Number` or `Card No:` (for example `623564******7161` or `824338******4511`).
                 - Table columns under `Account Summary`: `DATE`, `TRANSACTION DETAILS`, `MERCHANT CATEGORY`, `AMOUNT (Rs.)` (plus `CASHBACK EARNED` on Flipkart cards).
@@ -49,10 +56,10 @@ public static class CardStatementExtraction
                 """
                 Issuer rules (SBI Card):
                 - Top `ACCOUNT SUMMARY` row columns: `Previous Balance`, `Payments, Reversals & other Credits` (or `Payments, Credits & Adjustments` / `Payments & Credits`), `Purchases & Other Debits`, `Fee, Taxes & Interest Charges` (or `Fee, Tax & Interest Charges`), and `Total Outstanding` (alongside `*Total Amount Due` at top-left).
-                - `openingBalance`: copy `Previous Balance` verbatim as a decimal string (`Dr` positive, `Cr` negative, `0.00` if zero).
-                - `closingBalance`: ALWAYS copy `Total Outstanding` verbatim from the `ACCOUNT SUMMARY` table (`Dr` positive, `Cr` negative, `0.00` if zero). NEVER use `*Total Amount Due` (SBI Card rounds `*Total Amount Due` to the nearest rupee), `Minimum Amount Due`, `Reward Points`, or `Credit Limit`.
-                - `summaryDebitParts`: copy `[ "<Purchases & Other Debits>", "<Fee, Taxes & Interest Charges>" ]` verbatim (do NOT add them in your head).
-                - `summaryCreditParts`: copy `[ "<Payments, Reversals & other Credits>" ]` verbatim.
+                - `openingBalance`: copy `Previous Balance` digits and decimals without commas (`Dr` positive, `Cr` negative, `0.00` if zero).
+                - `closingBalance`: ALWAYS copy `Total Outstanding` digits and decimals without commas from the `ACCOUNT SUMMARY` table (`Dr` positive, `Cr` negative, `0.00` if zero). NEVER use `*Total Amount Due` (SBI Card rounds `*Total Amount Due` to the nearest rupee), `Minimum Amount Due`, `Reward Points`, or `Credit Limit`.
+                - `summaryDebitParts`: copy `[ "<Purchases & Other Debits>", "<Fee, Taxes & Interest Charges>" ]` without commas (do NOT add them in your head).
+                - `summaryCreditParts`: copy `[ "<Payments, Reversals & other Credits>" ]` without commas.
                 - `periodStart` and `periodEnd`: parse `for Statement Period: DD MMM YY to DD MMM YY` into `YYYY-MM-DD`.
                 - `maskedAccountNumber`: extract the masked `Credit Card Number` shown near top-left (even if only the last 2 digits are unmasked, e.g. `XXXX XXXX XXXX XX32`).
                 - Transaction rows have `Date` formatted like `25 Jul 26` -> convert to `YYYY-MM-DD`, `Transaction Details`, and `Amount` ending with a polarity letter.
@@ -72,10 +79,10 @@ public static class CardStatementExtraction
                 """
                 Issuer rules (ICICI Bank Credit Card):
                 - `STATEMENT SUMMARY` line shows `Total Amount due = Previous Balance + Purchases / Charges + Cash Advances - Payments / Credits` (note the currency symbol may render as `₹` or `Á` before numbers).
-                - `openingBalance`: copy `Previous Balance` verbatim as a decimal string (`Dr`/positive if owed, `Cr`/negative if overpaid, `0.00` if zero).
-                - `closingBalance`: copy `Total Amount due` verbatim as a decimal string (do NOT use `Minimum Amount due` or `Credit Limit`).
-                - `summaryDebitParts`: copy `[ "<Purchases / Charges>", "<Cash Advances>" ]` verbatim (do NOT add them in your head).
-                - `summaryCreditParts`: copy `[ "<Payments / Credits>" ]` verbatim.
+                - `openingBalance`: copy `Previous Balance` digits and decimals without commas (`Dr`/positive if owed, `Cr`/negative if overpaid, `0.00` if zero).
+                - `closingBalance`: copy `Total Amount due` digits and decimals without commas (do NOT use `Minimum Amount due` or `Credit Limit`).
+                - `summaryDebitParts`: copy `[ "<Purchases / Charges>", "<Cash Advances>" ]` without commas (do NOT add them in your head).
+                - `summaryCreditParts`: copy `[ "<Payments / Credits>" ]` without commas.
                 - `maskedAccountNumber`: extract the masked card number directly above the transactions table (for example `6500XXXXXXXX4727` or `1749XXXXXXXX9272`).
                 - Transaction table columns: `Date` (`DD/MM/YYYY`), `SerNo.` (11-digit reference -> put into `reference`), `Transaction Details` (join wrapped trailing country lines like `IN`), `Reward Points` (IGNORE — never treat reward points integers as currency amounts), `Intl. amount`, and `Amount (in ₹)`.
                 - Polarity: rows marked `CR` after the amount are credits (`direction = "C"`); unmarked rows are debits (`direction = "D"`).
@@ -105,7 +112,7 @@ public static class CardStatementExtraction
             throw new NotSupportedException($"Card extraction prompt is not configured for docType '{docType}'.");
         }
 
-        var visualPages = PdfVisualTextExtractor.ExtractPages(document);
+        var visualPages = PdfVisualTextExtractor.ExtractPages(document, columnSeparator: " | ");
         var documentText = PdfVisualTextExtractor.FormatDocumentPromptText(visualPages);
         var systemPrompt = BuildSystemPrompt(spec);
 
@@ -129,12 +136,12 @@ public static class CardStatementExtraction
 
         Common rules:
         - `accountType`: always `"CREDIT CARD"`.
-        - Do NOT perform mental arithmetic or add numbers together anywhere in the output. Copy every printed summary number verbatim into `openingBalance`, `closingBalance`, `summaryDebitParts`, and `summaryCreditParts` — local C# code computes the sums.
-        - All monetary strings (`openingBalance`, `closingBalance`, `summaryDebitParts[]`, `summaryCreditParts[]`, `taxHints[]`, `lines[].amount`): plain decimal strings with 2 decimal places (`"1234.56"`, no currency symbols, no commas, no `Dr`/`Cr` suffixes).
+        - Do NOT perform mental arithmetic or add numbers together anywhere in the output. Copy every printed summary number directly (exact digits and decimals, WITHOUT rounding and WITHOUT commas) into `openingBalance`, `closingBalance`, `summaryDebitParts`, and `summaryCreditParts` — local C# code computes the sums.
+        - All monetary strings (`openingBalance`, `closingBalance`, `summaryDebitParts[]`, `summaryCreditParts[]`, `taxHints[]`, `lines[].amount`): plain decimal strings with 2 decimal places (`"1234.56"`, never `"1,234.56"` — strip all thousands commas, currency symbols, and `Dr`/`Cr` suffixes).
         - Every `lines[].amount` must be strictly positive (`> 0.00`). Put debit/credit sign into `direction` (`"D"` for purchases/charges/fees/interest/GST/cash advance, `"C"` for payments/refunds/reversals/cashback credits).
         - `lines` must list every debit/credit transaction row from the card statement table in document order (skipping only rows explicitly excluded by the issuer rules below), with `postingDate` formatted `YYYY-MM-DD`, 1-based `page` matching `=== PAGE N ===`, and 1-based `rowOnPage` per page.
         - `taxHints`: array of excluded tax decimal strings as specified in issuer rules below, or `[]` if none apply.
-        - Copy `description` verbatim as printed (`Transaction Details` column only — do not append the `Amount` column value; join wrapped narration lines into a single line under 400 characters). Extract 12-digit UPI/ref or card transaction ref tokens into `reference` when clearly shown, otherwise `null`.
+        - Copy `description` verbatim as printed (`Transaction Details` column only — do not append the `Amount` column value and never include `|` column separator markers; join wrapped narration lines into a single line under 400 characters). Extract 12-digit UPI/ref or card transaction ref tokens into `reference` when clearly shown, otherwise `null`.
         - Never copy illustrative examples from Terms & Conditions, Minimum Amount Due calculation examples, or Late Payment Fee tables into `lines`.
 
         {{spec.SpecificGuidance}}

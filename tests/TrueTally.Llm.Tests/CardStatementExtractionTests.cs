@@ -18,7 +18,7 @@ public sealed class CardStatementExtractionTests
     [Fact]
     public void Sbi_card_prompt_instructs_Total_Outstanding_and_excludes_Total_Amount_Due()
     {
-        CardStatementExtraction.PromptVersion.ShouldBe("card-v5");
+        CardStatementExtraction.PromptVersion.ShouldBe("card-v6");
         CardStatementExtraction.SchemaVersion.ShouldBe("2.1");
 
         var wordDoc = WordDocumentJson.ReadFromFile(LocateFixturePath("cards", "sbi", "sbi-pulse-0826.words.json"));
@@ -326,6 +326,68 @@ public sealed class CardStatementExtractionTests
         var negDebitPart = ExtractedStatementVerifier.Verify(DocTypes.AxisCard, badSummaryParts.Replace("\"150.00\", \"0.00\"", "\"-150.00\", \"0.00\"", StringComparison.Ordinal));
         negDebitPart.Passed.ShouldBeFalse();
         negDebitPart.FailedCheck.ShouldBe("total_debits");
+    }
+
+    [Fact]
+    public void Axis_card_prompt_separates_summary_columns_and_verifier_accepts_thousands_commas()
+    {
+        var wordDoc = WordDocumentJson.ReadFromFile(LocateFixturePath("cards", "axis", "axis-flipkart-1126.words.json"));
+        var req = CardStatementExtraction.BuildCardRequest(DocTypes.AxisCard, documentId: null, wordDoc);
+
+        req.SystemPrompt.ShouldContain("NEVER copy column 3 (`Credits`) into `summaryDebitParts`");
+        req.SystemPrompt.ShouldContain("never `\"1,234.56\"`");
+        req.DocumentText.ShouldContain("15,086.30 Dr | 15,086.30 | 3,836.70 | 3,773.25 | 0.00 | 0.00 | 63.45 Cr");
+
+        // Reproduces scenario where Credits had a comma AND was mistakenly copied into summaryDebitParts.
+        // Math: 9,500.25 - 9,500.25 - 2,400.00 + 2,350.00 = -50.00 (50.00 Cr).
+        const string repeatedCreditInDebitParts = """
+            {
+              "accountType": "CREDIT CARD",
+              "maskedAccountNumber": "824338******4511",
+              "periodStart": "2026-10-12",
+              "periodEnd": "2026-11-10",
+              "openingBalance": "9,500.25",
+              "closingBalance": "-50.00",
+              "summaryDebitParts": ["2400.00", "2350.00", "0.00"],
+              "summaryCreditParts": ["9500.25", "2,400.00"],
+              "taxHints": [],
+              "lines": [
+                { "postingDate": "2026-10-05", "description": "CREDIT ONE", "amount": "400.00", "direction": "C", "reference": null, "page": 1, "rowOnPage": 1 },
+                { "postingDate": "2026-10-11", "description": "MERCHANT ONE", "amount": "350.00", "direction": "D", "reference": null, "page": 1, "rowOnPage": 2 },
+                { "postingDate": "2026-10-12", "description": "BBPS PAYMENT RECEIVED", "amount": "9,500.25", "direction": "C", "reference": "REF123456", "page": 1, "rowOnPage": 3 },
+                { "postingDate": "2026-10-14", "description": "MERCHANT TWO", "amount": "500.00", "direction": "D", "reference": null, "page": 1, "rowOnPage": 4 },
+                { "postingDate": "2026-11-05", "description": "REFUND ONE", "amount": "2,000.00", "direction": "C", "reference": null, "page": 1, "rowOnPage": 5 },
+                { "postingDate": "2026-11-05", "description": "MERCHANT THREE", "amount": "1,500.00", "direction": "D", "reference": null, "page": 1, "rowOnPage": 6 }
+              ]
+            }
+            """;
+
+        var wrongDebitParts = ExtractedStatementVerifier.Verify(DocTypes.AxisCard, repeatedCreditInDebitParts);
+        wrongDebitParts.Passed.ShouldBeFalse();
+        wrongDebitParts.FailedCheck.ShouldBe("total_debits");
+
+        // Corrected summaryDebitParts with thousands commas (Western and Indian grouping) passes and normalizes Money values.
+        var fixedWithCommas = repeatedCreditInDebitParts
+            .Replace("\"summaryDebitParts\": [\"2400.00\", \"2350.00\", \"0.00\"]", "\"summaryDebitParts\": [\"2,350.00\", \"0.00\", \"0.00\"]", StringComparison.Ordinal);
+        var ok = ExtractedStatementVerifier.Verify(DocTypes.AxisCard, fixedWithCommas);
+        ok.Passed.ShouldBeTrue(ok.FailedDetail);
+        ok.StagedStatement.ShouldNotBeNull();
+        ok.StagedStatement.Sections[0].MaskedLast4.ShouldBe("4511");
+        ok.StagedStatement.Sections[0].OpeningBalance.ShouldBe(Money.FromDecimal(9500.25m));
+        ok.StagedStatement.Sections[0].ClosingBalance.ShouldBe(Money.FromDecimal(-50.00m));
+        ok.StagedStatement.Sections[0].Lines.Count.ShouldBe(6);
+
+        // Indian grouping (1,09,500.25) is accepted, whereas malformed comma placement (2,40.00) is rejected.
+        var indianGrouping = fixedWithCommas
+            .Replace("\"openingBalance\": \"9,500.25\"", "\"openingBalance\": \"1,09,500.25\"", StringComparison.Ordinal)
+            .Replace("\"amount\": \"9,500.25\"", "\"amount\": \"1,09,500.25\"", StringComparison.Ordinal)
+            .Replace("\"9500.25\"", "\"1,09,500.25\"", StringComparison.Ordinal);
+        ExtractedStatementVerifier.Verify(DocTypes.AxisCard, indianGrouping).Passed.ShouldBeTrue();
+
+        var malformedComma = fixedWithCommas.Replace("\"2,400.00\"", "\"2,40.00\"", StringComparison.Ordinal);
+        var badComma = ExtractedStatementVerifier.Verify(DocTypes.AxisCard, malformedComma);
+        badComma.Passed.ShouldBeFalse();
+        badComma.FailedCheck.ShouldBe("total_credits");
     }
 
     [Fact]

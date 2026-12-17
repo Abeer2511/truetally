@@ -81,12 +81,12 @@ public static partial class ExtractedStatementVerifier
             return Fail("json_schema", "json_schema at document: missing statement fields");
         }
 
-        if (!Money.TryParse(payload.OpeningBalance, out var openingBalance))
+        if (!TryParseStatementMoney(payload.OpeningBalance, out var openingBalance))
         {
             return Fail("opening_balance", "opening_balance at document: invalid decimal amount");
         }
 
-        if (!Money.TryParse(payload.ClosingBalance, out var closingBalance))
+        if (!TryParseStatementMoney(payload.ClosingBalance, out var closingBalance))
         {
             return Fail("closing_balance", "closing_balance at document: invalid decimal amount");
         }
@@ -132,7 +132,7 @@ public static partial class ExtractedStatementVerifier
                 return Fail("line_date", $"line_date at {loc}");
             }
 
-            if (!Money.TryParse(row.Amount, out var amount) || !amount.IsPositive)
+            if (!TryParseStatementMoney(row.Amount, out var amount) || !amount.IsPositive)
             {
                 return Fail("line_amount", $"line_amount at {loc}");
             }
@@ -352,7 +352,7 @@ public static partial class ExtractedStatementVerifier
             var expected = Money.Zero;
             foreach (var rawPart in summaryParts)
             {
-                if (!Money.TryParse(rawPart, out var part) || part.IsNegative)
+                if (!TryParseStatementMoney(rawPart, out var part) || part.IsNegative)
                 {
                     expectedTotal = null;
                     failure = Fail(checkName, $"{checkName} at document: invalid decimal amount");
@@ -369,7 +369,7 @@ public static partial class ExtractedStatementVerifier
 
         if (!string.IsNullOrWhiteSpace(legacyTotal))
         {
-            if (!Money.TryParse(legacyTotal, out var expected))
+            if (!TryParseStatementMoney(legacyTotal, out var expected))
             {
                 expectedTotal = null;
                 failure = Fail(checkName, $"{checkName} at document: invalid decimal amount");
@@ -400,7 +400,7 @@ public static partial class ExtractedStatementVerifier
 
         foreach (var raw in rawHints)
         {
-            if (!Money.TryParse(raw, out var amount) || amount.IsNegative)
+            if (!TryParseStatementMoney(raw, out var amount) || amount.IsNegative)
             {
                 failure = Fail("tax_hints", "tax_hints at document: invalid decimal amount");
                 return false;
@@ -507,6 +507,34 @@ public static partial class ExtractedStatementVerifier
 
         return sums.Select(Money.FromDecimal).ToList();
     }
+
+    /// <summary>
+    /// Accepts plain two-decimal strings as well as Western/Indian thousands-grouped decimals
+    /// (e.g. "2,842.00" or "1,11,175.04") emitted by LLM extraction or manual review edits.
+    /// </summary>
+    private static bool TryParseStatementMoney(string? raw, out Money amount)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            amount = default;
+            return false;
+        }
+
+        var trimmed = raw.Trim();
+        if (!StatementMoneyRegex().IsMatch(trimmed))
+        {
+            amount = default;
+            return false;
+        }
+
+        var normalized = trimmed.Contains(',', StringComparison.Ordinal)
+            ? trimmed.Replace(",", string.Empty, StringComparison.Ordinal)
+            : trimmed;
+        return Money.TryParse(normalized, out amount);
+    }
+
+    [GeneratedRegex(@"^-?(?:\d{1,16}|\d{1,3}(?:,\d{2,3})*,\d{3})\.\d{2}$", RegexOptions.CultureInvariant)]
+    private static partial Regex StatementMoneyRegex();
 
     [GeneratedRegex(@"EXCL\s+TAX\s+(?<amt>[0-9][0-9,]*\.[0-9]{2})", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex ExclTaxAmountRegex();
