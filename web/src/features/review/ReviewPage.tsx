@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useSearchParams } from "react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertCircle, CheckCircle2, Eye, Plus, Trash2, X } from "lucide-react";
+import { AlertCircle, CheckCircle2, ChevronDown, ChevronRight, Eye, Plus, Trash2, X } from "lucide-react";
 import {
   bulkLabelLines,
   createCounterparty,
@@ -186,6 +186,7 @@ export function ReviewPage({ initialTab = "unknown" }: { initialTab?: ReviewTab 
   const [ruleSplitEnabled, setRuleSplitEnabled] = useState(false);
   const [ruleSplitMode, setRuleSplitMode] = useState<RuleSplitMode>("percent");
   const [ruleSplitRows, setRuleSplitRows] = useState<DraftRuleSplitRow[]>([]);
+  const [showRetiredRules, setShowRetiredRules] = useState(false);
   const [previewResult, setPreviewResult] = useState<RulePreview | null>(null);
 
   const [feedback, setFeedback] = useState<string | null>(null);
@@ -649,6 +650,22 @@ export function ReviewPage({ initialTab = "unknown" }: { initialTab?: ReviewTab 
     });
   }, [rules, ruleSortBy, ruleSortDir, cpMap]);
 
+  const activeRules = useMemo(
+    () => sortedRules.filter((r) => !r.retired),
+    [sortedRules],
+  );
+
+  const retiredRules = useMemo(
+    () => sortedRules.filter((r) => r.retired),
+    [sortedRules],
+  );
+
+  const activeCounterparties = useMemo(() => {
+    const activeCpIds = new Set(activeRules.map((r) => r.counterpartyId));
+    const retiredCpIds = new Set(retiredRules.map((r) => r.counterpartyId));
+    return counterparties.filter((cp) => !cp.archived && (activeCpIds.has(cp.id) || !retiredCpIds.has(cp.id)));
+  }, [counterparties, activeRules, retiredRules]);
+
   function toggleRuleSort(field: RuleSortField) {
     if (ruleSortBy === field) {
       setRuleSortDir((prev) => (prev === "asc" ? "desc" : "asc"));
@@ -1021,7 +1038,14 @@ export function ReviewPage({ initialTab = "unknown" }: { initialTab?: ReviewTab 
                     if (enabled && ruleSplitRows.length === 0) {
                       const hasLock = Boolean(ruleAmount.trim() && normalizeQueryMoney(ruleAmount.trim()));
                       setRuleSplitMode(hasLock ? "fixed" : "percent");
-                      const defaultCatId = categories.find((c) => !c.archived && c.kind === "expense")?.id ?? "";
+                      const selectedCpCat =
+                        cpMode === "new" && typeof newCpCategoryId === "number"
+                          ? newCpCategoryId
+                          : cpMode === "existing" && typeof existingCpId === "number"
+                            ? (cpMap.get(existingCpId)?.defaultCategoryId ?? "")
+                            : "";
+                      const defaultCatId =
+                        selectedCpCat || (categories.find((c) => !c.archived && c.kind === "expense")?.id ?? "");
                       setRuleSplitRows([
                         {
                           key: `rsplit-${Date.now()}-0`,
@@ -1175,30 +1199,38 @@ export function ReviewPage({ initialTab = "unknown" }: { initialTab?: ReviewTab 
                       </select>
                     )}
 
-                    <input
-                      type="text"
-                      inputMode="decimal"
-                      aria-label={
-                        ruleSplitMode === "fixed"
-                          ? `Rule split ${idx + 1} amount`
-                          : `Rule split ${idx + 1} percent`
-                      }
-                      placeholder={ruleSplitMode === "fixed" ? "₹ 0.00" : "% (e.g. 20.00)"}
-                      value={ruleSplitMode === "fixed" ? row.amount : row.percent}
-                      onChange={(e) => {
-                        const val = e.target.value;
-                        setRuleSplitRows((prev) =>
-                          prev.map((r) =>
-                            r.key === row.key
-                              ? ruleSplitMode === "fixed"
-                                ? { ...r, amount: val }
-                                : { ...r, percent: val }
-                              : r,
-                          ),
-                        );
-                      }}
-                      className="h-nav-row rounded-md border border-border bg-background px-2 text-xs tabular-nums text-foreground"
-                    />
+                    <div className="flex h-nav-row items-center rounded-md border border-border bg-background px-2">
+                      {ruleSplitMode === "fixed" ? (
+                        <span className="mr-1 text-xs text-muted-foreground">₹</span>
+                      ) : null}
+                      <input
+                        type="text"
+                        inputMode="decimal"
+                        aria-label={
+                          ruleSplitMode === "fixed"
+                            ? `Rule split ${idx + 1} amount`
+                            : `Rule split ${idx + 1} percent`
+                        }
+                        placeholder={ruleSplitMode === "fixed" ? "0.00" : "25.00"}
+                        value={ruleSplitMode === "fixed" ? row.amount : row.percent}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setRuleSplitRows((prev) =>
+                            prev.map((r) =>
+                              r.key === row.key
+                                ? ruleSplitMode === "fixed"
+                                  ? { ...r, amount: val }
+                                  : { ...r, percent: val }
+                                : r,
+                            ),
+                          );
+                        }}
+                        className="w-full bg-transparent text-xs tabular-nums text-foreground outline-none"
+                      />
+                      {ruleSplitMode === "percent" ? (
+                        <span className="ml-1 text-xs text-muted-foreground">%</span>
+                      ) : null}
+                    </div>
 
                     <div className="flex items-center justify-end gap-1">
                       {row.targetType === "category" ? (
@@ -1603,39 +1635,45 @@ export function ReviewPage({ initialTab = "unknown" }: { initialTab?: ReviewTab 
                   </tr>
                 </thead>
                 <tbody>
-                  {sortedRules.map((rule) => {
-                    const cp = cpMap.get(rule.counterpartyId);
-                    return (
-                      <tr key={rule.id} className="border-b border-border last:border-b-0">
-                        <td className="py-2.5 pr-3 tabular-nums">{rule.priority}</td>
-                        <td className="py-2.5 pr-3 font-medium text-foreground">
-                          {cp?.displayName ?? `#${rule.counterpartyId}`}
-                        </td>
-                        <td className="py-2.5 pr-3 text-xs text-secondary-foreground">
-                          {rule.matchField}: <code>{rule.pattern}</code>
-                        </td>
-                        <td className="py-2.5 pr-3 text-right text-xs text-foreground tabular-nums">
-                          <div className="flex flex-col items-end gap-0.5">
-                            <span>{rule.amount ? formatInr(rule.amount) : "Any"}</span>
-                            {rule.splits && rule.splits.length > 0 ? (
-                              <StatusBadge
-                                tone="info"
-                                label={`${rule.splits.length} split (${rule.splitMode === "fixed" ? "₹" : "%"})`}
-                              />
-                            ) : null}
-                          </div>
-                        </td>
-                        <td className="py-2.5 pr-3 text-xs text-muted-foreground">
-                          {rule.effectiveFrom ? formatDateOnly(rule.effectiveFrom) : "All past"}
-                        </td>
-                        <td className="py-2.5 pr-3">
-                          <StatusBadge
-                            tone={rule.retired ? "neutral" : "ok"}
-                            label={rule.retired ? "Retired" : rule.isSystem ? "System" : "Active"}
-                          />
-                        </td>
-                        <td className="py-2.5 text-right">
-                          {!rule.retired ? (
+                  {activeRules.length === 0 ? (
+                    <tr>
+                      <td colSpan={7} className="py-4 text-center text-xs text-muted-foreground">
+                        No active rules.
+                      </td>
+                    </tr>
+                  ) : (
+                    activeRules.map((rule) => {
+                      const cp = cpMap.get(rule.counterpartyId);
+                      return (
+                        <tr key={rule.id} className="border-b border-border last:border-b-0">
+                          <td className="py-2.5 pr-3 tabular-nums">{rule.priority}</td>
+                          <td className="py-2.5 pr-3 font-medium text-foreground">
+                            {cp?.displayName ?? `#${rule.counterpartyId}`}
+                          </td>
+                          <td className="py-2.5 pr-3 text-xs text-secondary-foreground">
+                            {rule.matchField}: <code>{rule.pattern}</code>
+                          </td>
+                          <td className="py-2.5 pr-3 text-right text-xs text-foreground tabular-nums">
+                            <div className="flex flex-col items-end gap-0.5">
+                              <span>{rule.amount ? formatInr(rule.amount) : "Any"}</span>
+                              {rule.splits && rule.splits.length > 0 ? (
+                                <StatusBadge
+                                  tone="info"
+                                  label={`${rule.splits.length} split (${rule.splitMode === "fixed" ? "₹" : "%"})`}
+                                />
+                              ) : null}
+                            </div>
+                          </td>
+                          <td className="py-2.5 pr-3 text-xs text-muted-foreground">
+                            {rule.effectiveFrom ? formatDateOnly(rule.effectiveFrom) : "All past"}
+                          </td>
+                          <td className="py-2.5 pr-3">
+                            <StatusBadge
+                              tone="ok"
+                              label={rule.isSystem ? "System" : "Active"}
+                            />
+                          </td>
+                          <td className="py-2.5 text-right">
                             <Button
                               type="button"
                               size="sm"
@@ -1646,20 +1684,85 @@ export function ReviewPage({ initialTab = "unknown" }: { initialTab?: ReviewTab 
                               <Trash2 className="size-icon-sm" aria-hidden="true" />
                               Retire
                             </Button>
-                          ) : null}
-                        </td>
-                      </tr>
-                    );
-                  })}
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
                 </tbody>
               </table>
             </div>
           </div>
 
+          {retiredRules.length > 0 ? (
+            <div className="rounded-xl border border-border bg-card p-5">
+              <button
+                type="button"
+                aria-expanded={showRetiredRules}
+                onClick={() => setShowRetiredRules((prev) => !prev)}
+                className="flex w-full items-center justify-between text-left"
+              >
+                <span className="inline-flex items-center gap-2 text-sm font-medium text-foreground">
+                  {showRetiredRules ? (
+                    <ChevronDown className="size-icon-sm text-muted-foreground" aria-hidden="true" />
+                  ) : (
+                    <ChevronRight className="size-icon-sm text-muted-foreground" aria-hidden="true" />
+                  )}
+                  Retired rules ({retiredRules.length})
+                </span>
+                <span className="text-xs text-muted-foreground">
+                  {showRetiredRules ? "Hide" : "Show"}
+                </span>
+              </button>
+
+              {showRetiredRules ? (
+                <div className="mt-4 overflow-x-auto">
+                  <table className="w-full border-collapse text-left text-sm">
+                    <thead>
+                      <tr className="border-b border-border text-xs text-muted-foreground">
+                        <th className="py-2 pr-3 font-medium">Priority</th>
+                        <th className="py-2 pr-3 font-medium">Counterparty</th>
+                        <th className="py-2 pr-3 font-medium">Match</th>
+                        <th className="py-2 pr-3 text-right font-medium">Amount</th>
+                        <th className="py-2 pr-3 font-medium">Effective</th>
+                        <th className="py-2 font-medium">Status</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {retiredRules.map((rule) => {
+                        const cp = cpMap.get(rule.counterpartyId);
+                        return (
+                          <tr key={rule.id} className="border-b border-border last:border-b-0">
+                            <td className="py-2.5 pr-3 tabular-nums text-muted-foreground">{rule.priority}</td>
+                            <td className="py-2.5 pr-3 font-medium text-secondary-foreground">
+                              {cp?.displayName ?? `#${rule.counterpartyId}`}
+                            </td>
+                            <td className="py-2.5 pr-3 text-xs text-muted-foreground">
+                              {rule.matchField}: <code>{rule.pattern}</code>
+                            </td>
+                            <td className="py-2.5 pr-3 text-right text-xs text-muted-foreground tabular-nums">
+                              {rule.amount ? formatInr(rule.amount) : "Any"}
+                            </td>
+                            <td className="py-2.5 pr-3 text-xs text-muted-foreground">
+                              {rule.effectiveFrom ? formatDateOnly(rule.effectiveFrom) : "All past"}
+                            </td>
+                            <td className="py-2.5">
+                              <StatusBadge tone="neutral" label="Retired" />
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+
           <div className="rounded-xl border border-border bg-card p-5">
-            <h2 className="text-base font-medium text-foreground">Counterparties ({counterparties.length})</h2>
+            <h2 className="text-base font-medium text-foreground">Counterparties ({activeCounterparties.length})</h2>
             <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-              {counterparties.map((cp) => (
+              {activeCounterparties.map((cp) => (
                 <div
                   key={cp.id}
                   className="flex items-center justify-between rounded-lg border border-border bg-background px-4 py-3 text-sm"
@@ -1670,10 +1773,7 @@ export function ReviewPage({ initialTab = "unknown" }: { initialTab?: ReviewTab 
                       {cp.kind} · {cp.defaultEntryKind ?? "auto"}
                     </div>
                   </div>
-                  <StatusBadge
-                    tone={cp.archived ? "neutral" : "ok"}
-                    label={cp.archived ? "Archived" : "Active"}
-                  />
+                  <StatusBadge tone="ok" label="Active" />
                 </div>
               ))}
             </div>

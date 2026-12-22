@@ -630,4 +630,101 @@ describe("ReviewPage", () => {
       expect(lastLineUrl).toContain("labelState=unlabelled");
     });
   });
+
+  it("moves retired rules into a collapsed Retired rules section and hides retired-only counterparties", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = typeof input === "string" ? input : input instanceof Request ? input.url : String(input);
+
+        if (url.includes("/api/review/unknown-payees")) return jsonResponse([]);
+        if (url.includes("/api/categories")) return jsonResponse([]);
+        if (url.includes("/api/accounts")) return jsonResponse([]);
+        if (url.includes("/api/counterparties")) {
+          return jsonResponse([
+            {
+              id: 1,
+              displayName: "Active Merchant",
+              kind: "merchant",
+              ownAccountId: null,
+              defaultCategoryId: null,
+              defaultBucket: null,
+              defaultEntryKind: "spend",
+              archived: false,
+            },
+            {
+              id: 2,
+              displayName: "Retired Duplicate",
+              kind: "merchant",
+              ownAccountId: null,
+              defaultCategoryId: null,
+              defaultBucket: null,
+              defaultEntryKind: "spend",
+              archived: false,
+            },
+          ]);
+        }
+        if (url.includes("/api/counterparty-rules")) {
+          return jsonResponse([
+            {
+              id: 10,
+              counterpartyId: 1,
+              matchField: "descriptor_contains",
+              pattern: "ACTIVE",
+              accountId: null,
+              direction: "D",
+              amount: "100.00",
+              priority: 100,
+              effectiveFrom: null,
+              retired: false,
+              isSystem: false,
+              splitMode: null,
+              splits: [],
+            },
+            {
+              id: 11,
+              counterpartyId: 2,
+              matchField: "descriptor_contains",
+              pattern: "OLD",
+              accountId: null,
+              direction: "D",
+              amount: "200.00",
+              priority: 100,
+              effectiveFrom: null,
+              retired: true,
+              isSystem: false,
+              splitMode: null,
+              splits: [],
+            },
+          ]);
+        }
+        throw new Error(`Unexpected URL: ${url}`);
+      }),
+    );
+
+    render(
+      <QueryClientProvider client={createAppQueryClient()}>
+        <MemoryRouter initialEntries={["/review?tab=rules"]}>
+          <LedgerFilterProvider>
+            <ReviewPage />
+          </LedgerFilterProvider>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    expect((await screen.findAllByText("Active Merchant")).length).toBe(2);
+    // Counterparties shows only the active one (no retired-only duplicate).
+    expect(screen.getByText("Counterparties (1)")).toBeInTheDocument();
+    expect(screen.queryByText("Retired Duplicate")).not.toBeInTheDocument();
+
+    // Retired rules section is collapsed by default.
+    const toggle = screen.getByRole("button", { name: /Retired rules \(1\)/i });
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByText("OLD")).not.toBeInTheDocument();
+
+    // Expanding shows the retired rule.
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    expect(await screen.findByText("OLD")).toBeInTheDocument();
+  });
 });
