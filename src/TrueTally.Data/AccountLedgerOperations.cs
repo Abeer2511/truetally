@@ -112,4 +112,40 @@ public static class AccountLedgerOperations
                 .ConfigureAwait(false);
         }
     }
+
+    public static async Task<int> DeleteAllManualEntriesForResetAsync(
+        TrueTallyDbContext db,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(db);
+
+        await db.Entries
+            .Where(static e => e.ReversesEntryId != null)
+            .ExecuteUpdateAsync(
+                static setters => setters.SetProperty(static e => e.ReversesEntryId, static _ => (long?)null),
+                cancellationToken)
+            .ConfigureAwait(false);
+
+        await db.Database
+            .ExecuteSqlRawAsync(
+                "EXEC sys.sp_set_session_context @key = N'tt.reset_manual_entries', @value = 1;",
+                cancellationToken)
+            .ConfigureAwait(false);
+
+        try
+        {
+            return await db.Entries
+                .Where(static e => e.Origin == EntryOrigins.Manual)
+                .ExecuteDeleteAsync(cancellationToken)
+                .ConfigureAwait(false);
+        }
+        finally
+        {
+            await db.Database
+                .ExecuteSqlRawAsync(
+                    "EXEC sys.sp_set_session_context @key = N'tt.reset_manual_entries', @value = NULL;",
+                    CancellationToken.None)
+                .ConfigureAwait(false);
+        }
+    }
 }

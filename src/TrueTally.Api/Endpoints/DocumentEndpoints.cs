@@ -140,6 +140,8 @@ public sealed record ResetImportsResultDto(
     [property: JsonPropertyName("documentsDeleted")] int DocumentsDeleted,
     [property: JsonPropertyName("linesDeleted")] int LinesDeleted,
     [property: JsonPropertyName("entriesDeleted")] int EntriesDeleted,
+    [property: JsonPropertyName("manualEntriesDeleted")] int ManualEntriesDeleted,
+    [property: JsonPropertyName("accountsOpeningReset")] int AccountsOpeningReset,
     [property: JsonPropertyName("labelsDeleted")] int LabelsDeleted,
     [property: JsonPropertyName("transferLinksDeleted")] int TransferLinksDeleted,
     [property: JsonPropertyName("monthClosesDeleted")] int MonthClosesDeleted,

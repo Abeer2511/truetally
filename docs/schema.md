@@ -224,10 +224,10 @@ Ledger events (D-051).
 | posted | bit not null default 0 | see trigger |
 | posted_at | datetimeoffset(3) null | |
 
-**Triggers** (created in S1-05 and extended in `AllowUnusedAccountOpeningCleanup`):
+**Triggers** (created in S1-05 and extended in `AllowUnusedAccountOpeningCleanup` and `AllowManualEntriesResetCleanup`):
 1. `trg_entries_post` (AFTER INSERT, UPDATE): reject `INSERT` with `posted = 1`; for any row whose `posted` changes 0 → 1, `THROW` unless its postings number at least 2 and `SUM(amount) = 0`. Also `THROW` if `posted` changes 1 → 0.
-2. `trg_postings_lock` (AFTER INSERT, UPDATE, DELETE on `postings`): `THROW` if the parent entry has `posted = 1`, unless the session context key `tt.replace_derived` equals the derived entry id being replaced (D-055) or `trg_entries_delete` is atomically cleaning up an `opening_balance` entry for an unused account matching `tt.cleanup_account_opening`.
-3. `trg_entries_delete` (INSTEAD OF DELETE): allow only `origin = 'derived'` rows matching `tt.replace_derived`, OR `origin = 'manual' AND kind = 'opening_balance'` rows belonging solely to an account matching `tt.cleanup_account_opening` that has zero `statement_lines`, zero `statement_periods`, and zero non-`opening_balance` postings; delete postings first.
+2. `trg_postings_lock` (AFTER INSERT, UPDATE, DELETE on `postings`): `THROW` if the parent entry has `posted = 1`, unless the session context key `tt.replace_derived` equals the derived entry id being replaced (D-055), `trg_entries_delete` is atomically cleaning up an `opening_balance` entry for an unused account matching `tt.cleanup_account_opening`, or `trg_entries_delete` is atomically wiping `origin = 'manual'` entries during a full reset when `tt.reset_manual_entries = 1` and `statement_lines`, `statement_periods`, and `origin = 'derived'` entries are all empty.
+3. `trg_entries_delete` (INSTEAD OF DELETE): allow only `origin = 'derived'` rows matching `tt.replace_derived`, `origin = 'manual' AND kind = 'opening_balance'` rows belonging solely to an account matching `tt.cleanup_account_opening` that has zero `statement_lines`, zero `statement_periods`, and zero non-`opening_balance` postings, OR `origin = 'manual'` rows when `tt.reset_manual_entries = 1` and `statement_lines`, `statement_periods`, and `origin = 'derived'` entries are all empty; delete postings first.
 
 ### `postings`
 

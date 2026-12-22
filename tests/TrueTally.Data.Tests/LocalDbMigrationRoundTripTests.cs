@@ -38,6 +38,7 @@ public sealed class LocalDbMigrationRoundTripTests(LocalDbDatabaseFixture fixtur
         applied.ShouldContain(m => m.EndsWith("_CardImportAndDepositUx", StringComparison.Ordinal));
         applied.ShouldContain(m => m.EndsWith("_AllowUnusedAccountOpeningCleanup", StringComparison.Ordinal));
         applied.ShouldContain(m => m.EndsWith("_AddAccountLoanGroup", StringComparison.Ordinal));
+        applied.ShouldContain(m => m.EndsWith("_AllowManualEntriesResetCleanup", StringComparison.Ordinal));
         pending.ShouldBeEmpty();
     }
 
@@ -66,6 +67,7 @@ public sealed class LocalDbMigrationRoundTripTests(LocalDbDatabaseFixture fixtur
             var cardImportAndDepositUx = allMigrations.Single(m => m.EndsWith("_CardImportAndDepositUx", StringComparison.Ordinal));
             var allowUnusedAccountCleanup = allMigrations.Single(m => m.EndsWith("_AllowUnusedAccountOpeningCleanup", StringComparison.Ordinal));
             var addAccountLoanGroup = allMigrations.Single(m => m.EndsWith("_AddAccountLoanGroup", StringComparison.Ordinal));
+            var allowManualEntriesResetCleanup = allMigrations.Single(m => m.EndsWith("_AllowManualEntriesResetCleanup", StringComparison.Ordinal));
 
             await migrator.MigrateAsync(initialEmpty);
             (await db.Database.GetAppliedMigrationsAsync()).ShouldBe([initialEmpty]);
@@ -114,11 +116,14 @@ public sealed class LocalDbMigrationRoundTripTests(LocalDbDatabaseFixture fixtur
             await migrator.MigrateAsync(addAccountLoanGroup);
             (await db.Database.GetAppliedMigrationsAsync()).ShouldBe([initialEmpty, stage1, triggers, simplify, backupMirror, staging, stage3, refineCred, ruleAmount, roundingAdjustments, stage4, accountMaturityDate, cardImportAndDepositUx, allowUnusedAccountCleanup, addAccountLoanGroup]);
 
+            await migrator.MigrateAsync(allowManualEntriesResetCleanup);
+            (await db.Database.GetAppliedMigrationsAsync()).ShouldBe([initialEmpty, stage1, triggers, simplify, backupMirror, staging, stage3, refineCred, ruleAmount, roundingAdjustments, stage4, accountMaturityDate, cardImportAndDepositUx, allowUnusedAccountCleanup, addAccountLoanGroup, allowManualEntriesResetCleanup]);
+
             await migrator.MigrateAsync("0");
             (await db.Database.GetAppliedMigrationsAsync()).ShouldBeEmpty();
 
             await migrator.MigrateAsync();
-            (await db.Database.GetAppliedMigrationsAsync()).ShouldBe([initialEmpty, stage1, triggers, simplify, backupMirror, staging, stage3, refineCred, ruleAmount, roundingAdjustments, stage4, accountMaturityDate, cardImportAndDepositUx, allowUnusedAccountCleanup, addAccountLoanGroup]);
+            (await db.Database.GetAppliedMigrationsAsync()).ShouldBe([initialEmpty, stage1, triggers, simplify, backupMirror, staging, stage3, refineCred, ruleAmount, roundingAdjustments, stage4, accountMaturityDate, cardImportAndDepositUx, allowUnusedAccountCleanup, addAccountLoanGroup, allowManualEntriesResetCleanup]);
         }
         finally
         {
@@ -435,6 +440,7 @@ public sealed class LocalDbMigrationRoundTripTests(LocalDbDatabaseFixture fixtur
             var allMigrations = db.Database.GetMigrations().ToList();
             var allowUnusedAccountCleanup = allMigrations.Single(m => m.EndsWith("_AllowUnusedAccountOpeningCleanup", StringComparison.Ordinal));
             var addAccountLoanGroup = allMigrations.Single(m => m.EndsWith("_AddAccountLoanGroup", StringComparison.Ordinal));
+            var allowManualEntriesResetCleanup = allMigrations.Single(m => m.EndsWith("_AllowManualEntriesResetCleanup", StringComparison.Ordinal));
 
             await migrator.MigrateAsync(allowUnusedAccountCleanup);
             await db.Database.ExecuteSqlRawAsync("""

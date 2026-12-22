@@ -1089,7 +1089,7 @@ paths:
     post:
       tags: [documents]
       operationId: resetImports
-      description: Wipes all uploaded documents, imported lines, derived entries, reviews, transfer links, month closes, import sessions, and document jobs after passphrase confirmation and a pre-reset backup. Accounts, categories, counterparties, and rules stay intact.
+      description: Wipes all uploaded documents, imported lines, derived and manual ledger entries (including opening balance entries), reviews, transfer links, month closes, import sessions, and document jobs, and resets every account's opening balance to 0.00 after passphrase confirmation and a pre-reset backup. Accounts, categories, counterparties, and rules stay intact.
       requestBody:
         required: true
         content:
@@ -1919,12 +1919,14 @@ components:
           type: boolean
     ResetImportsResult:
       type: object
-      required: [backupRunId, documentsDeleted, linesDeleted, entriesDeleted, labelsDeleted, transferLinksDeleted, monthClosesDeleted, importSessionsDeleted, jobsDeleted]
+      required: [backupRunId, documentsDeleted, linesDeleted, entriesDeleted, manualEntriesDeleted, accountsOpeningReset, labelsDeleted, transferLinksDeleted, monthClosesDeleted, importSessionsDeleted, jobsDeleted]
       properties:
         backupRunId: { type: integer }
         documentsDeleted: { type: integer }
         linesDeleted: { type: integer }
         entriesDeleted: { type: integer }
+        manualEntriesDeleted: { type: integer }
+        accountsOpeningReset: { type: integer }
         labelsDeleted: { type: integer }
         transferLinksDeleted: { type: integer }
         monthClosesDeleted: { type: integer }

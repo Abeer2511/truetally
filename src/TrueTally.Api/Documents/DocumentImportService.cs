@@ -1576,7 +1576,20 @@ public sealed partial class DocumentImportService(
             .ExecuteDeleteAsync(cancellationToken)
             .ConfigureAwait(false);
 
+        var manualEntriesDeleted = await AccountLedgerOperations
+            .DeleteAllManualEntriesForResetAsync(db, cancellationToken)
+            .ConfigureAwait(false);
+
         var now = timeProvider.GetUtcNow();
+        var accountsOpeningReset = await db.Accounts
+            .Where(static a => a.OpeningBalance != 0m)
+            .ExecuteUpdateAsync(
+                setters => setters
+                    .SetProperty(static a => a.OpeningBalance, static _ => 0m)
+                    .SetProperty(static a => a.UpdatedAt, _ => now),
+                cancellationToken)
+            .ConfigureAwait(false);
+
         db.AuditLog.Add(new AuditLogEntity
         {
             At = now,
@@ -1591,6 +1604,8 @@ public sealed partial class DocumentImportService(
                 documentsDeleted,
                 linesDeleted,
                 entriesDeleted = derivedEntries.Count,
+                manualEntriesDeleted,
+                accountsOpeningReset,
                 labelsDeleted,
                 transferLinksDeleted,
                 monthClosesDeleted,
@@ -1604,18 +1619,22 @@ public sealed partial class DocumentImportService(
         await tx.CommitAsync(cancellationToken).ConfigureAwait(false);
 
         logger.Warning(
-            "Event {EventCode} backup {BackupRunId} documents {Documents} lines {Lines} entries {Entries}",
+            "Event {EventCode} backup {BackupRunId} documents {Documents} lines {Lines} entries {Entries} manualEntries {ManualEntries} accountsOpeningReset {AccountsOpeningReset}",
             LogEvents.ImportsReset,
             backup.BackupRunId,
             documentsDeleted,
             linesDeleted,
-            derivedEntries.Count);
+            derivedEntries.Count,
+            manualEntriesDeleted,
+            accountsOpeningReset);
 
         return new ResetImportsResultDto(
             BackupRunId: backup.BackupRunId,
             DocumentsDeleted: documentsDeleted,
             LinesDeleted: linesDeleted,
             EntriesDeleted: derivedEntries.Count,
+            ManualEntriesDeleted: manualEntriesDeleted,
+            AccountsOpeningReset: accountsOpeningReset,
             LabelsDeleted: labelsDeleted,
             TransferLinksDeleted: transferLinksDeleted,
             MonthClosesDeleted: monthClosesDeleted,

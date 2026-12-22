@@ -824,7 +824,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Wipes all uploaded documents, imported lines, derived entries, reviews, transfer links, month closes, import sessions, and document jobs after passphrase confirmation and a pre-reset backup. Accounts, categories, counterparties, and rules stay intact. */
+        /** @description Wipes all uploaded documents, imported lines, derived and manual ledger entries (including opening balance entries), reviews, transfer links, month closes, import sessions, and document jobs, and resets every account's opening balance to 0.00 after passphrase confirmation and a pre-reset backup. Accounts, categories, counterparties, and rules stay intact. */
         post: operations["resetImports"];
         delete?: never;
         options?: never;
@@ -1398,6 +1398,8 @@ export interface components {
             documentsDeleted: number;
             linesDeleted: number;
             entriesDeleted: number;
+            manualEntriesDeleted: number;
+            accountsOpeningReset: number;
             labelsDeleted: number;
             transferLinksDeleted: number;
             monthClosesDeleted: number;

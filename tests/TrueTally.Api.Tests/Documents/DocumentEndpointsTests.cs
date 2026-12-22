@@ -873,10 +873,17 @@ public sealed class DocumentEndpointsTests
         }
 
         int accountsBeforeReset;
+        int manualEntriesBeforeReset;
+        int nonZeroOpeningAccountsBeforeReset;
         await using (var dbBefore = await dbFactory.CreateDbContextAsync())
         {
             accountsBeforeReset = await dbBefore.Accounts.CountAsync();
+            manualEntriesBeforeReset = await dbBefore.Entries.CountAsync(e => e.Origin == EntryOrigins.Manual);
+            nonZeroOpeningAccountsBeforeReset = await dbBefore.Accounts.CountAsync(a => a.OpeningBalance != 0m);
         }
+
+        manualEntriesBeforeReset.ShouldBeGreaterThanOrEqualTo(3);
+        nonZeroOpeningAccountsBeforeReset.ShouldBeGreaterThanOrEqualTo(2);
 
         using var resetResp = await harness.Client.PostAsJsonAsync(
             "/api/imports/reset",
@@ -888,6 +895,8 @@ public sealed class DocumentEndpointsTests
         result.DocumentsDeleted.ShouldBe(4);
         result.LinesDeleted.ShouldBe(3);
         result.EntriesDeleted.ShouldBe(3);
+        result.ManualEntriesDeleted.ShouldBe(manualEntriesBeforeReset);
+        result.AccountsOpeningReset.ShouldBe(nonZeroOpeningAccountsBeforeReset);
         result.LabelsDeleted.ShouldBe(3);
         result.TransferLinksDeleted.ShouldBe(1);
         result.MonthClosesDeleted.ShouldBe(1);
@@ -904,10 +913,12 @@ public sealed class DocumentEndpointsTests
         var acc1After = await harness.Client.GetFromJsonAsync<AccountDto>($"/api/accounts/{account1Id}");
         var acc2After = await harness.Client.GetFromJsonAsync<AccountDto>($"/api/accounts/{account2Id}");
         acc1After.ShouldNotBeNull();
-        acc1After.Balance.ShouldBe("9950.00");
+        acc1After.OpeningBalance.ShouldBe("0.00");
+        acc1After.Balance.ShouldBe("0.00");
         acc1After.CoveredTo.ShouldBeNull();
         acc2After.ShouldNotBeNull();
-        acc2After.Balance.ShouldBe("5000.00");
+        acc2After.OpeningBalance.ShouldBe("0.00");
+        acc2After.Balance.ShouldBe("0.00");
         acc2After.CoveredTo.ShouldBeNull();
 
         await using (var db = await dbFactory.CreateDbContextAsync())
@@ -926,17 +937,16 @@ public sealed class DocumentEndpointsTests
             (await db.CoverageExemptions.CountAsync()).ShouldBe(0);
             (await db.ImportSessions.CountAsync()).ShouldBe(0);
             (await db.Jobs.CountAsync(j => j.Kind != JobKinds.Backup)).ShouldBe(0);
-            (await db.Entries.CountAsync(e => e.Origin == EntryOrigins.Derived)).ShouldBe(0);
+            (await db.Entries.CountAsync()).ShouldBe(0);
+            (await db.Postings.CountAsync()).ShouldBe(0);
 
             (await db.Accounts.CountAsync()).ShouldBe(accountsBeforeReset);
+            (await db.Accounts.CountAsync(a => a.OpeningBalance != 0m)).ShouldBe(0);
             (await db.Accounts.CountAsync(a => a.Id == account1Id || a.Id == account2Id)).ShouldBe(2);
             (await db.Categories.CountAsync(c => c.Id == expenseCategoryId)).ShouldBe(1);
             (await db.Counterparties.CountAsync(cp => cp.Id == counterpartyId)).ShouldBe(1);
             (await db.CounterpartyRules.CountAsync(r => r.CounterpartyId == counterpartyId)).ShouldBe(1);
-            (await db.Entries.CountAsync(e => e.Origin == EntryOrigins.Manual)).ShouldBeGreaterThanOrEqualTo(3);
-
-            var keptManual = await db.Entries.SingleAsync(e => e.Id == manualReversalEntryId);
-            keptManual.ReversesEntryId.ShouldBeNull();
+            (await db.Entries.AnyAsync(e => e.Id == manualReversalEntryId)).ShouldBeFalse();
 
             var preResetBackup = await db.BackupRuns.SingleAsync(b => b.Id == result.BackupRunId);
             preResetBackup.Reason.ShouldBe(BackupReasons.PreImport);

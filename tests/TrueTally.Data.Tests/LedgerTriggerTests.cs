@@ -594,6 +594,211 @@ public sealed class LedgerTriggerTests(LocalDbDatabaseFixture fixture)
         }
     }
 
+    [Fact]
+    public async Task Manual_entries_reset_cleanup_works_only_when_statements_and_derived_entries_are_empty()
+    {
+        var isolatedFixture = new LocalDbDatabaseFixture();
+        try
+        {
+            await isolatedFixture.InitializeAsync();
+            int accountId;
+            int docId;
+            long statementLineId;
+            long derivedEntryId;
+            long manualEntryId;
+            long manualReversalId;
+            long openingEntryId;
+
+            await using (var db = isolatedFixture.CreateDbContext())
+            {
+                var account = new AccountEntity
+                {
+                    Kind = AccountKinds.Savings,
+                    Name = "Trig-Reset-Manual",
+                    Institution = Institutions.Sbi,
+                    Currency = "INR",
+                    OpeningDate = SampleDate,
+                    OpeningBalance = 2000m,
+                    IsSpendingAccount = true,
+                };
+                db.Accounts.Add(account);
+                await db.SaveChangesAsync();
+                accountId = account.Id;
+
+                await AccountLedgerOperations.PostOpeningBalanceEntryAsync(
+                    db,
+                    account,
+                    Money.Parse("2000.00"),
+                    "Opening balance",
+                    SampleNow,
+                    CancellationToken.None);
+
+                openingEntryId = await db.Entries
+                    .Where(e => e.Kind == EntryKinds.OpeningBalance && e.Origin == EntryOrigins.Manual)
+                    .Select(static e => e.Id)
+                    .SingleAsync();
+
+                var manual = NewUnpostedManualEntry("Manual spend");
+                db.Entries.Add(manual);
+                await db.SaveChangesAsync();
+                manualEntryId = manual.Id;
+
+                db.Postings.AddRange(
+                    new PostingEntity { EntryId = manualEntryId, AccountId = accountId, Amount = -100m },
+                    new PostingEntity { EntryId = manualEntryId, CategoryId = 11, Amount = 100m });
+                await db.SaveChangesAsync();
+
+                manual.Posted = true;
+                manual.PostedAt = SampleNow;
+                await db.SaveChangesAsync();
+
+                var reversal = NewUnpostedManualEntry("Manual reversal");
+                reversal.ReversesEntryId = manualEntryId;
+                db.Entries.Add(reversal);
+                await db.SaveChangesAsync();
+                manualReversalId = reversal.Id;
+
+                db.Postings.AddRange(
+                    new PostingEntity { EntryId = manualReversalId, AccountId = accountId, Amount = 100m },
+                    new PostingEntity { EntryId = manualReversalId, CategoryId = 11, Amount = -100m });
+                await db.SaveChangesAsync();
+
+                reversal.Posted = true;
+                reversal.PostedAt = SampleNow;
+                await db.SaveChangesAsync();
+
+                var doc = new SourceDocumentEntity
+                {
+                    Sha256 = new byte[32],
+                    DocType = DocTypes.SbiStatement,
+                    AccountId = accountId,
+                    OriginalFilename = "reset-trigger.pdf",
+                    SizeBytes = 100,
+                    PageCount = 1,
+                    Status = DocumentStatuses.Committed,
+                    ReceivedAt = SampleNow,
+                    CommittedAt = SampleNow,
+                };
+                db.SourceDocuments.Add(doc);
+                await db.SaveChangesAsync();
+                docId = doc.Id;
+
+                var line = new StatementLineEntity
+                {
+                    AccountId = accountId,
+                    LineKey = "r".PadRight(64, '0'),
+                    PostingDate = SampleDate,
+                    Amount = 50m,
+                    Direction = LineDirections.Debit,
+                    Currency = "INR",
+                    Occurrence = 1,
+                    Description = "Sample line",
+                    Channel = Channels.Upi,
+                    ParserName = "test",
+                    ParserVersion = "1.0",
+                    FirstDocumentId = docId,
+                };
+                db.StatementLines.Add(line);
+                await db.SaveChangesAsync();
+                statementLineId = line.Id;
+
+                var derived = new EntryEntity
+                {
+                    EntryDate = SampleDate,
+                    Kind = EntryKinds.Unclassified,
+                    Origin = EntryOrigins.Derived,
+                    Description = "Derived line",
+                    StatementLineId = statementLineId,
+                    Posted = false,
+                };
+                db.Entries.Add(derived);
+                await db.SaveChangesAsync();
+                derivedEntryId = derived.Id;
+
+                db.Postings.AddRange(
+                    new PostingEntity { EntryId = derivedEntryId, AccountId = accountId, Amount = -50m },
+                    new PostingEntity { EntryId = derivedEntryId, CategoryId = 11, Amount = 50m });
+                await db.SaveChangesAsync();
+
+                derived.Posted = true;
+                derived.PostedAt = SampleNow;
+                await db.SaveChangesAsync();
+            }
+
+            // Direct deletion of posted manual postings fails even when reset session context is set.
+            await using (var db = isolatedFixture.CreateDbContext())
+            await using (var tx = await db.Database.BeginTransactionAsync())
+            {
+                await db.Database.ExecuteSqlRawAsync(
+                    "EXEC sys.sp_set_session_context @key = N'tt.reset_manual_entries', @value = 1;");
+                var posting = await db.Postings.FirstAsync(p => p.EntryId == manualEntryId);
+                db.Postings.Remove(posting);
+                await Should.ThrowAsync<DbUpdateException>(() => db.SaveChangesAsync());
+                await tx.RollbackAsync();
+            }
+
+            // Deleting manual entries fails when statement lines / derived entries still exist, even with reset context.
+            await using (var db = isolatedFixture.CreateDbContext())
+            await using (var tx = await db.Database.BeginTransactionAsync())
+            {
+                await Should.ThrowAsync<SqlException>(() =>
+                    AccountLedgerOperations.DeleteAllManualEntriesForResetAsync(db, CancellationToken.None));
+                await tx.RollbackAsync();
+            }
+
+            // Delete derived entry and statement line, then delete manual entries without context (must fail).
+            await using (var db = isolatedFixture.CreateDbContext())
+            await using (var tx = await db.Database.BeginTransactionAsync())
+            {
+                var derived = await db.Entries.SingleAsync(e => e.Id == derivedEntryId);
+                await db.Database.ExecuteSqlInterpolatedAsync(
+                    $"EXEC sys.sp_set_session_context @key = N'tt.replace_derived', @value = {derivedEntryId};");
+                try
+                {
+                    db.Entries.Remove(derived);
+                    await db.SaveChangesAsync();
+                }
+                finally
+                {
+                    await db.Database.ExecuteSqlRawAsync(
+                        "EXEC sys.sp_set_session_context @key = N'tt.replace_derived', @value = NULL;");
+                }
+
+                await db.StatementLines.ExecuteDeleteAsync();
+                await tx.CommitAsync();
+            }
+
+            await using (var db = isolatedFixture.CreateDbContext())
+            {
+                var manual = await db.Entries.SingleAsync(e => e.Id == manualEntryId);
+                db.Entries.Remove(manual);
+                await Should.ThrowAsync<DbUpdateException>(() => db.SaveChangesAsync());
+            }
+
+            // With statement tables and derived entries empty, DeleteAllManualEntriesForResetAsync clears all manual entries.
+            await using (var db = isolatedFixture.CreateDbContext())
+            await using (var tx = await db.Database.BeginTransactionAsync())
+            {
+                var deletedCount = await AccountLedgerOperations.DeleteAllManualEntriesForResetAsync(
+                    db,
+                    CancellationToken.None);
+                deletedCount.ShouldBe(3);
+                await tx.CommitAsync();
+            }
+
+            await using (var db = isolatedFixture.CreateDbContext())
+            {
+                (await db.Entries.CountAsync()).ShouldBe(0);
+                (await db.Postings.CountAsync()).ShouldBe(0);
+                (await db.Entries.AnyAsync(e => e.Id == openingEntryId || e.Id == manualEntryId || e.Id == manualReversalId)).ShouldBeFalse();
+            }
+        }
+        finally
+        {
+            await isolatedFixture.DisposeAsync();
+        }
+    }
+
     private static EntryEntity NewUnpostedManualEntry(string description) => new()
     {
         EntryDate = SampleDate,

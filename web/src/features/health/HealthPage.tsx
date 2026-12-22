@@ -784,12 +784,13 @@ export function HealthPage() {
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="max-w-page">
             <h2 id="reset-imports-heading" className="text-base font-medium text-foreground">
-              Reset imports
+              Reset imports &amp; ledger
             </h2>
             <p className="mt-1 text-sm text-secondary-foreground">
               Clears every uploaded statement (including undone and rejected files), imported statement lines,
-              generated entries, reviews, transfer pairings, month closes, and import jobs. Your accounts,
-              opening balances, categories, counterparties, and rules stay intact.
+              generated and manual ledger entries (including opening balance entries), reviews, transfer
+              pairings, month closes, and import jobs, and resets every account opening balance to ₹0.00. Your
+              accounts, categories, counterparties, and rules stay intact.
             </p>
           </div>
 
@@ -803,7 +804,7 @@ export function HealthPage() {
               }}
             >
               <RotateCcw className="size-icon-sm" strokeWidth={1.5} aria-hidden="true" />
-              Reset imports...
+              Reset imports &amp; ledger...
             </Button>
           ) : null}
         </div>
@@ -816,7 +817,9 @@ export function HealthPage() {
             <StatusBadge tone="ok" label="Reset complete" />
             <span>
               Removed {resetSummary.documentsDeleted} document(s), {resetSummary.linesDeleted} line(s),{" "}
-              {resetSummary.labelsDeleted} review(s), and {resetSummary.entriesDeleted} derived entry(ies).
+              {resetSummary.labelsDeleted} review(s), {resetSummary.entriesDeleted} derived entry(ies), and{" "}
+              {resetSummary.manualEntriesDeleted} manual entry(ies); reset {resetSummary.accountsOpeningReset}{" "}
+              account opening balance(s) to ₹0.00.
               {resetSummary.backupRunId ? ` Saved backup #${resetSummary.backupRunId} first.` : ""}
             </span>
           </div>
@@ -835,11 +838,12 @@ export function HealthPage() {
                 aria-hidden="true"
               />
               <div>
-                <p className="text-sm font-medium text-destructive">Complete import data wipe</p>
+                <p className="text-sm font-medium text-destructive">Complete ledger &amp; import wipe</p>
                 <p className="mt-1 text-sm text-foreground">
-                  This permanently deletes all uploaded files, imported statement lines, reviews, transfer
-                  links, month closes, and import history so no trace remains in the app. A pre-reset
-                  encrypted backup is created automatically before wiping.
+                  This permanently deletes all uploaded files, imported statement lines, manual ledger entries
+                  (including opening balance entries), reviews, transfer links, month closes, and import history,
+                  and resets every account opening balance to ₹0.00. A pre-reset encrypted backup is created
+                  automatically before wiping.
                 </p>
               </div>
             </div>
@@ -857,7 +861,10 @@ export function HealthPage() {
                 disabled={resetImportsMutation.isPending}
                 className="mt-1 size-4 accent-destructive"
               />
-              <span>I understand this permanently wipes all imported statements and reviews.</span>
+              <span>
+                I understand this permanently wipes all imported statements, manual ledger entries, and reviews,
+                and sets every account opening balance to ₹0.00.
+              </span>
             </label>
 
             <div className="flex max-w-unlock flex-col gap-2">
@@ -896,7 +903,7 @@ export function HealthPage() {
                 variant="destructive"
                 disabled={!resetConfirmWipe || resetPassphrase.length === 0 || resetImportsMutation.isPending}
               >
-                {resetImportsMutation.isPending ? "Resetting imports..." : "Confirm & reset imports"}
+                {resetImportsMutation.isPending ? "Resetting..." : "Confirm & reset"}
               </Button>
               <Button
                 type="button"

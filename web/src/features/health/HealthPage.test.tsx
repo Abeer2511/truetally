@@ -375,6 +375,8 @@ describe("HealthPage", () => {
             documentsDeleted: 11,
             linesDeleted: 140,
             entriesDeleted: 95,
+            manualEntriesDeleted: 18,
+            accountsOpeningReset: 4,
             labelsDeleted: 80,
             transferLinksDeleted: 4,
             monthClosesDeleted: 3,
@@ -395,16 +397,16 @@ describe("HealthPage", () => {
       </QueryClientProvider>,
     );
 
-    const openResetButton = await screen.findByRole("button", { name: /Reset imports/i });
+    const openResetButton = await screen.findByRole("button", { name: /Reset imports & ledger/i });
     fireEvent.click(openResetButton);
 
-    expect(screen.getByText("Complete import data wipe")).toBeInTheDocument();
+    expect(screen.getByText("Complete ledger & import wipe")).toBeInTheDocument();
 
     const confirmCheckbox = screen.getByRole("checkbox", {
-      name: /I understand this permanently wipes all imported statements and reviews/i,
+      name: /I understand this permanently wipes all imported statements, manual ledger entries, and reviews, and sets every account opening balance to ₹0\.00\./i,
     });
     const passphraseInput = screen.getByLabelText("Unlock passphrase") as HTMLInputElement;
-    const submitButton = screen.getByRole("button", { name: "Confirm & reset imports" });
+    const submitButton = screen.getByRole("button", { name: "Confirm & reset" });
 
     expect(submitButton).toBeDisabled();
 
@@ -424,7 +426,7 @@ describe("HealthPage", () => {
     expect(await screen.findByText("Reset complete")).toBeInTheDocument();
     expect(
       screen.getByText(
-        "Removed 11 document(s), 140 line(s), 80 review(s), and 95 derived entry(ies). Saved backup #55 first.",
+        "Removed 11 document(s), 140 line(s), 80 review(s), 95 derived entry(ies), and 18 manual entry(ies); reset 4 account opening balance(s) to ₹0.00. Saved backup #55 first.",
       ),
     ).toBeInTheDocument();
     expect(resetRequests).toEqual([
