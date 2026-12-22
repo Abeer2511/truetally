@@ -27,6 +27,7 @@ import {
 import { LineFilterBar } from "@/features/lines/LineFilterBar";
 import { LinesPage } from "@/features/lines/LinesPage";
 import { LineSourceInfo } from "@/features/lines/LineSourceInfo";
+import { SplitCalculatorBar } from "@/features/lines/SplitCalculatorBar";
 import { ImportPreviewDialog, type ImportPreviewSource } from "@/features/import/ImportPreviewDialog";
 import { TransfersPanel } from "@/features/transfers/TransfersPanel";
 import { filterAccountOptions } from "@/lib/accountPickers";
@@ -40,6 +41,17 @@ import { StatusBadge } from "@/ui/status-badge";
 
 type ReviewTab = "unknown" | "transfers" | "decide_later" | "rules" | "lines";
 type RuleSortField = "priority" | "counterparty" | "match" | "amount" | "effective" | "status";
+type RuleSplitMode = "fixed" | "percent";
+
+interface DraftRuleSplitRow {
+  key: string;
+  targetType: "category" | "account";
+  categoryId: number | "";
+  accountId: number | "";
+  amount: string;
+  percent: string;
+  bucket: "" | "need" | "want" | "none";
+}
 
 const STANDALONE_RULE_KEY = "__standalone__";
 
@@ -171,6 +183,9 @@ export function ReviewPage({ initialTab = "unknown" }: { initialTab?: ReviewTab 
   const [ruleAppliesAll, setRuleAppliesAll] = useState(true);
   const [ruleAppliesDate, setRuleAppliesDate] = useState("");
   const [showAllRuleAccounts, setShowAllRuleAccounts] = useState(false);
+  const [ruleSplitEnabled, setRuleSplitEnabled] = useState(false);
+  const [ruleSplitMode, setRuleSplitMode] = useState<RuleSplitMode>("percent");
+  const [ruleSplitRows, setRuleSplitRows] = useState<DraftRuleSplitRow[]>([]);
   const [previewResult, setPreviewResult] = useState<RulePreview | null>(null);
 
   const [feedback, setFeedback] = useState<string | null>(null);
@@ -326,6 +341,9 @@ export function ReviewPage({ initialTab = "unknown" }: { initialTab?: ReviewTab 
     setRulePriority("100");
     setRuleAppliesAll(true);
     setRuleAppliesDate("");
+    setRuleSplitEnabled(false);
+    setRuleSplitMode("percent");
+    setRuleSplitRows([]);
   }
 
   function openRuleBuilderForGroup(group: UnknownPayeeGroup) {
@@ -361,6 +379,9 @@ export function ReviewPage({ initialTab = "unknown" }: { initialTab?: ReviewTab 
     setRulePriority("100");
     setRuleAppliesAll(true);
     setRuleAppliesDate(group.sample[0]?.postingDate ?? "");
+    setRuleSplitEnabled(false);
+    setRuleSplitMode("percent");
+    setRuleSplitRows([]);
   }
 
   const previewMutation = useMutation({
@@ -457,6 +478,74 @@ export function ReviewPage({ initialTab = "unknown" }: { initialTab?: ReviewTab 
         throw new Error("Exact amount must be a positive decimal amount (e.g. 499.00).");
       }
 
+      let splitModePayload: RuleSplitMode | null = null;
+      let splitsPayload: NonNullable<CounterpartyRuleInput["splits"]> = [];
+      if (ruleSplitEnabled) {
+        if (ruleSplitRows.length === 0) {
+          throw new Error("Add at least one split line or turn off Split lines.");
+        }
+
+        // Enforce owner rule: no exact amount lock -> percentage splits ONLY.
+        if (!normalizedAmount && ruleSplitMode === "fixed") {
+          throw new Error("A rule without an exact amount lock can only use percentage splits (%).");
+        }
+
+        splitModePayload = ruleSplitMode;
+        let pctTotalHundredths = 0n;
+        let fixedTotalPaise = 0n;
+
+        splitsPayload = ruleSplitRows.map((row, idx) => {
+          const isCat = row.targetType === "category";
+          if (isCat && typeof row.categoryId !== "number") {
+            throw new Error(`Select a category for split line ${idx + 1}.`);
+          }
+          if (!isCat && typeof row.accountId !== "number") {
+            throw new Error(`Select a target account for split line ${idx + 1}.`);
+          }
+
+          if (ruleSplitMode === "fixed") {
+            const amt = normalizeQueryMoney(row.amount.trim());
+            if (!amt || parsePaise(amt) <= 0n) {
+              throw new Error(`Enter a positive ₹ amount for split line ${idx + 1}.`);
+            }
+            fixedTotalPaise += parsePaise(amt);
+            return {
+              categoryId: isCat ? (row.categoryId as number) : null,
+              accountId: !isCat ? (row.accountId as number) : null,
+              amount: amt,
+              percent: null,
+              bucket: isCat && row.bucket ? row.bucket : null,
+            };
+          }
+
+          const pctClean = row.percent.trim().replace(/%$/, "").trim();
+          if (!/^\d{1,3}(?:\.\d{1,2})?$/.test(pctClean)) {
+            throw new Error(`Enter a valid percentage (0.01–100.00) for split line ${idx + 1}.`);
+          }
+          const [whole, frac = ""] = pctClean.split(".");
+          const scaled = BigInt(whole) * 100n + BigInt(frac.padEnd(2, "0"));
+          if (scaled <= 0n || scaled > 10_000n) {
+            throw new Error(`Percentage for split line ${idx + 1} must be between 0.01 and 100.00.`);
+          }
+          pctTotalHundredths += scaled;
+          return {
+            categoryId: isCat ? (row.categoryId as number) : null,
+            accountId: !isCat ? (row.accountId as number) : null,
+            amount: null,
+            percent: `${BigInt(whole).toString()}.${frac.padEnd(2, "0")}`,
+            bucket: isCat && row.bucket ? row.bucket : null,
+          };
+        });
+
+        if (ruleSplitMode === "fixed" && normalizedAmount && fixedTotalPaise !== parsePaise(normalizedAmount)) {
+          throw new Error(`Fixed split amounts must add up to ₹${normalizedAmount}.`);
+        }
+
+        if (ruleSplitMode === "percent" && pctTotalHundredths !== 10_000n) {
+          throw new Error("Percentage splits must add up to 100.00%.");
+        }
+      }
+
       return createCounterpartyRule({
         counterpartyId: targetCpId,
         matchField: ruleMatchField,
@@ -466,6 +555,8 @@ export function ReviewPage({ initialTab = "unknown" }: { initialTab?: ReviewTab 
         amount: normalizedAmount ?? null,
         priority,
         appliesFrom: ruleAppliesAll ? null : ruleAppliesDate,
+        splitMode: splitModePayload,
+        splits: splitsPayload,
       });
     },
     onMutate: () => {
@@ -868,7 +959,14 @@ export function ReviewPage({ initialTab = "unknown" }: { initialTab?: ReviewTab 
                 inputMode="decimal"
                 placeholder="Any amount"
                 value={ruleAmount}
-                onChange={(e) => setRuleAmount(e.target.value)}
+                onChange={(e) => {
+                  const next = e.target.value;
+                  setRuleAmount(next);
+                  // Without an amount lock, force percentage mode when split lines are enabled.
+                  if (!next.trim() && ruleSplitMode === "fixed") {
+                    setRuleSplitMode("percent");
+                  }
+                }}
                 className="mt-1 h-nav-row w-full rounded-md border border-border bg-card px-3 text-sm text-foreground tabular-nums"
               />
             </div>
@@ -908,6 +1006,260 @@ export function ReviewPage({ initialTab = "unknown" }: { initialTab?: ReviewTab 
                 ) : null}
               </div>
             </div>
+          </div>
+
+          {/* Optional automatic split lines */}
+          <div className="mt-2 flex flex-col gap-3 rounded-md border border-border bg-card p-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <label className="flex cursor-pointer items-center gap-2 text-xs font-medium text-foreground">
+                <input
+                  type="checkbox"
+                  checked={ruleSplitEnabled}
+                  onChange={(e) => {
+                    const enabled = e.target.checked;
+                    setRuleSplitEnabled(enabled);
+                    if (enabled && ruleSplitRows.length === 0) {
+                      const hasLock = Boolean(ruleAmount.trim() && normalizeQueryMoney(ruleAmount.trim()));
+                      setRuleSplitMode(hasLock ? "fixed" : "percent");
+                      const defaultCatId = categories.find((c) => !c.archived && c.kind === "expense")?.id ?? "";
+                      setRuleSplitRows([
+                        {
+                          key: `rsplit-${Date.now()}-0`,
+                          targetType: "category",
+                          categoryId: defaultCatId,
+                          accountId: "",
+                          amount: "",
+                          percent: "50.00",
+                          bucket: "",
+                        },
+                        {
+                          key: `rsplit-${Date.now()}-1`,
+                          targetType: "account",
+                          categoryId: "",
+                          accountId: "",
+                          amount: "",
+                          percent: "50.00",
+                          bucket: "",
+                        },
+                      ]);
+                    }
+                  }}
+                />
+                Split matching lines across multiple categories / loan accounts
+              </label>
+
+              {ruleSplitEnabled ? (
+                <div className="flex items-center gap-2 text-xs">
+                  <label className="flex items-center gap-1">
+                    <input
+                      type="radio"
+                      name="rule-split-mode"
+                      checked={ruleSplitMode === "percent"}
+                      onChange={() => setRuleSplitMode("percent")}
+                    />
+                    By percentage (%)
+                  </label>
+                  <label
+                    className={
+                      !ruleAmount.trim()
+                        ? "flex cursor-not-allowed items-center gap-1 text-muted-foreground"
+                        : "flex items-center gap-1"
+                    }
+                  >
+                    <input
+                      type="radio"
+                      name="rule-split-mode"
+                      checked={ruleSplitMode === "fixed"}
+                      disabled={!ruleAmount.trim()}
+                      onChange={() => setRuleSplitMode("fixed")}
+                    />
+                    Exact amounts (₹)
+                  </label>
+                </div>
+              ) : null}
+            </div>
+
+            {ruleSplitEnabled && !ruleAmount.trim() ? (
+              <p className="text-xs text-muted-foreground">
+                No exact amount lock is set, so this rule can only use <strong>percentage (%)</strong> splits. Enter an
+                exact amount above to unlock fixed ₹ splits.
+              </p>
+            ) : null}
+
+            {ruleSplitEnabled ? (
+              <div className="flex flex-col gap-2">
+                <SplitCalculatorBar
+                  mode={ruleSplitMode}
+                  totalPaise={
+                    ruleAmount.trim() && normalizeQueryMoney(ruleAmount.trim())
+                      ? parsePaise(normalizeQueryMoney(ruleAmount.trim())!)
+                      : 0n
+                  }
+                  rowCount={ruleSplitRows.length}
+                  onApplyValues={(values) => {
+                    setRuleSplitRows((prev) =>
+                      prev.map((row, idx) =>
+                        ruleSplitMode === "fixed"
+                          ? { ...row, amount: values[idx] ?? row.amount }
+                          : { ...row, percent: values[idx] ?? row.percent },
+                      ),
+                    );
+                  }}
+                />
+
+                {ruleSplitRows.map((row, idx) => (
+                  <div key={row.key} className="grid grid-cols-1 gap-2 sm:grid-cols-5">
+                    <select
+                      aria-label={`Rule split ${idx + 1} target type`}
+                      value={row.targetType}
+                      onChange={(e) => {
+                        const nextType = e.target.value as "category" | "account";
+                        setRuleSplitRows((prev) =>
+                          prev.map((r) =>
+                            r.key === row.key
+                              ? {
+                                  ...r,
+                                  targetType: nextType,
+                                  categoryId:
+                                    nextType === "category"
+                                      ? (categories.find((c) => !c.archived)?.id ?? "")
+                                      : "",
+                                  accountId: "",
+                                  bucket: "",
+                                }
+                              : r,
+                          ),
+                        );
+                      }}
+                      className="h-nav-row rounded-md border border-border bg-background px-2 text-xs text-foreground"
+                    >
+                      <option value="category">Category</option>
+                      <option value="account">Account / Loan party</option>
+                    </select>
+
+                    {row.targetType === "category" ? (
+                      <select
+                        aria-label={`Rule split ${idx + 1} category`}
+                        value={row.categoryId}
+                        onChange={(e) => {
+                          const catId = e.target.value ? Number(e.target.value) : "";
+                          setRuleSplitRows((prev) =>
+                            prev.map((r) => (r.key === row.key ? { ...r, categoryId: catId } : r)),
+                          );
+                        }}
+                        className="h-nav-row rounded-md border border-border bg-background px-2 text-xs text-foreground sm:col-span-2"
+                      >
+                        <option value="">Select category</option>
+                        {categories
+                          .filter((c) => !c.archived && c.kind !== "equity" && c.kind !== "suspense")
+                          .map((c) => (
+                            <option key={c.id} value={c.id}>
+                              {c.name} ({c.kind})
+                            </option>
+                          ))}
+                      </select>
+                    ) : (
+                      <select
+                        aria-label={`Rule split ${idx + 1} account`}
+                        value={row.accountId}
+                        onChange={(e) => {
+                          const accId = e.target.value ? Number(e.target.value) : "";
+                          setRuleSplitRows((prev) =>
+                            prev.map((r) => (r.key === row.key ? { ...r, accountId: accId } : r)),
+                          );
+                        }}
+                        className="h-nav-row rounded-md border border-border bg-background px-2 text-xs text-foreground sm:col-span-2"
+                      >
+                        <option value="">Select account</option>
+                        <GroupedAccountOptions accounts={accounts.filter((a) => !a.archived && a.kind !== "clearing")} />
+                      </select>
+                    )}
+
+                    <input
+                      type="text"
+                      inputMode="decimal"
+                      aria-label={
+                        ruleSplitMode === "fixed"
+                          ? `Rule split ${idx + 1} amount`
+                          : `Rule split ${idx + 1} percent`
+                      }
+                      placeholder={ruleSplitMode === "fixed" ? "₹ 0.00" : "% (e.g. 20.00)"}
+                      value={ruleSplitMode === "fixed" ? row.amount : row.percent}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setRuleSplitRows((prev) =>
+                          prev.map((r) =>
+                            r.key === row.key
+                              ? ruleSplitMode === "fixed"
+                                ? { ...r, amount: val }
+                                : { ...r, percent: val }
+                              : r,
+                          ),
+                        );
+                      }}
+                      className="h-nav-row rounded-md border border-border bg-background px-2 text-xs tabular-nums text-foreground"
+                    />
+
+                    <div className="flex items-center justify-end gap-1">
+                      {row.targetType === "category" ? (
+                        <select
+                          aria-label={`Rule split ${idx + 1} bucket`}
+                          value={row.bucket}
+                          onChange={(e) => {
+                            const val = e.target.value as "" | "need" | "want" | "none";
+                            setRuleSplitRows((prev) =>
+                              prev.map((r) => (r.key === row.key ? { ...r, bucket: val } : r)),
+                            );
+                          }}
+                          className="h-nav-row flex-1 rounded-md border border-border bg-background px-1 text-xs text-foreground"
+                        >
+                          <option value="">Default</option>
+                          <option value="need">Need</option>
+                          <option value="want">Want</option>
+                          <option value="none">None</option>
+                        </select>
+                      ) : null}
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        aria-label={`Remove rule split ${idx + 1}`}
+                        onClick={() =>
+                          setRuleSplitRows((prev) => prev.filter((r) => r.key !== row.key))
+                        }
+                      >
+                        <Trash2 className="size-icon-sm" aria-hidden="true" />
+                      </Button>
+                    </div>
+                  </div>
+                ))}
+
+                <div className="flex items-center justify-between">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() =>
+                      setRuleSplitRows((prev) => [
+                        ...prev,
+                        {
+                          key: `rsplit-${Date.now()}-${prev.length}`,
+                          targetType: "account",
+                          categoryId: "",
+                          accountId: "",
+                          amount: "",
+                          percent: "",
+                          bucket: "",
+                        },
+                      ])
+                    }
+                  >
+                    <Plus className="size-icon-sm" aria-hidden="true" />
+                    Add split line
+                  </Button>
+                </div>
+              </div>
+            ) : null}
           </div>
         </section>
 
@@ -1263,7 +1615,15 @@ export function ReviewPage({ initialTab = "unknown" }: { initialTab?: ReviewTab 
                           {rule.matchField}: <code>{rule.pattern}</code>
                         </td>
                         <td className="py-2.5 pr-3 text-right text-xs text-foreground tabular-nums">
-                          {rule.amount ? formatInr(rule.amount) : "Any"}
+                          <div className="flex flex-col items-end gap-0.5">
+                            <span>{rule.amount ? formatInr(rule.amount) : "Any"}</span>
+                            {rule.splits && rule.splits.length > 0 ? (
+                              <StatusBadge
+                                tone="info"
+                                label={`${rule.splits.length} split (${rule.splitMode === "fixed" ? "₹" : "%"})`}
+                              />
+                            ) : null}
+                          </div>
                         </td>
                         <td className="py-2.5 pr-3 text-xs text-muted-foreground">
                           {rule.effectiveFrom ? formatDateOnly(rule.effectiveFrom) : "All past"}

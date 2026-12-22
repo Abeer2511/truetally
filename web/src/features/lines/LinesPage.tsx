@@ -23,6 +23,7 @@ import {
 } from "@/app/LedgerFilterContext";
 import { LineFilterBar } from "./LineFilterBar";
 import { LineSourceInfo } from "./LineSourceInfo";
+import { SplitCalculatorBar } from "./SplitCalculatorBar";
 import { ImportPreviewDialog, type ImportPreviewSource } from "@/features/import/ImportPreviewDialog";
 import { TransferPairingTray } from "@/features/transfers/TransferPairingTray";
 import { filterAccountOptions } from "@/lib/accountPickers";
@@ -1149,6 +1150,20 @@ export function LinesPage({
               </Button>
               </div>
             </div>
+
+            <SplitCalculatorBar
+              mode="fixed"
+              totalPaise={parsePaise(editingLine.amount)}
+              rowCount={splitRows.length}
+              onApplyValues={(values) => {
+                setSplitRows((prev) =>
+                  prev.map((row, idx) => ({
+                    ...row,
+                    amount: values[idx] ?? row.amount,
+                  })),
+                );
+              }}
+            />
 
             {splitRows.map((row, idx) => (
               <div key={row.key} className="grid grid-cols-1 gap-2 sm:grid-cols-5">

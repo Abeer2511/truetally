@@ -504,3 +504,14 @@ public static class SipFrequencies
         Weekly, Monthly, Quarterly,
     ];
 }
+
+public static class RuleSplitModes
+{
+    public const string Fixed = "fixed";
+    public const string Percent = "percent";
+
+    public static readonly IReadOnlyList<string> All =
+    [
+        Fixed, Percent,
+    ];
+}

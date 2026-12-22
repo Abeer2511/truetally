@@ -19,6 +19,7 @@ public sealed class TrueTallyDbContext(DbContextOptions<TrueTallyDbContext> opti
     public DbSet<PostingEntity> Postings => Set<PostingEntity>();
     public DbSet<CounterpartyEntity> Counterparties => Set<CounterpartyEntity>();
     public DbSet<CounterpartyRuleEntity> CounterpartyRules => Set<CounterpartyRuleEntity>();
+    public DbSet<CounterpartyRuleSplitEntity> CounterpartyRuleSplits => Set<CounterpartyRuleSplitEntity>();
     public DbSet<LabelEntity> Labels => Set<LabelEntity>();
     public DbSet<LabelSplitEntity> LabelSplits => Set<LabelSplitEntity>();
     public DbSet<TransferLinkEntity> TransferLinks => Set<TransferLinkEntity>();

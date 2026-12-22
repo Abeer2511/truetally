@@ -2238,9 +2238,20 @@ components:
     RuleMatchField:
       type: string
       enum: [vpa_prefix, vpa_exact, name_prefix, name_contains, descriptor_contains, reference_exact, channel]
+    RuleSplitMode:
+      type: string
+      enum: [fixed, percent]
+    CounterpartyRuleSplit:
+      type: object
+      properties:
+        categoryId: { type: [integer, 'null'] }
+        accountId: { type: [integer, 'null'] }
+        amount: { $ref: '#/components/schemas/NullableMoney' }
+        percent: { type: [string, 'null'], pattern: '^\d{1,3}(?:\.\d{1,2})?$' }
+        bucket: { $ref: '#/components/schemas/NullableBucket' }
     CounterpartyRule:
       type: object
-      required: [id, counterpartyId, matchField, pattern, accountId, direction, amount, priority, effectiveFrom, retired, isSystem]
+      required: [id, counterpartyId, matchField, pattern, accountId, direction, amount, priority, effectiveFrom, retired, isSystem, splitMode, splits]
       properties:
         id: { type: integer }
         counterpartyId: { type: integer }
@@ -2253,6 +2264,10 @@ components:
         effectiveFrom: { type: [string, 'null'], format: date }
         retired: { type: boolean }
         isSystem: { type: boolean }
+        splitMode: { type: [string, 'null'], enum: [fixed, percent, null] }
+        splits:
+          type: array
+          items: { $ref: '#/components/schemas/CounterpartyRuleSplit' }
     CounterpartyRuleInput:
       type: object
       required: [counterpartyId, matchField, pattern, appliesFrom]
@@ -2265,6 +2280,13 @@ components:
         amount: { $ref: '#/components/schemas/NullableMoney' }
         priority: { type: integer, default: 100 }
         appliesFrom: { $ref: '#/components/schemas/AppliesFrom' }
+        splitMode:
+          description: 'Required when splits is non-empty. When amount is null, only percent is allowed.'
+          type: [string, 'null']
+          enum: [fixed, percent, null]
+        splits:
+          type: array
+          items: { $ref: '#/components/schemas/CounterpartyRuleSplit' }
     RulePreview:
       type: object
       required: [matchedLines, matchedAmount, overriddenByManual, sample]

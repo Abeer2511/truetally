@@ -21,7 +21,9 @@ public sealed record ClassificationContext(
     IReadOnlyDictionary<int, AccountEntity> AccountsById,
     IReadOnlyDictionary<int, CounterpartyEntity> CounterpartiesById,
     IReadOnlyList<MatchableCounterpartyRule> MatchableRules,
-    DerivedSystemContext SystemContext);
+    DerivedSystemContext SystemContext,
+    IReadOnlyDictionary<int, string?>? RuleSplitModesByRuleId = null,
+    IReadOnlyDictionary<int, IReadOnlyList<CounterpartyRuleSplitEntity>>? RuleSplitsByRuleId = null);
 
 /// <summary>
 /// Resolves effective classification for a statement line:
@@ -62,6 +64,21 @@ public static class EffectiveClassificationResolver
             .Select(r => ToMatchableRule(r, counterpartiesById.GetValueOrDefault(r.CounterpartyId)))
             .ToList();
 
+        var ruleSplitModesByRuleId = rawRules
+            .ToDictionary(static r => r.Id, static r => r.SplitMode);
+
+        var activeRuleIds = rawRules.Select(static r => r.Id).ToList();
+        var ruleSplitsByRuleId = activeRuleIds.Count == 0
+            ? new Dictionary<int, IReadOnlyList<CounterpartyRuleSplitEntity>>()
+            : (await db.CounterpartyRuleSplits
+                    .AsNoTracking()
+                    .Where(s => activeRuleIds.Contains(s.RuleId))
+                    .OrderBy(static s => s.Id)
+                    .ToListAsync(cancellationToken)
+                    .ConfigureAwait(false))
+                .GroupBy(static s => s.RuleId)
+                .ToDictionary(static g => g.Key, static g => (IReadOnlyList<CounterpartyRuleSplitEntity>)g.ToList());
+
         var systemContext = await StatementImportDataOperations
             .LoadDerivedSystemContextAsync(db, cancellationToken)
             .ConfigureAwait(false);
@@ -71,7 +88,9 @@ public static class EffectiveClassificationResolver
             AccountsById: accountsById,
             CounterpartiesById: counterpartiesById,
             MatchableRules: matchableRules,
-            SystemContext: systemContext);
+            SystemContext: systemContext,
+            RuleSplitModesByRuleId: ruleSplitModesByRuleId,
+            RuleSplitsByRuleId: ruleSplitsByRuleId);
     }
 
     public static MatchableStatementLine ToMatchableLine(StatementLineEntity line) =>
@@ -152,7 +171,22 @@ public static class EffectiveClassificationResolver
             && ctx.CounterpartiesById.TryGetValue(winningRule.CounterpartyId, out var counterparty)
             && counterparty.ArchivedAt is null)
         {
-            var deriveInput = BuildDeriveInputFromCounterparty(line, lineAccount.Kind, counterparty, ctx);
+            StatementLineDeriveInput deriveInput;
+            if (ctx.RuleSplitsByRuleId is not null
+                && ctx.RuleSplitsByRuleId.TryGetValue(winningRule.Id, out var ruleSplits)
+                && ruleSplits.Count > 0
+                && ctx.RuleSplitModesByRuleId is not null
+                && ctx.RuleSplitModesByRuleId.TryGetValue(winningRule.Id, out var splitMode)
+                && splitMode is not null
+                && TryBuildDeriveInputFromRuleSplits(line, lineAccount.Kind, counterparty, splitMode, ruleSplits, ctx, out var splitInput))
+            {
+                deriveInput = splitInput;
+            }
+            else
+            {
+                deriveInput = BuildDeriveInputFromCounterparty(line, lineAccount.Kind, counterparty, ctx);
+            }
+
             var resolvedKind = SafeResolveEntryKind(deriveInput);
             var effectiveBucket = deriveInput.BucketOverride
                 ?? deriveInput.Category?.DefaultBucket;
@@ -214,6 +248,155 @@ public static class EffectiveClassificationResolver
             CategoryId: null,
             Bucket: null,
             DeriveInput: fallbackInput);
+    }
+
+    private static bool TryBuildDeriveInputFromRuleSplits(
+        StatementLineEntity line,
+        string accountKind,
+        CounterpartyEntity counterparty,
+        string splitMode,
+        IReadOnlyList<CounterpartyRuleSplitEntity> ruleSplits,
+        ClassificationContext ctx,
+        out StatementLineDeriveInput deriveInput)
+    {
+        deriveInput = null!;
+        var lineMoney = Money.FromDecimal(line.Amount);
+        IReadOnlyList<Money> amounts;
+
+        if (string.Equals(splitMode, RuleSplitModes.Fixed, StringComparison.Ordinal))
+        {
+            if (ruleSplits.Any(static s => s.Amount is null or <= 0m))
+            {
+                return false;
+            }
+
+            var fixedAmounts = ruleSplits.Select(static s => Money.FromDecimal(s.Amount!.Value)).ToList();
+            if (Money.Sum(fixedAmounts) != lineMoney)
+            {
+                return false;
+            }
+
+            amounts = fixedAmounts;
+        }
+        else if (string.Equals(splitMode, RuleSplitModes.Percent, StringComparison.Ordinal))
+        {
+            if (ruleSplits.Any(static s => s.Percent is null or <= 0m))
+            {
+                return false;
+            }
+
+            try
+            {
+                amounts = CounterpartyRuleSplitAllocator.AllocateByPercent(
+                    lineMoney,
+                    ruleSplits.Select(static s => s.Percent!.Value).ToList());
+            }
+            catch (ArgumentException)
+            {
+                return false;
+            }
+        }
+        else
+        {
+            return false;
+        }
+
+        var derivedSplits = new List<DerivedSplitInput>(ruleSplits.Count);
+        var hasCategory = false;
+        var hasAccount = false;
+        var allIncomeCats = true;
+        var allExpenseOrTaxCats = true;
+
+        for (var i = 0; i < ruleSplits.Count; i++)
+        {
+            var row = ruleSplits[i];
+            if (row.CategoryId is int catId)
+            {
+                if (!ctx.CategoriesById.TryGetValue(catId, out var cat))
+                {
+                    return false;
+                }
+
+                hasCategory = true;
+                if (cat.Kind != CategoryKinds.Income)
+                {
+                    allIncomeCats = false;
+                }
+
+                if (cat.Kind is not (CategoryKinds.Expense or CategoryKinds.Tax))
+                {
+                    allExpenseOrTaxCats = false;
+                }
+
+                derivedSplits.Add(new DerivedSplitInput(
+                    Category: new DerivedCategoryRef(cat.Id, cat.Kind, cat.Name, cat.DefaultBucket),
+                    Account: null,
+                    Amount: amounts[i],
+                    BucketOverride: row.Bucket));
+            }
+            else if (row.AccountId is int accId)
+            {
+                if (!ctx.AccountsById.TryGetValue(accId, out var acc))
+                {
+                    return false;
+                }
+
+                hasAccount = true;
+                derivedSplits.Add(new DerivedSplitInput(
+                    Category: null,
+                    Account: new DerivedAccountRef(acc.Id, acc.Kind),
+                    Amount: amounts[i],
+                    BucketOverride: null));
+            }
+            else
+            {
+                return false;
+            }
+        }
+
+        string effectiveKind;
+        if (hasCategory && hasAccount)
+        {
+            effectiveKind = line.Direction == LineDirections.Debit
+                ? (counterparty.DefaultEntryKind is EntryKinds.Spend or EntryKinds.Transfer
+                    ? counterparty.DefaultEntryKind
+                    : EntryKinds.Spend)
+                : EntryKinds.Transfer;
+        }
+        else if (hasAccount && !hasCategory)
+        {
+            effectiveKind = counterparty.DefaultEntryKind is EntryKinds.Investment or EntryKinds.Transfer or EntryKinds.CardPayment
+                ? counterparty.DefaultEntryKind
+                : EntryKinds.Transfer;
+        }
+        else if (allExpenseOrTaxCats)
+        {
+            effectiveKind = line.Direction == LineDirections.Debit ? EntryKinds.Spend : EntryKinds.Refund;
+        }
+        else if (allIncomeCats)
+        {
+            effectiveKind = EntryKinds.Income;
+        }
+        else
+        {
+            effectiveKind = counterparty.DefaultEntryKind ?? EntryKinds.Spend;
+        }
+
+        deriveInput = new StatementLineDeriveInput(
+            StatementLineId: line.Id,
+            AccountId: line.AccountId,
+            AccountKind: accountKind,
+            PostingDate: line.PostingDate,
+            LineAmount: lineMoney,
+            Direction: line.Direction,
+            LineDescription: line.Description,
+            EffectiveEntryKind: effectiveKind,
+            Category: null,
+            BucketOverride: null,
+            Splits: derivedSplits,
+            System: ctx.SystemContext);
+
+        return true;
     }
 
     public static StatementLineDeriveInput BuildDeriveInputFromCounterparty(

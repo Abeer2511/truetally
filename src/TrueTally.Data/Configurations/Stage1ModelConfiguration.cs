@@ -21,6 +21,7 @@ internal static class Stage1ModelConfiguration
         ConfigurePostings(modelBuilder);
         ConfigureCounterparties(modelBuilder);
         ConfigureCounterpartyRules(modelBuilder);
+        ConfigureCounterpartyRuleSplits(modelBuilder);
         ConfigureLabels(modelBuilder);
         ConfigureLabelSplits(modelBuilder);
         ConfigureTransferLinks(modelBuilder);
@@ -534,6 +535,10 @@ internal static class Stage1ModelConfiguration
                 t.HasCheckConstraint("CK_counterparty_rules_match_field", CheckSql.InList("match_field", RuleMatchFields.All));
                 t.HasCheckConstraint("CK_counterparty_rules_direction", CheckSql.NullableInList("direction", LineDirections.All));
                 t.HasCheckConstraint("CK_counterparty_rules_amount", "[amount] IS NULL OR [amount] > 0");
+                t.HasCheckConstraint("CK_counterparty_rules_split_mode", CheckSql.NullableInList("split_mode", RuleSplitModes.All));
+                t.HasCheckConstraint(
+                    "CK_counterparty_rules_fixed_split_requires_amount",
+                    "[split_mode] IS NULL OR [split_mode] <> 'fixed' OR [amount] IS NOT NULL");
             });
 
             b.HasKey(x => x.Id);
@@ -544,6 +549,7 @@ internal static class Stage1ModelConfiguration
             b.Property(x => x.AccountId).HasColumnName("account_id");
             b.Property(x => x.Direction).HasColumnName("direction").HasColumnType("char(1)");
             b.Property(x => x.Amount).HasColumnName("amount").HasColumnType("decimal(18,2)");
+            b.Property(x => x.SplitMode).HasColumnName("split_mode").HasColumnType("varchar(10)");
             b.Property(x => x.Priority).HasColumnName("priority").IsRequired();
             b.Property(x => x.EffectiveFrom).HasColumnName("effective_from").HasColumnType("date");
             b.Property(x => x.RetiredAt).HasColumnName("retired_at").HasColumnType("datetimeoffset(3)");
@@ -561,6 +567,47 @@ internal static class Stage1ModelConfiguration
                 .OnDelete(DeleteBehavior.Restrict);
 
             b.HasData(Stage1Seeds.CounterpartyRules());
+        });
+    }
+
+    private static void ConfigureCounterpartyRuleSplits(ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<CounterpartyRuleSplitEntity>(b =>
+        {
+            b.ToTable("counterparty_rule_splits", t =>
+            {
+                t.HasCheckConstraint(
+                    "CK_counterparty_rule_splits_target",
+                    "([account_id] IS NOT NULL AND [category_id] IS NULL) OR ([account_id] IS NULL AND [category_id] IS NOT NULL)");
+                t.HasCheckConstraint(
+                    "CK_counterparty_rule_splits_value",
+                    "([amount] IS NOT NULL AND [amount] > 0 AND [percent] IS NULL) OR ([percent] IS NOT NULL AND [percent] > 0 AND [percent] <= 100 AND [amount] IS NULL)");
+                t.HasCheckConstraint("CK_counterparty_rule_splits_bucket", CheckSql.NullableInList("bucket", Buckets.All));
+            });
+
+            b.HasKey(x => x.Id);
+            b.Property(x => x.Id).HasColumnName("id").UseIdentityColumn();
+            b.Property(x => x.RuleId).HasColumnName("rule_id").IsRequired();
+            b.Property(x => x.CategoryId).HasColumnName("category_id");
+            b.Property(x => x.AccountId).HasColumnName("account_id");
+            b.Property(x => x.Amount).HasColumnName("amount").HasColumnType("decimal(18,2)");
+            b.Property(x => x.Percent).HasColumnName("percent").HasColumnType("decimal(7,2)");
+            b.Property(x => x.Bucket).HasColumnName("bucket").HasColumnType("varchar(8)");
+            CheckSql.ConfigureCreatedAt(b, x => x.CreatedAt);
+
+            b.HasIndex(x => x.RuleId);
+            b.HasOne<CounterpartyRuleEntity>()
+                .WithMany()
+                .HasForeignKey(x => x.RuleId)
+                .OnDelete(DeleteBehavior.Cascade);
+            b.HasOne<CategoryEntity>()
+                .WithMany()
+                .HasForeignKey(x => x.CategoryId)
+                .OnDelete(DeleteBehavior.Restrict);
+            b.HasOne<AccountEntity>()
+                .WithMany()
+                .HasForeignKey(x => x.AccountId)
+                .OnDelete(DeleteBehavior.Restrict);
         });
     }
 

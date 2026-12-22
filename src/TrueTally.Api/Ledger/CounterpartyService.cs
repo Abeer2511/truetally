@@ -20,6 +20,13 @@ public sealed record CounterpartyDto(
     [property: JsonPropertyName("defaultEntryKind")] string? DefaultEntryKind,
     [property: JsonPropertyName("archived")] bool Archived);
 
+public sealed record CounterpartyRuleSplitDto(
+    [property: JsonPropertyName("categoryId")] int? CategoryId,
+    [property: JsonPropertyName("accountId")] int? AccountId,
+    [property: JsonPropertyName("amount")] string? Amount,
+    [property: JsonPropertyName("percent")] string? Percent,
+    [property: JsonPropertyName("bucket")] string? Bucket);
+
 public sealed record CounterpartyRuleDto(
     [property: JsonPropertyName("id")] int Id,
     [property: JsonPropertyName("counterpartyId")] int CounterpartyId,
@@ -31,7 +38,9 @@ public sealed record CounterpartyRuleDto(
     [property: JsonPropertyName("priority")] int Priority,
     [property: JsonPropertyName("effectiveFrom")] string? EffectiveFrom,
     [property: JsonPropertyName("retired")] bool Retired,
-    [property: JsonPropertyName("isSystem")] bool IsSystem);
+    [property: JsonPropertyName("isSystem")] bool IsSystem,
+    [property: JsonPropertyName("splitMode")] string? SplitMode,
+    [property: JsonPropertyName("splits")] IReadOnlyList<CounterpartyRuleSplitDto> Splits);
 
 public sealed record RulePreviewDto(
     [property: JsonPropertyName("matchedLines")] int MatchedLines,
@@ -55,6 +64,13 @@ public sealed class CounterpartyService(
         EntryKinds.Refund,
     };
 
+    private sealed record ParsedRuleSplitInput(
+        int? CategoryId,
+        int? AccountId,
+        Money? Amount,
+        decimal? Percent,
+        string? Bucket);
+
     private sealed record ParsedRuleInput(
         int CounterpartyId,
         string MatchField,
@@ -63,7 +79,9 @@ public sealed class CounterpartyService(
         string? Direction,
         Money? Amount,
         int Priority,
-        DateOnly? AppliesFrom);
+        DateOnly? AppliesFrom,
+        string? SplitMode,
+        IReadOnlyList<ParsedRuleSplitInput> Splits);
 
     public async Task<IReadOnlyList<CounterpartyDto>> ListCounterpartiesAsync(CancellationToken cancellationToken)
     {
@@ -332,7 +350,21 @@ public sealed class CounterpartyService(
             .ToListAsync(cancellationToken)
             .ConfigureAwait(false);
 
-        return rules.Select(ToDto).ToList();
+        var ruleIds = rules.Select(static r => r.Id).ToList();
+        var splitsByRuleId = ruleIds.Count == 0
+            ? new Dictionary<int, List<CounterpartyRuleSplitEntity>>()
+            : (await db.CounterpartyRuleSplits
+                    .AsNoTracking()
+                    .Where(s => ruleIds.Contains(s.RuleId))
+                    .OrderBy(static s => s.Id)
+                    .ToListAsync(cancellationToken)
+                    .ConfigureAwait(false))
+                .GroupBy(static s => s.RuleId)
+                .ToDictionary(static g => g.Key, static g => g.ToList());
+
+        return rules
+            .Select(r => ToDto(r, splitsByRuleId.GetValueOrDefault(r.Id) ?? []))
+            .ToList();
     }
 
     public async Task<RulePreviewDto> PreviewRuleAsync(
@@ -438,6 +470,7 @@ public sealed class CounterpartyService(
             AccountId = parsed.AccountId,
             Direction = parsed.Direction,
             Amount = parsed.Amount?.Amount,
+            SplitMode = parsed.Splits.Count > 0 ? parsed.SplitMode : null,
             Priority = parsed.Priority,
             EffectiveFrom = parsed.AppliesFrom,
             IsSystem = false,
@@ -448,6 +481,28 @@ public sealed class CounterpartyService(
         await using var tx = await db.Database.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
         db.CounterpartyRules.Add(rule);
         await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+
+        var createdSplits = new List<CounterpartyRuleSplitEntity>(parsed.Splits.Count);
+        foreach (var s in parsed.Splits)
+        {
+            var splitEntity = new CounterpartyRuleSplitEntity
+            {
+                RuleId = rule.Id,
+                CategoryId = s.CategoryId,
+                AccountId = s.AccountId,
+                Amount = s.Amount?.Amount,
+                Percent = s.Percent,
+                Bucket = s.Bucket,
+                CreatedAt = now,
+            };
+            createdSplits.Add(splitEntity);
+            db.CounterpartyRuleSplits.Add(splitEntity);
+        }
+
+        if (createdSplits.Count > 0)
+        {
+            await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+        }
 
         db.AuditLog.Add(new AuditLogEntity
         {
@@ -488,7 +543,7 @@ public sealed class CounterpartyService(
             rule.CounterpartyId,
             rederivedCount);
 
-        return ToDto(rule);
+        return ToDto(rule, createdSplits);
     }
 
     public async Task<CounterpartyRuleDto> UpdateRuleAsync(
@@ -532,9 +587,36 @@ public sealed class CounterpartyService(
         rule.AccountId = parsed.AccountId;
         rule.Direction = parsed.Direction;
         rule.Amount = parsed.Amount?.Amount;
+        rule.SplitMode = parsed.Splits.Count > 0 ? parsed.SplitMode : null;
         rule.Priority = parsed.Priority;
         rule.EffectiveFrom = parsed.AppliesFrom;
         rule.UpdatedAt = now;
+
+        var existingSplits = await db.CounterpartyRuleSplits
+            .Where(s => s.RuleId == rule.Id)
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false);
+        if (existingSplits.Count > 0)
+        {
+            db.CounterpartyRuleSplits.RemoveRange(existingSplits);
+        }
+
+        var newSplits = new List<CounterpartyRuleSplitEntity>(parsed.Splits.Count);
+        foreach (var s in parsed.Splits)
+        {
+            var splitEntity = new CounterpartyRuleSplitEntity
+            {
+                RuleId = rule.Id,
+                CategoryId = s.CategoryId,
+                AccountId = s.AccountId,
+                Amount = s.Amount?.Amount,
+                Percent = s.Percent,
+                Bucket = s.Bucket,
+                CreatedAt = now,
+            };
+            newSplits.Add(splitEntity);
+            db.CounterpartyRuleSplits.Add(splitEntity);
+        }
 
         db.AuditLog.Add(new AuditLogEntity
         {
@@ -575,7 +657,7 @@ public sealed class CounterpartyService(
             rule.Id,
             rederivedCount);
 
-        return ToDto(rule);
+        return ToDto(rule, newSplits);
     }
 
     public async Task RetireRuleAsync(int ruleId, CancellationToken cancellationToken)
@@ -874,6 +956,32 @@ public sealed class CounterpartyService(
                 throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "The selected account was not found, has been archived, or cannot be targeted.");
             }
         }
+
+        foreach (var split in parsed.Splits)
+        {
+            if (split.CategoryId is int catId)
+            {
+                var catExists = await db.Categories
+                    .AsNoTracking()
+                    .AnyAsync(c => c.Id == catId && c.ArchivedAt == null, cancellationToken)
+                    .ConfigureAwait(false);
+                if (!catExists)
+                {
+                    throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "One of the split categories was not found or has been archived.");
+                }
+            }
+            else if (split.AccountId is int splitAccId)
+            {
+                var splitAcc = await db.Accounts
+                    .AsNoTracking()
+                    .FirstOrDefaultAsync(a => a.Id == splitAccId && a.ArchivedAt == null, cancellationToken)
+                    .ConfigureAwait(false);
+                if (splitAcc is null || splitAcc.Kind == AccountKinds.Clearing)
+                {
+                    throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "One of the split target accounts was not found, has been archived, or cannot be targeted.");
+                }
+            }
+        }
     }
 
     private static ParsedRuleInput ParseRuleInput(JsonElement root)
@@ -933,8 +1041,137 @@ public sealed class CounterpartyService(
         }
 
         var appliesFrom = ParseAppliesFrom(root, required: true);
+        var (splitMode, splits) = ParseRuleSplits(root, amount);
 
-        return new ParsedRuleInput(counterpartyId, matchField, pattern, accountId, direction, amount, priority, appliesFrom);
+        return new ParsedRuleInput(counterpartyId, matchField, pattern, accountId, direction, amount, priority, appliesFrom, splitMode, splits);
+    }
+
+    private static (string? SplitMode, IReadOnlyList<ParsedRuleSplitInput> Splits) ParseRuleSplits(
+        JsonElement root,
+        Money? ruleAmount)
+    {
+        string? splitMode = null;
+        if (root.TryGetProperty("splitMode", out var modeEl) && modeEl.ValueKind != JsonValueKind.Null)
+        {
+            if (modeEl.ValueKind != JsonValueKind.String
+                || modeEl.GetString() is not { } modeStr
+                || !RuleSplitModes.All.Contains(modeStr))
+            {
+                throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Split mode must be either Fixed amounts (₹) or Percentages (%).");
+            }
+
+            splitMode = modeStr;
+        }
+
+        if (!root.TryGetProperty("splits", out var splitsEl) || splitsEl.ValueKind == JsonValueKind.Null)
+        {
+            return (null, []);
+        }
+
+        if (splitsEl.ValueKind != JsonValueKind.Array)
+        {
+            throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Split lines must be a list.");
+        }
+
+        if (splitsEl.GetArrayLength() == 0)
+        {
+            return (null, []);
+        }
+
+        if (splitMode is null)
+        {
+            throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Choose a split mode (Fixed amounts or Percentages) for your split lines.");
+        }
+
+        // Enforce owner rule: without an exact amount lock, splits MUST be by percentage (%).
+        if (ruleAmount is null && splitMode == RuleSplitModes.Fixed)
+        {
+            throw new LineLabelProblemException(
+                400,
+                "validation_failed",
+                "Validation failed",
+                "A rule without an exact amount lock can only use percentage splits (%). Set an exact amount above to use fixed ₹ splits.");
+        }
+
+        var parsedSplits = new List<ParsedRuleSplitInput>(splitsEl.GetArrayLength());
+        foreach (var item in splitsEl.EnumerateArray())
+        {
+            if (item.ValueKind != JsonValueKind.Object)
+            {
+                throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Each split line must be a valid object.");
+            }
+
+            var catId = ParseOptionalPositiveInt(item, "categoryId");
+            var accId = ParseOptionalPositiveInt(item, "accountId");
+            if ((catId is null) == (accId is null))
+            {
+                throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Each split line must target either a category or an account (not both).");
+            }
+
+            var bucket = ParseOptionalNullableBucket(item, "bucket");
+            if (accId is not null && bucket is not null)
+            {
+                throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Account split lines cannot have a Need or Want bucket.");
+            }
+
+            if (splitMode == RuleSplitModes.Fixed)
+            {
+                var splitAmt = ParseOptionalPositiveMoney(item, "amount")
+                    ?? throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Each fixed split line needs a positive ₹ amount.");
+                if (item.TryGetProperty("percent", out var pEl) && pEl.ValueKind != JsonValueKind.Null)
+                {
+                    throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Fixed ₹ split lines cannot include percentages.");
+                }
+
+                parsedSplits.Add(new ParsedRuleSplitInput(catId, accId, splitAmt, null, bucket));
+            }
+            else
+            {
+                if (!item.TryGetProperty("percent", out var pctEl)
+                    || pctEl.ValueKind != JsonValueKind.String
+                    || !decimal.TryParse(pctEl.GetString()?.Trim(), NumberStyles.Number, CultureInfo.InvariantCulture, out var pct)
+                    || pct <= 0m
+                    || pct > 100m
+                    || decimal.Round(pct, 2, MidpointRounding.AwayFromZero) != pct)
+                {
+                    throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Each percentage split line must be between 0.01 and 100.00 (up to 2 decimals).");
+                }
+
+                if (item.TryGetProperty("amount", out var aEl) && aEl.ValueKind != JsonValueKind.Null)
+                {
+                    throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Percentage split lines cannot include fixed ₹ amounts.");
+                }
+
+                parsedSplits.Add(new ParsedRuleSplitInput(catId, accId, null, pct, bucket));
+            }
+        }
+
+        if (splitMode == RuleSplitModes.Fixed)
+        {
+            var sum = Money.Sum(parsedSplits.Select(static s => s.Amount!.Value));
+            if (sum != ruleAmount!.Value)
+            {
+                throw new LineLabelProblemException(
+                    400,
+                    "validation_failed",
+                    "Validation failed",
+                    $"Fixed split amounts (₹{sum.ToApiString()}) must add up to the rule's exact amount (₹{ruleAmount.Value.ToApiString()}).");
+            }
+        }
+        else
+        {
+            var pctSum = parsedSplits.Sum(static s => s.Percent!.Value);
+            if (pctSum != CounterpartyRuleSplitAllocator.ExpectedPercentTotal)
+            {
+                throw new LineLabelProblemException(
+                    400,
+                    "validation_failed",
+                    "Validation failed",
+                    $"Percentage splits ({pctSum.ToString("0.00", CultureInfo.InvariantCulture)}%) must add up to 100.00%.");
+            }
+        }
+
+        return (splitMode, parsedSplits);
     }
 
     private static DateOnly? ParseAppliesFrom(JsonElement root, bool required)
@@ -1048,7 +1285,9 @@ public sealed class CounterpartyService(
             DefaultEntryKind: entity.DefaultEntryKind,
             Archived: entity.ArchivedAt is not null);
 
-    private static CounterpartyRuleDto ToDto(CounterpartyRuleEntity rule) =>
+    private static CounterpartyRuleDto ToDto(
+        CounterpartyRuleEntity rule,
+        IReadOnlyList<CounterpartyRuleSplitEntity> splits) =>
         new(
             Id: rule.Id,
             CounterpartyId: rule.CounterpartyId,
@@ -1060,5 +1299,12 @@ public sealed class CounterpartyService(
             Priority: rule.Priority,
             EffectiveFrom: rule.EffectiveFrom?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
             Retired: rule.RetiredAt is not null,
-            IsSystem: rule.IsSystem);
+            IsSystem: rule.IsSystem,
+            SplitMode: rule.SplitMode,
+            Splits: splits.Select(static s => new CounterpartyRuleSplitDto(
+                CategoryId: s.CategoryId,
+                AccountId: s.AccountId,
+                Amount: s.Amount is decimal sa ? Money.FromDecimal(sa).ToApiString() : null,
+                Percent: s.Percent is decimal sp ? sp.ToString("0.00", CultureInfo.InvariantCulture) : null,
+                Bucket: s.Bucket)).ToList());
 }

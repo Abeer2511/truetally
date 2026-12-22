@@ -29,6 +29,7 @@ public sealed class Stage1SchemaTests(LocalDbDatabaseFixture fixture)
             "backup_runs",
             "categories",
             "counterparties",
+            "counterparty_rule_splits",
             "counterparty_rules",
             "coverage_exemptions",
             "entries",

@@ -1641,6 +1641,15 @@ export interface components {
         };
         /** @enum {string} */
         RuleMatchField: "vpa_prefix" | "vpa_exact" | "name_prefix" | "name_contains" | "descriptor_contains" | "reference_exact" | "channel";
+        /** @enum {string} */
+        RuleSplitMode: "fixed" | "percent";
+        CounterpartyRuleSplit: {
+            categoryId?: number | null;
+            accountId?: number | null;
+            amount?: components["schemas"]["NullableMoney"];
+            percent?: string | null;
+            bucket?: components["schemas"]["NullableBucket"];
+        };
         CounterpartyRule: {
             id: number;
             counterpartyId: number;
@@ -1655,6 +1664,9 @@ export interface components {
             effectiveFrom: string | null;
             retired: boolean;
             isSystem: boolean;
+            /** @enum {string|null} */
+            splitMode: "fixed" | "percent" | null;
+            splits: components["schemas"]["CounterpartyRuleSplit"][];
         };
         CounterpartyRuleInput: {
             counterpartyId: number;
@@ -1667,6 +1679,12 @@ export interface components {
             /** @default 100 */
             priority: number;
             appliesFrom: components["schemas"]["AppliesFrom"];
+            /**
+             * @description Required when splits is non-empty. When amount is null, only percent is allowed.
+             * @enum {string|null}
+             */
+            splitMode?: "fixed" | "percent" | null;
+            splits?: components["schemas"]["CounterpartyRuleSplit"][];
         };
         RulePreview: {
             matchedLines: number;

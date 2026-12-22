@@ -284,10 +284,26 @@ Patterns that map lines to counterparties (RFC Major B, D-060).
 | account_id | int null FK accounts | limit to one account |
 | direction | char(1) null | limit to `D` or `C` |
 | amount | decimal(18,2) null | limit to an exact transaction amount (`> 0`) |
+| split_mode | varchar(10) null | `fixed` (requires `amount` lock!) or `percent` |
 | priority | int not null | lower wins; ties go to the newer rule |
 | effective_from | date null | null = applies to all past data; a date = only lines on or after it (D-060) |
 | retired_at | datetimeoffset(3) null | |
 | is_system | bit not null default 0 | seed rules |
+
+CHECK `CK_counterparty_rules_fixed_split_requires_amount`: `[split_mode] IS NULL OR [split_mode] <> 'fixed' OR [amount] IS NOT NULL`.
+
+### `counterparty_rule_splits`
+Optional automatic split lines attached to a `counterparty_rules` row (for recurring shared bills, e.g. ₹100 subscription + 4 × ₹100 friend loan accounts).
+
+| Column | Type | Notes |
+|---|---|---|
+| id | int identity PK | |
+| rule_id | int not null FK counterparty_rules | cascade delete with rule |
+| category_id | int null FK categories | exactly one of `account_id`, `category_id` set (CHECK) |
+| account_id | int null FK accounts | |
+| amount | decimal(18,2) null | fixed ₹ split (`> 0`); only when `split_mode = 'fixed'` and rule has `amount` lock |
+| percent | decimal(7,2) null | percentage split (`0 < pct <= 100`); sums to `100.00` when `split_mode = 'percent'` |
+| bucket | varchar(8) null | `need`, `want`, `none` |
 
 Seed rules (migration): `channel = atm` → counterparty "ATM" with default category "Cash, not itemised" and kind `spend` (D-058); `name_prefix 'CRED'` (direction `D`) with `vpa_prefix 'cred.'` → counterparty "CRED" with kind `card_payment`. The stage 3 tasks add more after his first real imports.
 

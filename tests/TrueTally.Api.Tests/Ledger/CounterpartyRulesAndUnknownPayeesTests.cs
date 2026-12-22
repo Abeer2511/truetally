@@ -10,6 +10,7 @@ using TrueTally.Api.Tests.Documents;
 using TrueTally.Api.Tests.Logging;
 using TrueTally.Api.Tests.TestSupport;
 using TrueTally.Core;
+using TrueTally.Data;
 using TrueTally.Jobs;
 
 namespace TrueTally.Api.Tests.Ledger;
@@ -473,6 +474,193 @@ public sealed class CounterpartyRulesAndUnknownPayeesTests
         var lines = (await harness.Client.GetFromJsonAsync<PagedResultDto<LineDto>>($"/api/lines?accountId={axisId}"))!.Items;
         lines.Single(l => l.Amount == "499.00").LabelSource.ShouldBe("rule");
         lines.Single(l => l.Amount == "649.00").LabelSource.ShouldBe("none");
+    }
+
+    [Fact]
+    public async Task Split_rules_enforce_percent_only_without_amount_lock_and_auto_derive_mixed_subscription_plus_friend_loans()
+    {
+        await using var dbOwner = new TemporaryLocalDbDatabase();
+        await dbOwner.InitializeAsync();
+
+        var clock = new FakeTimeProvider(new DateTimeOffset(2026, 12, 10, 10, 0, 0, TimeSpan.Zero));
+        await using var harness = await ApiTestHostHarness.StartAsync(
+            connectionString: dbOwner.ConnectionString,
+            timeProvider: clock);
+        await harness.UnlockAsync();
+
+        var sbiId = await CreateAccountAsync(harness.Client, "Split Rules SBI", AccountKinds.Savings, Institutions.Sbi, "7711");
+        var friend1Id = await CreateAccountAsync(harness.Client, "Friend A", AccountKinds.MoneyLent, Institutions.Self, "");
+        var friend2Id = await CreateAccountAsync(harness.Client, "Friend B", AccountKinds.MoneyLent, Institutions.Self, "");
+        var friend3Id = await CreateAccountAsync(harness.Client, "Friend C", AccountKinds.MoneyLent, Institutions.Self, "");
+        var friend4Id = await CreateAccountAsync(harness.Client, "Friend D", AccountKinds.MoneyLent, Institutions.Self, "");
+
+        var dbFactory = harness.Services.GetRequiredService<IDbContextFactory<TrueTallyDbContext>>();
+        int subscriptionsCatId;
+        await using (var db = await dbFactory.CreateDbContextAsync())
+        {
+            subscriptionsCatId = (await db.Categories.FirstAsync(c => c.Kind == CategoryKinds.Expense)).Id;
+        }
+
+        var cp = await CreateCounterpartyAsync(harness.Client, new
+        {
+            displayName = "Apple iCloud",
+            kind = CounterpartyKinds.Merchant,
+            defaultCategoryId = subscriptionsCatId,
+            defaultEntryKind = EntryKinds.Spend,
+        });
+
+        // Import one ₹500.00 iCloud debit + one ₹333.33 unlocked split test debit.
+        var pdfBytes = DocumentEndpointsTests.BuildSyntheticSbiPdf(
+            maskedAccount: "XXXXXXX7711",
+            opening: 20000.00m,
+            rows:
+            [
+                ("05-12-26", "UPI/P2M/910000000001/APPLE ICLOUD/apple@upi", "910000000001", 0m, 500.00m, 19500.00m),
+                ("06-12-26", "UPI/P2M/910000000002/SHARED PLAN/shared@upi", "910000000002", 0m, 333.33m, 19166.67m),
+            ],
+            closingDate: "31-12-26",
+            closing: 19166.67m);
+        await UploadParseAndCommitAsync(harness, pdfBytes, "sbi-split-rules.pdf", sbiId);
+
+        // 1. Fixed ₹ splits WITHOUT an exact amount lock MUST be rejected (owner rule!).
+        using (var rejectedNoLock = await harness.Client.PostAsJsonAsync("/api/counterparty-rules", new
+               {
+                   counterpartyId = cp.Id,
+                   matchField = RuleMatchFields.DescriptorContains,
+                   pattern = "APPLE ICLOUD",
+                   amount = (string?)null,
+                   appliesFrom = (string?)null,
+                   splitMode = "fixed",
+                   splits = new object[]
+                   {
+                       new { categoryId = subscriptionsCatId, amount = "100.00" },
+                       new { accountId = friend1Id, amount = "400.00" },
+                   },
+               }))
+        {
+            rejectedNoLock.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+        }
+
+        // 2. Fixed ₹ splits not summing to rule amount MUST be rejected.
+        using (var rejectedBadSum = await harness.Client.PostAsJsonAsync("/api/counterparty-rules", new
+               {
+                   counterpartyId = cp.Id,
+                   matchField = RuleMatchFields.DescriptorContains,
+                   pattern = "APPLE ICLOUD",
+                   amount = "500.00",
+                   appliesFrom = (string?)null,
+                   splitMode = "fixed",
+                   splits = new object[]
+                   {
+                       new { categoryId = subscriptionsCatId, amount = "100.00" },
+                       new { accountId = friend1Id, amount = "300.00" },
+                   },
+               }))
+        {
+            rejectedBadSum.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+        }
+
+        // 3. Percent splits not summing to 100.00 MUST be rejected.
+        using (var rejectedBadPct = await harness.Client.PostAsJsonAsync("/api/counterparty-rules", new
+               {
+                   counterpartyId = cp.Id,
+                   matchField = RuleMatchFields.DescriptorContains,
+                   pattern = "SHARED PLAN",
+                   amount = (string?)null,
+                   appliesFrom = (string?)null,
+                   splitMode = "percent",
+                   splits = new object[]
+                   {
+                       new { categoryId = subscriptionsCatId, percent = "20.00" },
+                       new { accountId = friend1Id, percent = "40.00" },
+                   },
+               }))
+        {
+            rejectedBadPct.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+        }
+
+        // 4. SQL check constraint ALSO enforces fixed split requires amount lock.
+        await using (var db = await dbFactory.CreateDbContextAsync())
+        {
+            await Should.ThrowAsync<Microsoft.Data.SqlClient.SqlException>(() =>
+                db.Database.ExecuteSqlRawAsync(
+                    "INSERT INTO tt.counterparty_rules (counterparty_id, match_field, pattern, amount, split_mode, priority, is_system) VALUES ({0}, 'descriptor_contains', N'BADSQL', NULL, 'fixed', 100, 0);",
+                    cp.Id));
+        }
+
+        // 5. Create valid ₹500.00 iCloud fixed split rule: ₹100 Subscriptions + 4 x ₹100 friend loan accounts.
+        using (var fixedRuleResp = await harness.Client.PostAsJsonAsync("/api/counterparty-rules", new
+               {
+                   counterpartyId = cp.Id,
+                   matchField = RuleMatchFields.DescriptorContains,
+                   pattern = "APPLE ICLOUD",
+                   amount = "500.00",
+                   priority = 10,
+                   appliesFrom = (string?)null,
+                   splitMode = "fixed",
+                   splits = new object[]
+                   {
+                       new { categoryId = subscriptionsCatId, amount = "100.00" },
+                       new { accountId = friend1Id, amount = "100.00" },
+                       new { accountId = friend2Id, amount = "100.00" },
+                       new { accountId = friend3Id, amount = "100.00" },
+                       new { accountId = friend4Id, amount = "100.00" },
+                   },
+               }))
+        {
+            fixedRuleResp.StatusCode.ShouldBe(HttpStatusCode.Created);
+            var created = await fixedRuleResp.Content.ReadFromJsonAsync<CounterpartyRuleDto>();
+            created.ShouldNotBeNull();
+            created.SplitMode.ShouldBe("fixed");
+            created.Splits.Count.ShouldBe(5);
+        }
+
+        // 6. Create valid unlocked percentage split rule: 20% Subscriptions + 40% Friend A + 40% Friend B on ₹333.33.
+        using (var pctRuleResp = await harness.Client.PostAsJsonAsync("/api/counterparty-rules", new
+               {
+                   counterpartyId = cp.Id,
+                   matchField = RuleMatchFields.DescriptorContains,
+                   pattern = "SHARED PLAN",
+                   amount = (string?)null,
+                   priority = 20,
+                   appliesFrom = (string?)null,
+                   splitMode = "percent",
+                   splits = new object[]
+                   {
+                       new { categoryId = subscriptionsCatId, percent = "20.00" },
+                       new { accountId = friend1Id, percent = "40.00" },
+                       new { accountId = friend2Id, percent = "40.00" },
+                   },
+               }))
+        {
+            pctRuleResp.StatusCode.ShouldBe(HttpStatusCode.Created);
+            var created = await pctRuleResp.Content.ReadFromJsonAsync<CounterpartyRuleDto>();
+            created.ShouldNotBeNull();
+            created.SplitMode.ShouldBe("percent");
+            created.Splits.Count.ShouldBe(3);
+        }
+
+        // Verify derived ledger postings sum to zero with exact split postings!
+        await using (var db = await dbFactory.CreateDbContextAsync())
+        {
+            var icloudLine = await db.StatementLines.SingleAsync(l => l.Amount == 500.00m);
+            var icloudEntry = await db.Entries.SingleAsync(e => e.StatementLineId == icloudLine.Id);
+            var icloudPostings = await db.Postings.Where(p => p.EntryId == icloudEntry.Id).ToListAsync();
+            icloudEntry.Kind.ShouldBe(EntryKinds.Spend);
+            icloudPostings.Count.ShouldBe(6); // -500 bank + 100 expense + 4x 100 loans
+            icloudPostings.Sum(p => p.Amount).ShouldBe(0m);
+            icloudPostings.Single(p => p.AccountId == friend1Id).Amount.ShouldBe(100.00m);
+            icloudPostings.Single(p => p.AccountId == friend4Id).Amount.ShouldBe(100.00m);
+            icloudPostings.Single(p => p.CategoryId == subscriptionsCatId).Amount.ShouldBe(100.00m);
+
+            var sharedLine = await db.StatementLines.SingleAsync(l => l.Amount == 333.33m);
+            var sharedEntry = await db.Entries.SingleAsync(e => e.StatementLineId == sharedLine.Id);
+            var sharedPostings = await db.Postings.Where(p => p.EntryId == sharedEntry.Id).ToListAsync();
+            sharedPostings.Count.ShouldBe(4); // -333.33 bank + 3 percent-allocated splits
+            sharedPostings.Sum(p => p.Amount).ShouldBe(0m);
+        }
+
+        LogScan.AssertClean(harness.LogSink);
     }
 
     private static async Task<int> CreateAccountAsync(

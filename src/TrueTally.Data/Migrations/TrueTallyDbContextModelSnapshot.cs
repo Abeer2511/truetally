@@ -833,6 +833,10 @@ namespace TrueTally.Data.Migrations
                         .HasColumnType("datetimeoffset(3)")
                         .HasColumnName("retired_at");
 
+                    b.Property<string>("SplitMode")
+                        .HasColumnType("varchar(10)")
+                        .HasColumnName("split_mode");
+
                     b.Property<DateTimeOffset>("UpdatedAt")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("datetimeoffset(3)")
@@ -853,7 +857,11 @@ namespace TrueTally.Data.Migrations
 
                             t.HasCheckConstraint("CK_counterparty_rules_direction", "[direction] IS NULL OR [direction] IN ('D', 'C')");
 
+                            t.HasCheckConstraint("CK_counterparty_rules_fixed_split_requires_amount", "[split_mode] IS NULL OR [split_mode] <> 'fixed' OR [amount] IS NOT NULL");
+
                             t.HasCheckConstraint("CK_counterparty_rules_match_field", "[match_field] IN ('vpa_prefix', 'vpa_exact', 'name_prefix', 'name_contains', 'descriptor_contains', 'reference_exact', 'channel')");
+
+                            t.HasCheckConstraint("CK_counterparty_rules_split_mode", "[split_mode] IS NULL OR [split_mode] IN ('fixed', 'percent')");
                         });
 
                     b.HasData(
@@ -890,6 +898,63 @@ namespace TrueTally.Data.Migrations
                             Pattern = "cred.",
                             Priority = 100,
                             UpdatedAt = new DateTimeOffset(new DateTime(2026, 1, 1, 0, 0, 0, 0, DateTimeKind.Unspecified), new TimeSpan(0, 0, 0, 0, 0))
+                        });
+                });
+
+            modelBuilder.Entity("TrueTally.Data.Entities.CounterpartyRuleSplitEntity", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int")
+                        .HasColumnName("id");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<int?>("AccountId")
+                        .HasColumnType("int")
+                        .HasColumnName("account_id");
+
+                    b.Property<decimal?>("Amount")
+                        .HasColumnType("decimal(18,2)")
+                        .HasColumnName("amount");
+
+                    b.Property<string>("Bucket")
+                        .HasColumnType("varchar(8)")
+                        .HasColumnName("bucket");
+
+                    b.Property<int?>("CategoryId")
+                        .HasColumnType("int")
+                        .HasColumnName("category_id");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("datetimeoffset(3)")
+                        .HasColumnName("created_at")
+                        .HasDefaultValueSql("sysutcdatetime()");
+
+                    b.Property<decimal?>("Percent")
+                        .HasColumnType("decimal(7,2)")
+                        .HasColumnName("percent");
+
+                    b.Property<int>("RuleId")
+                        .HasColumnType("int")
+                        .HasColumnName("rule_id");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("AccountId");
+
+                    b.HasIndex("CategoryId");
+
+                    b.HasIndex("RuleId");
+
+                    b.ToTable("counterparty_rule_splits", "tt", t =>
+                        {
+                            t.HasCheckConstraint("CK_counterparty_rule_splits_bucket", "[bucket] IS NULL OR [bucket] IN ('need', 'want', 'none')");
+
+                            t.HasCheckConstraint("CK_counterparty_rule_splits_target", "([account_id] IS NOT NULL AND [category_id] IS NULL) OR ([account_id] IS NULL AND [category_id] IS NOT NULL)");
+
+                            t.HasCheckConstraint("CK_counterparty_rule_splits_value", "([amount] IS NOT NULL AND [amount] > 0 AND [percent] IS NULL) OR ([percent] IS NOT NULL AND [percent] > 0 AND [percent] <= 100 AND [amount] IS NULL)");
                         });
                 });
 
@@ -2724,6 +2789,25 @@ namespace TrueTally.Data.Migrations
                         .WithMany()
                         .HasForeignKey("CounterpartyId")
                         .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("TrueTally.Data.Entities.CounterpartyRuleSplitEntity", b =>
+                {
+                    b.HasOne("TrueTally.Data.Entities.AccountEntity", null)
+                        .WithMany()
+                        .HasForeignKey("AccountId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("TrueTally.Data.Entities.CategoryEntity", null)
+                        .WithMany()
+                        .HasForeignKey("CategoryId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("TrueTally.Data.Entities.CounterpartyRuleEntity", null)
+                        .WithMany()
+                        .HasForeignKey("RuleId")
+                        .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
                 });
 

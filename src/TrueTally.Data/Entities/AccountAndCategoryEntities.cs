@@ -58,10 +58,23 @@ public sealed class CounterpartyRuleEntity
     public int? AccountId { get; set; }
     public string? Direction { get; set; }
     public decimal? Amount { get; set; }
+    public string? SplitMode { get; set; }
     public int Priority { get; set; }
     public DateOnly? EffectiveFrom { get; set; }
     public DateTimeOffset? RetiredAt { get; set; }
     public bool IsSystem { get; set; }
     public DateTimeOffset CreatedAt { get; set; }
     public DateTimeOffset UpdatedAt { get; set; }
+}
+
+public sealed class CounterpartyRuleSplitEntity
+{
+    public int Id { get; set; }
+    public int RuleId { get; set; }
+    public int? CategoryId { get; set; }
+    public int? AccountId { get; set; }
+    public decimal? Amount { get; set; }
+    public decimal? Percent { get; set; }
+    public string? Bucket { get; set; }
+    public DateTimeOffset CreatedAt { get; set; }
 }
