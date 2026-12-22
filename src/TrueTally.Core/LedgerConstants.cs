@@ -394,11 +394,12 @@ public static class LlmCallPurposes
     public const string OnboardBank = "onboard_bank";
     public const string DiffBank = "diff_bank";
     public const string Advise = "advise";
+    public const string ChatKb = "chat_kb";
 
     public static readonly IReadOnlyList<string> All =
     [
         ExtractCard, ExtractPayslip, ExtractForm16, ExtractEpf, ExtractPpf,
-        OnboardBank, DiffBank, Advise,
+        OnboardBank, DiffBank, Advise, ChatKb,
     ];
 }
 

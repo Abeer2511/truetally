@@ -7,6 +7,7 @@ import { Button } from "@/ui/button";
 
 interface FormState {
   llmModel: string;
+  llmKbVectorStoreId: string;
   llmSoftWarningUsd: string;
   llmMaxInputTokensPerDoc: string;
   casparserPythonPath: string;
@@ -20,6 +21,7 @@ interface FormState {
 function toFormState(settings: Settings): FormState {
   return {
     llmModel: settings.llmModel ?? "",
+    llmKbVectorStoreId: settings.llmKbVectorStoreId ?? "",
     llmSoftWarningUsd: settings.llmSoftWarningUsd ?? "",
     llmMaxInputTokensPerDoc:
       settings.llmMaxInputTokensPerDoc !== undefined
@@ -94,6 +96,19 @@ export function SettingsPage() {
       return;
     }
 
+    const trimmedVectorStoreId = form.llmKbVectorStoreId.trim();
+    if (
+      trimmedVectorStoreId.length > 0
+      && (
+        !trimmedVectorStoreId.startsWith("vs_")
+        || trimmedVectorStoreId.length > 100
+        || /\s/.test(trimmedVectorStoreId)
+      )
+    ) {
+      setValidationError("OpenAI Vector Store ID must start with vs_ and contain no spaces (or be left blank).");
+      return;
+    }
+
     let softWarningUsd: string | null = null;
     const rawSoftWarn = form.llmSoftWarningUsd.trim();
     if (rawSoftWarn.length > 0) {
@@ -144,6 +159,7 @@ export function SettingsPage() {
 
     saveMutation.mutate({
       llmModel: trimmedModel,
+      llmKbVectorStoreId: trimmedVectorStoreId.length > 0 ? trimmedVectorStoreId : null,
       llmSoftWarningUsd: softWarningUsd,
       llmMaxInputTokensPerDoc: maxTokens,
       casparserPythonPath: trimmedPythonPath.length > 0 ? trimmedPythonPath : null,
@@ -240,6 +256,23 @@ export function SettingsPage() {
                 />
                 <span className="text-xs text-muted-foreground">
                   Safety cap between 1,000 and 500,000 tokens per PDF.
+                </span>
+              </div>
+
+              <div className="flex flex-col gap-1.5">
+                <label htmlFor="setting-llm-kb-vector-store-id" className="text-xs font-medium text-secondary-foreground">
+                  OpenAI Vector Store ID (Ask KB)
+                </label>
+                <input
+                  id="setting-llm-kb-vector-store-id"
+                  type="text"
+                  value={form.llmKbVectorStoreId}
+                  onChange={(e) => setForm({ ...form, llmKbVectorStoreId: e.target.value })}
+                  placeholder="vs_..."
+                  className="h-nav-row rounded-md border border-input bg-background px-3 text-sm text-foreground"
+                />
+                <span className="text-xs text-muted-foreground">
+                  Vector Store ID from your OpenAI Platform org for the Ask KB chat drawer (starts with vs_).
                 </span>
               </div>
 

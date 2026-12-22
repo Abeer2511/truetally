@@ -485,6 +485,7 @@ public static class TrueTallyApiHost
             app.MapJobEndpoints();
             app.MapBackupEndpoints();
             app.MapLlmEndpoints();
+            app.MapKbChatEndpoints();
             app.MapExtractionReviewEndpoints();
             app.MapPortfolioManualEndpoints();
             app.MapInvestmentEndpoints();

@@ -458,7 +458,7 @@ The monthly session timer (D-080).
 | Column | Type | Notes |
 |---|---|---|
 | id | bigint identity PK | |
-| purpose | varchar(30) not null | `extract_card`, `extract_payslip`, `onboard_bank`, `diff_bank`, … later `advise` |
+| purpose | varchar(30) not null | `extract_card`, `extract_payslip`, `extract_form16`, `extract_epf`, `extract_ppf`, `onboard_bank`, `diff_bank`, `advise`, `chat_kb` |
 | document_id | int null | |
 | model_requested / model_returned | varchar(40) | |
 | prompt_version / schema_version | varchar(20) | |

@@ -1665,7 +1665,7 @@ namespace TrueTally.Data.Migrations
 
                             t.HasCheckConstraint("CK_llm_calls_outcome", "[outcome] IN ('ok', 'invalid_json', 'refused_size', 'http_error')");
 
-                            t.HasCheckConstraint("CK_llm_calls_purpose", "[purpose] IN ('extract_card', 'extract_payslip', 'extract_form16', 'extract_epf', 'extract_ppf', 'onboard_bank', 'diff_bank', 'advise')");
+                            t.HasCheckConstraint("CK_llm_calls_purpose", "[purpose] IN ('extract_card', 'extract_payslip', 'extract_form16', 'extract_epf', 'extract_ppf', 'onboard_bank', 'diff_bank', 'advise', 'chat_kb')");
 
                             t.HasCheckConstraint("CK_llm_calls_tokens", "([input_tokens] IS NULL OR [input_tokens] >= 0) AND ([output_tokens] IS NULL OR [output_tokens] >= 0)");
                         });

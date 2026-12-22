@@ -136,6 +136,43 @@ public sealed class LlmEndpointsAndKeyStoreTests
             errDoc.RootElement.GetProperty("code").GetString().ShouldBe("validation_failed");
         }
 
-        LogScan.AssertClean(harness.LogSink, [fakeApiKey]);
+        // Verify KB chat validation and unconfigured Vector Store response.
+        using (var emptyMsgs = await harness.Client.PostAsJsonAsync("/api/kb/chat", new { messages = Array.Empty<object>() }))
+        {
+            emptyMsgs.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+        }
+
+        using (var assistantLast = await harness.Client.PostAsJsonAsync("/api/kb/chat", new
+        {
+            messages = new[] { new { role = "assistant", content = "Hi" } },
+        }))
+        {
+            assistantLast.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+        }
+
+        using (var missingVs = await harness.Client.PostAsJsonAsync("/api/kb/chat", new
+        {
+            messages = new[] { new { role = "user", content = "How do I split an RD maturity?" } },
+        }))
+        {
+            missingVs.StatusCode.ShouldBe(HttpStatusCode.ServiceUnavailable);
+            using var errDoc = JsonDocument.Parse(await missingVs.Content.ReadAsStringAsync());
+            errDoc.RootElement.GetProperty("code").GetString().ShouldBe("kb_vector_store_missing");
+        }
+
+        // Verify Vector Store ID setting validation.
+        using (var badVs = await harness.Client.PatchAsJsonAsync("/api/settings", new { llmKbVectorStoreId = "not-a-vs-id" }))
+        {
+            badVs.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+        }
+
+        using (var okVs = await harness.Client.PatchAsJsonAsync("/api/settings", new { llmKbVectorStoreId = "vs_test_123" }))
+        {
+            okVs.StatusCode.ShouldBe(HttpStatusCode.OK);
+            var settings = await okVs.Content.ReadFromJsonAsync<SettingsDto>();
+            settings!.LlmKbVectorStoreId.ShouldBe("vs_test_123");
+        }
+
+        LogScan.AssertClean(harness.LogSink, [fakeApiKey, "How do I split an RD maturity?"]);
     }
 }

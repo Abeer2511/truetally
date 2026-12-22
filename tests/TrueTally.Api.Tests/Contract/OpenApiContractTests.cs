@@ -1080,6 +1080,26 @@ public sealed class OpenApiContractTests
                     return await harness.Client.GetAsync("/api/llm/usage?month=2026-12");
                 },
             ],
+            ["askKbChat"] =
+            [
+                () => harness.CreateAnonymousClient().PostAsJsonAsync(
+                    "/api/kb/chat",
+                    new { messages = new[] { new { role = "user", content = "Hello" } } }),
+                async () =>
+                {
+                    await harness.UnlockAsync();
+                    return await harness.Client.PostAsJsonAsync(
+                        "/api/kb/chat",
+                        new { messages = Array.Empty<object>() });
+                },
+                async () =>
+                {
+                    await harness.UnlockAsync();
+                    return await harness.Client.PostAsJsonAsync(
+                        "/api/kb/chat",
+                        new { messages = new[] { new { role = "user", content = "How do I split an RD maturity?" } } });
+                },
+            ],
             ["listExtractionReviews"] =
             [
                 async () =>

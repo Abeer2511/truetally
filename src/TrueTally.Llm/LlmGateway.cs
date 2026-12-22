@@ -1,6 +1,8 @@
 using System.ClientModel;
 using System.ClientModel.Primitives;
 using System.Diagnostics;
+using System.Net.Http.Headers;
+using System.Text;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.AI;
@@ -24,8 +26,19 @@ public sealed class LlmGateway : ILlmGateway
     public const string ModelSettingKey = "llm.model";
     public const string SoftWarningUsdSettingKey = "llm.soft_warning_usd";
     public const string MaxInputTokensSettingKey = "llm.max_input_tokens_per_doc";
+    public const string KbVectorStoreIdSettingKey = "llm.kb_vector_store_id";
     public const string LegacyMonthlyCapUsdSettingKey = "llm.monthly_cap_usd";
     public const string LegacyWarnRatioSettingKey = "llm.warn_ratio";
+
+    private const string ResponsesEndpointUrl = "https://api.openai.com/v1/responses";
+    private const string KbChatSchemaVersion = "kb-chat-1";
+    private const string KbChatSystemInstructions =
+        "You are TrueTally's in-app knowledge base helper. Answer questions about using TrueTally and labelling entries using the attached knowledge base via file_search. Be clear, concise, and practical. If the knowledge base does not cover the question, say so plainly instead of guessing. Never ask the user to paste bank account numbers, PANs, passwords, or private statements.";
+
+    private static readonly HttpClient SharedResponsesHttpClient = new()
+    {
+        Timeout = TimeSpan.FromSeconds(60),
+    };
 
     private readonly IDbContextFactory<TrueTallyDbContext> _dbFactory;
     private readonly OpenAiKeyStore _keyStore;
@@ -80,6 +93,272 @@ public sealed class LlmGateway : ILlmGateway
         LlmStructuredRequest request,
         CancellationToken cancellationToken) =>
         ExecuteStructuredAsync(request, expectedPurpose: LlmCallPurposes.ExtractPpf, cancellationToken);
+
+    public async Task<LlmKbChatResult> AskKnowledgeBaseAsync(
+        LlmKbChatRequest request,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        if (request.Messages.Count == 0)
+        {
+            throw new ArgumentException("At least one chat message is required.", nameof(request));
+        }
+
+        foreach (var msg in request.Messages)
+        {
+            if (msg.Role is not ("user" or "assistant"))
+            {
+                throw new ArgumentException($"Unsupported chat message role '{msg.Role}'.", nameof(request));
+            }
+
+            if (string.IsNullOrWhiteSpace(msg.Content))
+            {
+                throw new ArgumentException("Chat message content cannot be blank.", nameof(request));
+            }
+        }
+
+        var (modelRequested, maxTokens, vectorStoreId) = await ReadGatewaySettingsWithKbAsync(cancellationToken)
+            .ConfigureAwait(false);
+
+        if (string.IsNullOrWhiteSpace(vectorStoreId))
+        {
+            throw new LlmGatewayException(
+                "kb_vector_store_missing",
+                "OpenAI Vector Store ID is not configured yet. Add your vs_... ID in Settings first.");
+        }
+
+        var combinedText = KbChatSystemInstructions + "\n" + string.Join("\n", request.Messages.Select(static m => m.Content));
+        var estimatedTokens = PdfVisualTextExtractor.EstimateTokens(combinedText);
+        if (estimatedTokens > maxTokens)
+        {
+            var refusedCall = await RecordCallAsync(
+                purpose: LlmCallPurposes.ChatKb,
+                documentId: null,
+                modelRequested: modelRequested,
+                modelReturned: null,
+                promptVersion: request.PromptVersion,
+                schemaVersion: KbChatSchemaVersion,
+                inputTokens: estimatedTokens,
+                outputTokens: 0,
+                costUsd: 0m,
+                latencyMs: 0,
+                outcome: LlmCallOutcomes.RefusedSize,
+                attempt: 1,
+                cancellationToken: cancellationToken).ConfigureAwait(false);
+
+            _logger.LogWarning(
+                "Event {EventCode} call {LlmCallId} document {DocumentId} purpose {Purpose} estimatedTokens {EstimatedTokens} limit {TokenLimit}",
+                LogEvents.LlmCallRefusedSize,
+                refusedCall.Id,
+                (int?)null,
+                LlmCallPurposes.ChatKb,
+                estimatedTokens,
+                maxTokens);
+
+            throw new LlmGatewayException(
+                "refused_size",
+                $"This chat is too long for a single request ({estimatedTokens:N0} estimated tokens exceeds the {maxTokens:N0} limit). Start a new chat and ask again.",
+                refusedCall.Id);
+        }
+
+        var apiKey = _keyStore.TryReadApiKey();
+        if (string.IsNullOrWhiteSpace(apiKey))
+        {
+            throw new LlmGatewayException(
+                "openai_key_missing",
+                "OpenAI API key is not configured. Add it with `--task set-openai-key` under the service account first.");
+        }
+
+        var payloadJson = JsonSerializer.Serialize(new
+        {
+            model = modelRequested,
+            instructions = KbChatSystemInstructions,
+            store = false,
+            tools = new object[]
+            {
+                new
+                {
+                    type = "file_search",
+                    vector_store_ids = new[] { vectorStoreId },
+                },
+            },
+            input = request.Messages.Select(static m => new
+            {
+                role = m.Role,
+                content = m.Content,
+            }).ToArray(),
+        });
+
+        using var httpRequest = new HttpRequestMessage(HttpMethod.Post, ResponsesEndpointUrl)
+        {
+            Content = new StringContent(payloadJson, Encoding.UTF8, "application/json"),
+        };
+        httpRequest.Headers.Authorization = new AuthenticationHeaderValue("Bearer", apiKey);
+
+        var ownedClient = _httpClientFactory?.Invoke();
+        var httpClient = ownedClient ?? SharedResponsesHttpClient;
+
+        var stopwatch = Stopwatch.StartNew();
+        HttpResponseMessage httpResponse;
+        string responseBody;
+        try
+        {
+            httpResponse = await httpClient.SendAsync(httpRequest, cancellationToken).ConfigureAwait(false);
+            responseBody = await httpResponse.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is HttpRequestException || (ex is TaskCanceledException && !cancellationToken.IsCancellationRequested))
+        {
+            stopwatch.Stop();
+            var call = await RecordCallAsync(
+                purpose: LlmCallPurposes.ChatKb,
+                documentId: null,
+                modelRequested: modelRequested,
+                modelReturned: null,
+                promptVersion: request.PromptVersion,
+                schemaVersion: KbChatSchemaVersion,
+                inputTokens: estimatedTokens,
+                outputTokens: 0,
+                costUsd: 0m,
+                latencyMs: (int)Math.Min(int.MaxValue, stopwatch.ElapsedMilliseconds),
+                outcome: LlmCallOutcomes.HttpError,
+                attempt: 1,
+                cancellationToken: cancellationToken).ConfigureAwait(false);
+
+            _logger.LogWarning(
+                "Event {EventCode} call {LlmCallId} document {DocumentId} purpose {Purpose} status {HttpStatus} attempt {Attempt}",
+                LogEvents.LlmCallFailed,
+                call.Id,
+                (int?)null,
+                LlmCallPurposes.ChatKb,
+                0,
+                1);
+
+            throw new LlmGatewayException(
+                "llm_http_error",
+                "Could not reach OpenAI right now. Check your network connection and try again.",
+                call.Id,
+                ex);
+        }
+        finally
+        {
+            ownedClient?.Dispose();
+        }
+
+        using (httpResponse)
+        {
+            stopwatch.Stop();
+            var latencyMs = (int)Math.Min(int.MaxValue, stopwatch.ElapsedMilliseconds);
+
+            if (!httpResponse.IsSuccessStatusCode)
+            {
+                var statusCode = (int)httpResponse.StatusCode;
+                var isQuota = statusCode == 429 && responseBody.Contains("insufficient_quota", StringComparison.OrdinalIgnoreCase);
+
+                var failedCall = await RecordCallAsync(
+                    purpose: LlmCallPurposes.ChatKb,
+                    documentId: null,
+                    modelRequested: modelRequested,
+                    modelReturned: null,
+                    promptVersion: request.PromptVersion,
+                    schemaVersion: KbChatSchemaVersion,
+                    inputTokens: estimatedTokens,
+                    outputTokens: 0,
+                    costUsd: 0m,
+                    latencyMs: latencyMs,
+                    outcome: LlmCallOutcomes.HttpError,
+                    attempt: 1,
+                    cancellationToken: cancellationToken).ConfigureAwait(false);
+
+                _logger.LogWarning(
+                    "Event {EventCode} call {LlmCallId} document {DocumentId} purpose {Purpose} status {HttpStatus} attempt {Attempt}",
+                    LogEvents.LlmCallFailed,
+                    failedCall.Id,
+                    (int?)null,
+                    LlmCallPurposes.ChatKb,
+                    statusCode,
+                    1);
+
+                // D-084: HTTP 429 insufficient_quota and HTTP errors are never retried automatically.
+                throw new LlmGatewayException(
+                    isQuota ? "llm_quota_exceeded" : "llm_http_error",
+                    isQuota
+                        ? "OpenAI rejected the request because your API quota has been reached. Check your OpenAI billing balance and try again."
+                        : $"The AI service returned HTTP {statusCode}. Check your API key Vector stores permission and Vector Store ID, then try again.",
+                    failedCall.Id);
+            }
+
+            if (!TryParseResponsesPayload(responseBody, modelRequested, estimatedTokens, out var parsed))
+            {
+                var invalidCall = await RecordCallAsync(
+                    purpose: LlmCallPurposes.ChatKb,
+                    documentId: null,
+                    modelRequested: modelRequested,
+                    modelReturned: null,
+                    promptVersion: request.PromptVersion,
+                    schemaVersion: KbChatSchemaVersion,
+                    inputTokens: estimatedTokens,
+                    outputTokens: 0,
+                    costUsd: 0m,
+                    latencyMs: latencyMs,
+                    outcome: LlmCallOutcomes.InvalidJson,
+                    attempt: 1,
+                    cancellationToken: cancellationToken).ConfigureAwait(false);
+
+                _logger.LogWarning(
+                    "Event {EventCode} call {LlmCallId} document {DocumentId} purpose {Purpose} attempt {Attempt} outcome {Outcome}",
+                    LogEvents.LlmCallFailed,
+                    invalidCall.Id,
+                    (int?)null,
+                    LlmCallPurposes.ChatKb,
+                    1,
+                    LlmCallOutcomes.InvalidJson);
+
+                throw new LlmGatewayException(
+                    "llm_invalid_response",
+                    "The AI service returned an unreadable or empty reply. Please try asking again.",
+                    invalidCall.Id);
+            }
+
+            var modelReturned = Truncate(parsed.ModelReturned, 40);
+            var costUsd = LlmPricing.ComputeCostUsd(modelReturned, parsed.InputTokens, parsed.OutputTokens);
+
+            var okCall = await RecordCallAsync(
+                purpose: LlmCallPurposes.ChatKb,
+                documentId: null,
+                modelRequested: modelRequested,
+                modelReturned: modelReturned,
+                promptVersion: request.PromptVersion,
+                schemaVersion: KbChatSchemaVersion,
+                inputTokens: parsed.InputTokens,
+                outputTokens: parsed.OutputTokens,
+                costUsd: costUsd,
+                latencyMs: latencyMs,
+                outcome: LlmCallOutcomes.Ok,
+                attempt: 1,
+                cancellationToken: cancellationToken).ConfigureAwait(false);
+
+            _logger.LogInformation(
+                "Event {EventCode} call {LlmCallId} document {DocumentId} purpose {Purpose} attempt {Attempt} inTokens {InputTokens} outTokens {OutputTokens} latencyMs {LatencyMs}",
+                LogEvents.LlmCallCompleted,
+                okCall.Id,
+                (int?)null,
+                LlmCallPurposes.ChatKb,
+                1,
+                parsed.InputTokens,
+                parsed.OutputTokens,
+                latencyMs);
+
+            return new LlmKbChatResult(
+                LlmCallId: okCall.Id,
+                Reply: parsed.Reply,
+                Citations: parsed.Citations,
+                ModelReturned: modelReturned,
+                InputTokens: parsed.InputTokens,
+                OutputTokens: parsed.OutputTokens,
+                CostUsd: costUsd,
+                LatencyMs: latencyMs);
+        }
+    }
 
     internal async Task<LlmStructuredResult> ExecuteStructuredAsync(
         LlmStructuredRequest request,
@@ -313,10 +592,20 @@ public sealed class LlmGateway : ILlmGateway
 
     private async Task<(string Model, int MaxInputTokens)> ReadGatewaySettingsAsync(CancellationToken cancellationToken)
     {
+        var (model, maxTokens, _) = await ReadGatewaySettingsWithKbAsync(cancellationToken).ConfigureAwait(false);
+        return (model, maxTokens);
+    }
+
+    private async Task<(string Model, int MaxInputTokens, string? KbVectorStoreId)> ReadGatewaySettingsWithKbAsync(
+        CancellationToken cancellationToken)
+    {
         await using var db = await _dbFactory.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
         var rows = await db.Settings
             .AsNoTracking()
-            .Where(static s => s.Key == ModelSettingKey || s.Key == MaxInputTokensSettingKey)
+            .Where(static s =>
+                s.Key == ModelSettingKey
+                || s.Key == MaxInputTokensSettingKey
+                || s.Key == KbVectorStoreIdSettingKey)
             .ToDictionaryAsync(static s => s.Key, static s => s.ValueJson, cancellationToken)
             .ConfigureAwait(false);
 
@@ -352,7 +641,23 @@ public sealed class LlmGateway : ILlmGateway
             }
         }
 
-        return (model, maxTokens);
+        string? vectorStoreId = null;
+        if (rows.TryGetValue(KbVectorStoreIdSettingKey, out var vsJson))
+        {
+            try
+            {
+                var parsedVs = JsonSerializer.Deserialize<string?>(vsJson)?.Trim();
+                if (!string.IsNullOrWhiteSpace(parsedVs))
+                {
+                    vectorStoreId = parsedVs;
+                }
+            }
+            catch (JsonException)
+            {
+            }
+        }
+
+        return (model, maxTokens, vectorStoreId);
     }
 
     private async Task<LlmCallEntity> RecordCallAsync(
@@ -391,6 +696,145 @@ public sealed class LlmGateway : ILlmGateway
         db.LlmCalls.Add(entity);
         await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
         return entity;
+    }
+
+    private sealed record ParsedResponsePayload(
+        string Reply,
+        IReadOnlyList<LlmKbCitation> Citations,
+        string ModelReturned,
+        int InputTokens,
+        int OutputTokens);
+
+    private static bool TryParseResponsesPayload(
+        string responseBody,
+        string fallbackModel,
+        int fallbackInputTokens,
+        out ParsedResponsePayload parsed)
+    {
+        parsed = new ParsedResponsePayload(string.Empty, [], fallbackModel, fallbackInputTokens, 0);
+        if (string.IsNullOrWhiteSpace(responseBody))
+        {
+            return false;
+        }
+
+        try
+        {
+            using var doc = JsonDocument.Parse(responseBody);
+            var root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object)
+            {
+                return false;
+            }
+
+            var textParts = new List<string>();
+            var citations = new List<LlmKbCitation>();
+            var seenCitations = new HashSet<(string?, string)>();
+
+            if (root.TryGetProperty("output", out var outputEl) && outputEl.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var item in outputEl.EnumerateArray())
+                {
+                    if (item.ValueKind != JsonValueKind.Object)
+                    {
+                        continue;
+                    }
+
+                    if (item.TryGetProperty("type", out var typeEl)
+                        && string.Equals(typeEl.GetString(), "message", StringComparison.Ordinal)
+                        && item.TryGetProperty("content", out var contentEl)
+                        && contentEl.ValueKind == JsonValueKind.Array)
+                    {
+                        foreach (var part in contentEl.EnumerateArray())
+                        {
+                            if (part.ValueKind != JsonValueKind.Object)
+                            {
+                                continue;
+                            }
+
+                            if (part.TryGetProperty("type", out var partTypeEl)
+                                && string.Equals(partTypeEl.GetString(), "output_text", StringComparison.Ordinal))
+                            {
+                                if (part.TryGetProperty("text", out var textEl) && textEl.ValueKind == JsonValueKind.String)
+                                {
+                                    var text = textEl.GetString();
+                                    if (!string.IsNullOrWhiteSpace(text))
+                                    {
+                                        textParts.Add(text);
+                                    }
+                                }
+
+                                if (part.TryGetProperty("annotations", out var annEl) && annEl.ValueKind == JsonValueKind.Array)
+                                {
+                                    foreach (var ann in annEl.EnumerateArray())
+                                    {
+                                        if (ann.ValueKind != JsonValueKind.Object
+                                            || !ann.TryGetProperty("type", out var annTypeEl)
+                                            || !string.Equals(annTypeEl.GetString(), "file_citation", StringComparison.Ordinal))
+                                        {
+                                            continue;
+                                        }
+
+                                        var filename = ann.TryGetProperty("filename", out var fnEl) && fnEl.ValueKind == JsonValueKind.String
+                                            ? fnEl.GetString()?.Trim()
+                                            : null;
+                                        if (string.IsNullOrWhiteSpace(filename))
+                                        {
+                                            continue;
+                                        }
+
+                                        var fileId = ann.TryGetProperty("file_id", out var fiEl) && fiEl.ValueKind == JsonValueKind.String
+                                            ? fiEl.GetString()?.Trim()
+                                            : null;
+
+                                        if (seenCitations.Add((fileId, filename)))
+                                        {
+                                            citations.Add(new LlmKbCitation(fileId, filename));
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            var reply = textParts.Count > 0
+                ? string.Join("\n\n", textParts)
+                : root.TryGetProperty("output_text", out var topTextEl) && topTextEl.ValueKind == JsonValueKind.String
+                    ? topTextEl.GetString() ?? string.Empty
+                    : string.Empty;
+
+            if (string.IsNullOrWhiteSpace(reply))
+            {
+                return false;
+            }
+
+            var modelReturned = root.TryGetProperty("model", out var modelEl) && modelEl.ValueKind == JsonValueKind.String
+                ? modelEl.GetString() ?? fallbackModel
+                : fallbackModel;
+
+            var inputTokens = fallbackInputTokens;
+            var outputTokens = 0;
+            if (root.TryGetProperty("usage", out var usageEl) && usageEl.ValueKind == JsonValueKind.Object)
+            {
+                if (usageEl.TryGetProperty("input_tokens", out var inEl) && inEl.TryGetInt32(out var parsedIn))
+                {
+                    inputTokens = parsedIn;
+                }
+
+                if (usageEl.TryGetProperty("output_tokens", out var outEl) && outEl.TryGetInt32(out var parsedOut))
+                {
+                    outputTokens = parsedOut;
+                }
+            }
+
+            parsed = new ParsedResponsePayload(reply.Trim(), citations, modelReturned, inputTokens, outputTokens);
+            return true;
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
     }
 
     private static bool TryParseValidJson(string rawText, out string normalizedJson)

@@ -72,6 +72,7 @@ public sealed class LocalDbMigrationRoundTripTests(LocalDbDatabaseFixture fixtur
             var allowManualEntriesResetCleanup = allMigrations.Single(m => m.EndsWith("_AllowManualEntriesResetCleanup", StringComparison.Ordinal));
             var addMutualFundSips = allMigrations.Single(m => m.EndsWith("_AddMutualFundSips", StringComparison.Ordinal));
             var addCounterpartyRuleSplits = allMigrations.Single(m => m.EndsWith("_AddCounterpartyRuleSplits", StringComparison.Ordinal));
+            var addChatKbLlmPurpose = allMigrations.Single(m => m.EndsWith("_AddChatKbLlmPurpose", StringComparison.Ordinal));
 
             await migrator.MigrateAsync(initialEmpty);
             (await db.Database.GetAppliedMigrationsAsync()).ShouldBe([initialEmpty]);
@@ -129,11 +130,14 @@ public sealed class LocalDbMigrationRoundTripTests(LocalDbDatabaseFixture fixtur
             await migrator.MigrateAsync(addCounterpartyRuleSplits);
             (await db.Database.GetAppliedMigrationsAsync()).ShouldBe([initialEmpty, stage1, triggers, simplify, backupMirror, staging, stage3, refineCred, ruleAmount, roundingAdjustments, stage4, accountMaturityDate, cardImportAndDepositUx, allowUnusedAccountCleanup, addAccountLoanGroup, allowManualEntriesResetCleanup, addMutualFundSips, addCounterpartyRuleSplits]);
 
+            await migrator.MigrateAsync(addChatKbLlmPurpose);
+            (await db.Database.GetAppliedMigrationsAsync()).ShouldBe([initialEmpty, stage1, triggers, simplify, backupMirror, staging, stage3, refineCred, ruleAmount, roundingAdjustments, stage4, accountMaturityDate, cardImportAndDepositUx, allowUnusedAccountCleanup, addAccountLoanGroup, allowManualEntriesResetCleanup, addMutualFundSips, addCounterpartyRuleSplits, addChatKbLlmPurpose]);
+
             await migrator.MigrateAsync("0");
             (await db.Database.GetAppliedMigrationsAsync()).ShouldBeEmpty();
 
             await migrator.MigrateAsync();
-            (await db.Database.GetAppliedMigrationsAsync()).ShouldBe([initialEmpty, stage1, triggers, simplify, backupMirror, staging, stage3, refineCred, ruleAmount, roundingAdjustments, stage4, accountMaturityDate, cardImportAndDepositUx, allowUnusedAccountCleanup, addAccountLoanGroup, allowManualEntriesResetCleanup, addMutualFundSips, addCounterpartyRuleSplits]);
+            (await db.Database.GetAppliedMigrationsAsync()).ShouldBe([initialEmpty, stage1, triggers, simplify, backupMirror, staging, stage3, refineCred, ruleAmount, roundingAdjustments, stage4, accountMaturityDate, cardImportAndDepositUx, allowUnusedAccountCleanup, addAccountLoanGroup, allowManualEntriesResetCleanup, addMutualFundSips, addCounterpartyRuleSplits, addChatKbLlmPurpose]);
         }
         finally
         {
@@ -453,6 +457,7 @@ public sealed class LocalDbMigrationRoundTripTests(LocalDbDatabaseFixture fixtur
             var allowManualEntriesResetCleanup = allMigrations.Single(m => m.EndsWith("_AllowManualEntriesResetCleanup", StringComparison.Ordinal));
             var addMutualFundSips = allMigrations.Single(m => m.EndsWith("_AddMutualFundSips", StringComparison.Ordinal));
             var addCounterpartyRuleSplits = allMigrations.Single(m => m.EndsWith("_AddCounterpartyRuleSplits", StringComparison.Ordinal));
+            var addChatKbLlmPurpose = allMigrations.Single(m => m.EndsWith("_AddChatKbLlmPurpose", StringComparison.Ordinal));
 
             await migrator.MigrateAsync(allowUnusedAccountCleanup);
             await db.Database.ExecuteSqlRawAsync("""

@@ -546,5 +546,8 @@ public sealed class SbiAndIciciCardExtractionTests
 
         public Task<LlmStructuredResult> ExtractPpfStatementAsync(LlmStructuredRequest request, CancellationToken cancellationToken) =>
             throw new NotSupportedException();
+
+        public Task<LlmKbChatResult> AskKnowledgeBaseAsync(LlmKbChatRequest request, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
     }
 }

@@ -25,6 +25,7 @@ describe("SettingsPage", () => {
         if (url.endsWith("/api/settings") && method === "GET") {
           return jsonResponse({
             llmModel: "gpt-4o-mini",
+            llmKbVectorStoreId: null,
             llmSoftWarningUsd: "2.00",
             llmMaxInputTokensPerDoc: 40000,
             casparserPythonPath: null,
@@ -61,8 +62,19 @@ describe("SettingsPage", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("no spaces");
     expect(savedBody).toBeNull();
 
-    // Non-100 split rejected client-side.
+    // Invalid Vector Store ID rejected client-side.
     fireEvent.change(modelInput, { target: { value: "gpt-5-mini" } });
+    fireEvent.change(screen.getByLabelText("OpenAI Vector Store ID (Ask KB)"), {
+      target: { value: "invalid_id" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("start with vs_");
+    expect(savedBody).toBeNull();
+
+    // Non-100 split rejected client-side.
+    fireEvent.change(screen.getByLabelText("OpenAI Vector Store ID (Ask KB)"), {
+      target: { value: "vs_abc123" },
+    });
     fireEvent.change(screen.getByLabelText("Need target (%)"), { target: { value: "60" } });
     fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("adding up to 100");
@@ -86,6 +98,7 @@ describe("SettingsPage", () => {
     await waitFor(() => {
       expect(savedBody).toEqual({
         llmModel: "gpt-5-mini",
+        llmKbVectorStoreId: "vs_abc123",
         llmSoftWarningUsd: "5.00",
         llmMaxInputTokensPerDoc: 40000,
         casparserPythonPath: null,

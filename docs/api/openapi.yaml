@@ -1121,6 +1121,28 @@ paths:
         '400': { $ref: '#/components/responses/Problem' }
         '401': { $ref: '#/components/responses/Problem' }
 
+  /api/kb/chat:
+    post:
+      tags: [llm]
+      operationId: askKbChat
+      description: Sends a KB-only question and recent browser-tab chat turns to OpenAI Responses API file_search using the configured Vector Store ID (no ledger data sent, store=false).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/KbChatRequest' }
+      responses:
+        '200':
+          description: Assistant reply grounded in the configured OpenAI Vector Store
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/KbChatResponse' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/Problem' }
+        '502': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+
   /api/extraction-reviews:
     get:
       tags: [documents]
@@ -2472,9 +2494,51 @@ components:
           type: integer
           minimum: 1000
           maximum: 500000
+        llmKbVectorStoreId:
+          type: [string, 'null']
+          maxLength: 100
+          description: OpenAI Platform Vector Store ID (vs_...) used by the KB-only Ask KB chat drawer.
         casparserPythonPath:
           type: [string, 'null']
           maxLength: 400
+
+    KbChatMessage:
+      type: object
+      required: [role, content]
+      properties:
+        role: { type: string, enum: [user, assistant] }
+        content: { type: string, minLength: 1, maxLength: 8000 }
+
+    KbChatRequest:
+      type: object
+      required: [messages]
+      properties:
+        messages:
+          type: array
+          minItems: 1
+          maxItems: 20
+          items: { $ref: '#/components/schemas/KbChatMessage' }
+
+    KbChatCitation:
+      type: object
+      required: [filename]
+      properties:
+        fileId: { type: [string, 'null'] }
+        filename: { type: string }
+
+    KbChatResponse:
+      type: object
+      required: [reply, citations, modelReturned, inputTokens, outputTokens, costUsd, llmCallId]
+      properties:
+        reply: { type: string }
+        citations:
+          type: array
+          items: { $ref: '#/components/schemas/KbChatCitation' }
+        modelReturned: { type: string }
+        inputTokens: { type: integer }
+        outputTokens: { type: integer }
+        costUsd: { type: string, pattern: '^\d{1,8}\.\d{6}$' }
+        llmCallId: { type: integer, format: int64 }
 
     LlmCallSummary:
       type: object

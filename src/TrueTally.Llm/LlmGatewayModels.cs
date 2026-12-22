@@ -23,7 +23,33 @@ public interface ILlmGateway
     Task<LlmStructuredResult> ExtractPpfStatementAsync(
         LlmStructuredRequest request,
         CancellationToken cancellationToken);
+
+    Task<LlmKbChatResult> AskKnowledgeBaseAsync(
+        LlmKbChatRequest request,
+        CancellationToken cancellationToken);
 }
+
+public sealed record LlmChatMessage(
+    string Role,
+    string Content);
+
+public sealed record LlmKbChatRequest(
+    IReadOnlyList<LlmChatMessage> Messages,
+    string PromptVersion = "kb-chat-v1");
+
+public sealed record LlmKbCitation(
+    string? FileId,
+    string Filename);
+
+public sealed record LlmKbChatResult(
+    long LlmCallId,
+    string Reply,
+    IReadOnlyList<LlmKbCitation> Citations,
+    string ModelReturned,
+    int InputTokens,
+    int OutputTokens,
+    decimal CostUsd,
+    int LatencyMs);
 
 public sealed record LlmStructuredRequest(
     string Purpose,

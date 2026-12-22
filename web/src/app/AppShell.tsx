@@ -11,6 +11,7 @@ import {
   LayoutDashboard,
   Lock,
   Menu,
+  MessageSquareText,
   Settings,
   TrendingUp,
   Upload,
@@ -20,6 +21,7 @@ import {
 } from "lucide-react";
 import { fetchHealth } from "@/api/client";
 import { useLockMutation } from "@/features/auth/useSession";
+import { KbChatDrawer, type ChatTurn } from "@/features/kb/KbChatDrawer";
 import { cn } from "@/lib/utils";
 import { Button } from "@/ui/button";
 
@@ -40,8 +42,11 @@ const NAV_ITEMS = [
 
 export function AppShell() {
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [kbChatOpen, setKbChatOpen] = useState(false);
+  const [kbChatTurns, setKbChatTurns] = useState<ChatTurn[]>([]);
   const menuButtonRef = useRef<HTMLButtonElement | null>(null);
   const closeDrawerButtonRef = useRef<HTMLButtonElement | null>(null);
+  const askKbButtonRef = useRef<HTMLButtonElement | null>(null);
 
   const lockMutation = useLockMutation();
 
@@ -175,6 +180,17 @@ export function AppShell() {
 
           <div className="flex items-center gap-3">
             <Button
+              ref={askKbButtonRef}
+              type="button"
+              variant="outline"
+              size="sm"
+              aria-expanded={kbChatOpen}
+              onClick={() => setKbChatOpen(true)}
+            >
+              <MessageSquareText className="size-icon-sm" strokeWidth={1.5} aria-hidden="true" />
+              <span>Ask KB</span>
+            </Button>
+            <Button
               type="button"
               variant="outline"
               size="sm"
@@ -194,6 +210,14 @@ export function AppShell() {
           <Outlet />
         </main>
       </div>
+
+      <KbChatDrawer
+        open={kbChatOpen}
+        onClose={() => setKbChatOpen(false)}
+        turns={kbChatTurns}
+        onTurnsChange={setKbChatTurns}
+        returnFocusRef={askKbButtonRef}
+      />
     </div>
   );
 }

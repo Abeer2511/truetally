@@ -260,6 +260,169 @@ public sealed class LlmGatewayTests
         columnSeparated[0].Lines.ShouldBe(["Hello | World", "Row2"]);
     }
 
+    [Fact]
+    public async Task Kb_chat_sends_responses_file_search_with_store_false_parses_citations_and_records_cost()
+    {
+        await using var dbOwner = new TemporaryLocalDb();
+        await dbOwner.InitializeAsync();
+        var keysDir = CreateTempKeysDir();
+        try
+        {
+            await using (var setupDb = dbOwner.CreateDbContext())
+            {
+                setupDb.Settings.Add(new TrueTally.Data.Entities.SettingEntity
+                {
+                    Key = LlmGateway.KbVectorStoreIdSettingKey,
+                    ValueJson = "\"vs_test_kb_123\"",
+                    CreatedAt = DateTimeOffset.UtcNow,
+                    UpdatedAt = DateTimeOffset.UtcNow,
+                });
+                await setupDb.SaveChangesAsync();
+            }
+
+            var keyStore = new OpenAiKeyStore(keysDir, new InMemoryTestKeyProtector());
+            keyStore.SaveApiKey("sk-test-kb-secret");
+
+            var capturedBodies = new List<string>();
+            var capturedPaths = new List<string>();
+            var handler = new ScriptedHttpHandler((requestBody, requestUri) =>
+            {
+                capturedBodies.Add(requestBody);
+                capturedPaths.Add(requestUri);
+                return (HttpStatusCode.OK, """
+                    {
+                      "id": "resp_1",
+                      "model": "gpt-6-luna",
+                      "output": [
+                        { "type": "file_search_call", "id": "fs_1", "status": "completed" },
+                        {
+                          "type": "message",
+                          "role": "assistant",
+                          "content": [
+                            {
+                              "type": "output_text",
+                              "text": "Split the maturity credit into principal and **Interest**.",
+                              "annotations": [
+                                { "type": "file_citation", "file_id": "file_1", "filename": "01-rd-maturity-split.md" },
+                                { "type": "file_citation", "file_id": "file_1", "filename": "01-rd-maturity-split.md" }
+                              ]
+                            }
+                          ]
+                        }
+                      ],
+                      "usage": { "input_tokens": 1000, "output_tokens": 200, "total_tokens": 1200 }
+                    }
+                    """);
+            });
+
+            var gateway = new LlmGateway(
+                dbOwner,
+                keyStore,
+                new FixedTimeProvider(new DateTimeOffset(2026, 12, 22, 16, 0, 0, TimeSpan.Zero)),
+                NullLogger<LlmGateway>.Instance,
+                () => new HttpClient(handler, disposeHandler: false));
+
+            var result = await gateway.AskKnowledgeBaseAsync(
+                new LlmKbChatRequest([
+                    new LlmChatMessage("user", "How do I record an RD maturity?"),
+                    new LlmChatMessage("assistant", "Use a Transfer entry."),
+                    new LlmChatMessage("user", "What about the interest part?"),
+                ]),
+                CancellationToken.None);
+
+            result.Reply.ShouldBe("Split the maturity credit into principal and **Interest**.");
+            result.Citations.Count.ShouldBe(1);
+            result.Citations[0].FileId.ShouldBe("file_1");
+            result.Citations[0].Filename.ShouldBe("01-rd-maturity-split.md");
+            result.InputTokens.ShouldBe(1000);
+            result.OutputTokens.ShouldBe(200);
+            result.CostUsd.ShouldBe(0.000720m);
+
+            capturedPaths.ShouldBe(["https://api.openai.com/v1/responses"]);
+            using var wireDoc = JsonDocument.Parse(capturedBodies[0]);
+            wireDoc.RootElement.GetProperty("store").GetBoolean().ShouldBeFalse();
+            var tool = wireDoc.RootElement.GetProperty("tools")[0];
+            tool.GetProperty("type").GetString().ShouldBe("file_search");
+            tool.GetProperty("vector_store_ids")[0].GetString().ShouldBe("vs_test_kb_123");
+            wireDoc.RootElement.GetProperty("input").GetArrayLength().ShouldBe(3);
+
+            await using var db = dbOwner.CreateDbContext();
+            var logged = await db.LlmCalls.SingleAsync();
+            logged.Purpose.ShouldBe(LlmCallPurposes.ChatKb);
+            logged.DocumentId.ShouldBeNull();
+            logged.Outcome.ShouldBe(LlmCallOutcomes.Ok);
+            logged.CostUsd.ShouldBe(0.000720m);
+        }
+        finally
+        {
+            Directory.Delete(keysDir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task Kb_chat_handles_missing_vector_store_and_does_not_retry_quota_errors()
+    {
+        await using var dbOwner = new TemporaryLocalDb();
+        await dbOwner.InitializeAsync();
+        var keysDir = CreateTempKeysDir();
+        try
+        {
+            var keyStore = new OpenAiKeyStore(keysDir, new InMemoryTestKeyProtector());
+            keyStore.SaveApiKey("sk-test-kb-secret");
+
+            var httpCalls = 0;
+            var handler = new ScriptedHttpHandler(_ =>
+            {
+                httpCalls++;
+                return (HttpStatusCode.TooManyRequests, """
+                    { "error": { "code": "insufficient_quota", "message": "Quota exceeded." } }
+                    """);
+            });
+
+            var gateway = new LlmGateway(
+                dbOwner,
+                keyStore,
+                new FixedTimeProvider(new DateTimeOffset(2026, 12, 22, 16, 0, 0, TimeSpan.Zero)),
+                NullLogger<LlmGateway>.Instance,
+                () => new HttpClient(handler, disposeHandler: false));
+
+            var missingEx = await Should.ThrowAsync<LlmGatewayException>(() =>
+                gateway.AskKnowledgeBaseAsync(
+                    new LlmKbChatRequest([new LlmChatMessage("user", "Hello")]),
+                    CancellationToken.None));
+            missingEx.Code.ShouldBe("kb_vector_store_missing");
+            httpCalls.ShouldBe(0);
+
+            await using (var setupDb = dbOwner.CreateDbContext())
+            {
+                setupDb.Settings.Add(new TrueTally.Data.Entities.SettingEntity
+                {
+                    Key = LlmGateway.KbVectorStoreIdSettingKey,
+                    ValueJson = "\"vs_test_kb_456\"",
+                    CreatedAt = DateTimeOffset.UtcNow,
+                    UpdatedAt = DateTimeOffset.UtcNow,
+                });
+                await setupDb.SaveChangesAsync();
+            }
+
+            var quotaEx = await Should.ThrowAsync<LlmGatewayException>(() =>
+                gateway.AskKnowledgeBaseAsync(
+                    new LlmKbChatRequest([new LlmChatMessage("user", "Hello")]),
+                    CancellationToken.None));
+            quotaEx.Code.ShouldBe("llm_quota_exceeded");
+            httpCalls.ShouldBe(1);
+
+            await using var db = dbOwner.CreateDbContext();
+            var logged = await db.LlmCalls.SingleAsync();
+            logged.Purpose.ShouldBe(LlmCallPurposes.ChatKb);
+            logged.Outcome.ShouldBe(LlmCallOutcomes.HttpError);
+        }
+        finally
+        {
+            Directory.Delete(keysDir, recursive: true);
+        }
+    }
+
     private static LlmStructuredRequest BuildRequest(
         string text,
         string purpose = LlmCallPurposes.ExtractCard) =>
@@ -281,9 +444,20 @@ public sealed class LlmGatewayTests
         return dir;
     }
 
-    private sealed class ScriptedHttpHandler(Func<string, (HttpStatusCode Status, string Body)> responder)
-        : HttpMessageHandler
+    private sealed class ScriptedHttpHandler : HttpMessageHandler
     {
+        private readonly Func<string, string, (HttpStatusCode Status, string Body)> _responder;
+
+        public ScriptedHttpHandler(Func<string, (HttpStatusCode Status, string Body)> responder)
+        {
+            _responder = (body, _) => responder(body);
+        }
+
+        public ScriptedHttpHandler(Func<string, string, (HttpStatusCode Status, string Body)> responder)
+        {
+            _responder = responder;
+        }
+
         protected override async Task<HttpResponseMessage> SendAsync(
             HttpRequestMessage request,
             CancellationToken cancellationToken)
@@ -291,7 +465,7 @@ public sealed class LlmGatewayTests
             var body = request.Content is null
                 ? string.Empty
                 : await request.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
-            var (status, responseJson) = responder(body);
+            var (status, responseJson) = _responder(body, request.RequestUri?.ToString() ?? string.Empty);
             return new HttpResponseMessage(status)
             {
                 Content = new StringContent(responseJson, Encoding.UTF8, "application/json"),

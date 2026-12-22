@@ -848,6 +848,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/kb/chat": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Sends a KB-only question and recent browser-tab chat turns to OpenAI Responses API file_search using the configured Vector Store ID (no ledger data sent, store=false). */
+        post: operations["askKbChat"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/extraction-reviews": {
         parameters: {
             query?: never;
@@ -1834,7 +1851,31 @@ export interface components {
             llmModel?: string;
             llmSoftWarningUsd?: components["schemas"]["NullableMoney"];
             llmMaxInputTokensPerDoc?: number;
+            /** @description OpenAI Platform Vector Store ID (vs_...) used by the KB-only Ask KB chat drawer. */
+            llmKbVectorStoreId?: string | null;
             casparserPythonPath?: string | null;
+        };
+        KbChatMessage: {
+            /** @enum {string} */
+            role: "user" | "assistant";
+            content: string;
+        };
+        KbChatRequest: {
+            messages: components["schemas"]["KbChatMessage"][];
+        };
+        KbChatCitation: {
+            fileId?: string | null;
+            filename: string;
+        };
+        KbChatResponse: {
+            reply: string;
+            citations: components["schemas"]["KbChatCitation"][];
+            modelReturned: string;
+            inputTokens: number;
+            outputTokens: number;
+            costUsd: string;
+            /** Format: int64 */
+            llmCallId: number;
         };
         LlmCallSummary: {
             /** Format: int64 */
@@ -3818,6 +3859,35 @@ export interface operations {
             };
             400: components["responses"]["Problem"];
             401: components["responses"]["Problem"];
+        };
+    };
+    askKbChat: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["KbChatRequest"];
+            };
+        };
+        responses: {
+            /** @description Assistant reply grounded in the configured OpenAI Vector Store */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KbChatResponse"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            429: components["responses"]["Problem"];
+            502: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
         };
     };
     listExtractionReviews: {

@@ -50,6 +50,10 @@ export type ExtractionReview = components["schemas"]["ExtractionReview"];
 export type ExtractionReviewState = components["schemas"]["ExtractionReviewState"];
 export type ExtractionReviewUpdateInput = components["schemas"]["ExtractionReviewUpdateInput"];
 export type LlmUsage = components["schemas"]["LlmUsage"];
+export type KbChatMessage = components["schemas"]["KbChatMessage"];
+export type KbChatRequest = components["schemas"]["KbChatRequest"];
+export type KbChatCitation = components["schemas"]["KbChatCitation"];
+export type KbChatResponse = components["schemas"]["KbChatResponse"];
 export type Settings = components["schemas"]["Settings"];
 export type FixedDeposit = components["schemas"]["FixedDeposit"];
 export type FixedDepositInput = components["schemas"]["FixedDepositInput"];
@@ -768,4 +772,9 @@ export async function deleteSip(sipId: number): Promise<void> {
     params: { path: { sipId } },
   });
   unwrapEmpty(result);
+}
+
+export async function askKbChat(body: KbChatRequest): Promise<KbChatResponse> {
+  const result = await api.POST("/api/kb/chat", { body });
+  return unwrap(result);
 }

@@ -22,6 +22,7 @@ public sealed record SettingsDto(
     [property: JsonPropertyName("llmModel")] string LlmModel = LlmGateway.DefaultModel,
     [property: JsonPropertyName("llmSoftWarningUsd")] string? LlmSoftWarningUsd = null,
     [property: JsonPropertyName("llmMaxInputTokensPerDoc")] int LlmMaxInputTokensPerDoc = LlmGateway.DefaultMaxInputTokensPerDoc,
+    [property: JsonPropertyName("llmKbVectorStoreId")] string? LlmKbVectorStoreId = null,
     [property: JsonPropertyName("casparserPythonPath")] string? CasparserPythonPath = null);
 
 public static class SettingsEndpoints
@@ -229,6 +230,45 @@ public static class SettingsEndpoints
                         context.RequestAborted).ConfigureAwait(false);
                 }
 
+                if (root.TryGetProperty("llmKbVectorStoreId", out var kbVsEl))
+                {
+                    string? kbVectorStoreId;
+                    if (kbVsEl.ValueKind == JsonValueKind.Null)
+                    {
+                        kbVectorStoreId = null;
+                    }
+                    else if (kbVsEl.ValueKind == JsonValueKind.String)
+                    {
+                        kbVectorStoreId = kbVsEl.GetString()?.Trim();
+                        if (string.IsNullOrEmpty(kbVectorStoreId))
+                        {
+                            kbVectorStoreId = null;
+                        }
+                        else if (kbVectorStoreId.Length > 100
+                            || kbVectorStoreId.Any(char.IsWhiteSpace)
+                            || !kbVectorStoreId.StartsWith("vs_", StringComparison.Ordinal))
+                        {
+                            return ApiMessages.ValidationProblem("OpenAI Vector Store ID must start with vs_ and contain no spaces (up to 100 characters), or be left blank.");
+                        }
+                    }
+                    else
+                    {
+                        return ApiMessages.ValidationProblem("OpenAI Vector Store ID must be text starting with vs_ or left blank.");
+                    }
+
+                    if (!string.Equals(kbVectorStoreId, current.LlmKbVectorStoreId, StringComparison.Ordinal))
+                    {
+                        changedKeys.Add("llmKbVectorStoreId");
+                    }
+
+                    await UpsertSettingAsync(
+                        db,
+                        LlmGateway.KbVectorStoreIdSettingKey,
+                        JsonSerializer.Serialize(kbVectorStoreId),
+                        now,
+                        context.RequestAborted).ConfigureAwait(false);
+                }
+
                 if (root.TryGetProperty("casparserPythonPath", out var pyEl))
                 {
                     string? pythonPath;
@@ -299,6 +339,7 @@ public static class SettingsEndpoints
                 || s.Key == LlmGateway.ModelSettingKey
                 || s.Key == LlmGateway.SoftWarningUsdSettingKey
                 || s.Key == LlmGateway.MaxInputTokensSettingKey
+                || s.Key == LlmGateway.KbVectorStoreIdSettingKey
                 || s.Key == CasparserPythonPathKey)
             .ToDictionaryAsync(static s => s.Key, static s => s.ValueJson, cancellationToken)
             .ConfigureAwait(false);
@@ -327,11 +368,15 @@ public static class SettingsEndpoints
             ? JsonSerializer.Deserialize<int>(maxTokJson)
             : LlmGateway.DefaultMaxInputTokensPerDoc;
 
+        string? kbVectorStoreId = rows.TryGetValue(LlmGateway.KbVectorStoreIdSettingKey, out var kbVsJson)
+            ? JsonSerializer.Deserialize<string?>(kbVsJson)
+            : null;
+
         string? pythonPath = rows.TryGetValue(CasparserPythonPathKey, out var pyJson)
             ? JsonSerializer.Deserialize<string?>(pyJson)
             : null;
 
-        return new SettingsDto(split, idleMinutes, externalPath, llmModel, softWarningUsd, maxInputTokens, pythonPath);
+        return new SettingsDto(split, idleMinutes, externalPath, llmModel, softWarningUsd, maxInputTokens, kbVectorStoreId, pythonPath);
     }
 
     private static async Task UpsertSettingAsync(
