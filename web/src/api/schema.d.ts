@@ -1034,6 +1034,70 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/investments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["listInvestments"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/investments/{instrumentId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["getInvestmentDetail"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sips": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["listSips"];
+        put?: never;
+        post: operations["createSip"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sips/{sipId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete: operations["deleteSip"];
+        options?: never;
+        head?: never;
+        patch: operations["updateSip"];
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -1997,6 +2061,117 @@ export interface components {
             fixedDepositsCount: number;
             insurancePoliciesCount: number;
             loansCount: number;
+        };
+        /** @enum {string} */
+        SipFrequency: "weekly" | "monthly" | "quarterly";
+        InvestmentHolding: {
+            instrumentId: number;
+            kind: components["schemas"]["InstrumentKind"];
+            symbol: string | null;
+            isin: string | null;
+            name: string;
+            currency: components["schemas"]["Currency"];
+            accountId: number;
+            accountName: string;
+            /** Format: date */
+            asOf: string;
+            units: string | null;
+            price: string | null;
+            valueInr: components["schemas"]["Money"];
+            costInr: components["schemas"]["NullableMoney"];
+            unrealisedGainInr: components["schemas"]["NullableMoney"];
+            unrealisedGainPercent: number | null;
+            origin: components["schemas"]["ValuationOrigin"];
+            /** Format: date */
+            previousAsOf: string | null;
+            previousValueInr: components["schemas"]["NullableMoney"];
+            valueChangeInr: components["schemas"]["NullableMoney"];
+            priceChange: string | null;
+            unitChange: string | null;
+            activeSipCount: number;
+            monthlySipTotal: components["schemas"]["Money"];
+            historyCount: number;
+        };
+        InvestmentSnapshotPoint: {
+            id: number;
+            /** Format: date */
+            asOf: string;
+            units: string | null;
+            price: string | null;
+            value: string;
+            currency: components["schemas"]["Currency"];
+            valueInr: components["schemas"]["Money"];
+            costInr: components["schemas"]["NullableMoney"];
+            unrealisedGainInr: components["schemas"]["NullableMoney"];
+            origin: components["schemas"]["ValuationOrigin"];
+            documentId: number | null;
+        };
+        Sip: {
+            id: number;
+            instrumentId: number;
+            instrumentName: string;
+            accountId: number | null;
+            sourceAccountId: number | null;
+            sourceAccountName: string | null;
+            labelPattern: string;
+            amount: components["schemas"]["Money"];
+            matchExactAmount: boolean;
+            debitDay: number | null;
+            frequency: components["schemas"]["SipFrequency"];
+            active: boolean;
+            /** Format: date */
+            startDate: string | null;
+            /** Format: date */
+            endDate: string | null;
+            matchedLinesCount: number;
+        };
+        SipInput: {
+            instrumentId: number;
+            accountId?: number | null;
+            sourceAccountId?: number | null;
+            labelPattern: string;
+            amount: components["schemas"]["Money"];
+            matchExactAmount?: boolean;
+            debitDay?: number | null;
+            frequency: components["schemas"]["SipFrequency"];
+            active?: boolean;
+            /** Format: date */
+            startDate?: string | null;
+            /** Format: date */
+            endDate?: string | null;
+        };
+        SipPatch: {
+            sourceAccountId?: number | null;
+            labelPattern?: string;
+            amount?: components["schemas"]["Money"];
+            matchExactAmount?: boolean;
+            debitDay?: number | null;
+            frequency?: components["schemas"]["SipFrequency"];
+            active?: boolean;
+            /** Format: date */
+            startDate?: string | null;
+            /** Format: date */
+            endDate?: string | null;
+        };
+        MatchedSipLine: {
+            sipId: number;
+            statementLineId: number;
+            accountId: number;
+            accountName: string;
+            lineKey: components["schemas"]["LineKey"];
+            /** Format: date */
+            postingDate: string;
+            amount: components["schemas"]["Money"];
+            description: string;
+            effectiveEntryKind: components["schemas"]["EntryKind"];
+            sourceDocumentId: number;
+            sourceFilename: string | null;
+        };
+        InvestmentDetail: {
+            holding: components["schemas"]["InvestmentHolding"];
+            snapshots: components["schemas"]["InvestmentSnapshotPoint"][];
+            sips: components["schemas"]["Sip"][];
+            matchedSipLines: components["schemas"]["MatchedSipLine"][];
         };
     };
     responses: {
@@ -4095,6 +4270,151 @@ export interface operations {
             };
             400: components["responses"]["Problem"];
             401: components["responses"]["Problem"];
+        };
+    };
+    listInvestments: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Latest valuation snapshot per held instrument with previous-snapshot deltas and active SIP summary */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InvestmentHolding"][];
+                };
+            };
+            401: components["responses"]["Problem"];
+        };
+    };
+    getInvestmentDetail: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                instrumentId: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Holding snapshot history, configured SIPs (for MF/ETF), and matched bank statement SIP debit lines */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InvestmentDetail"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+        };
+    };
+    listSips: {
+        parameters: {
+            query?: {
+                instrumentId?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Configured SIPs linked to mutual fund or ETF instruments */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Sip"][];
+                };
+            };
+            401: components["responses"]["Problem"];
+        };
+    };
+    createSip: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SipInput"];
+            };
+        };
+        responses: {
+            /** @description SIP created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Sip"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+        };
+    };
+    deleteSip: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                sipId: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description SIP deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+        };
+    };
+    updateSip: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                sipId: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SipPatch"];
+            };
+        };
+        responses: {
+            /** @description SIP updated */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Sip"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
         };
     };
 }

@@ -1407,6 +1407,66 @@ public sealed class OpenApiContractTests
                         new { passphrase = "dev", confirmWipe = true });
                 },
             ],
+            ["listInvestments"] =
+            [
+                () => harness.CreateAnonymousClient().GetAsync("/api/investments"),
+                async () =>
+                {
+                    await harness.UnlockAsync();
+                    return await harness.Client.GetAsync("/api/investments");
+                },
+            ],
+            ["getInvestmentDetail"] =
+            [
+                () => harness.CreateAnonymousClient().GetAsync("/api/investments/999999"),
+                async () =>
+                {
+                    await harness.UnlockAsync();
+                    return await harness.Client.GetAsync("/api/investments/999999");
+                },
+            ],
+            ["listSips"] =
+            [
+                () => harness.CreateAnonymousClient().GetAsync("/api/sips"),
+                async () =>
+                {
+                    await harness.UnlockAsync();
+                    return await harness.Client.GetAsync("/api/sips");
+                },
+            ],
+            ["createSip"] =
+            [
+                () => harness.CreateAnonymousClient().PostAsJsonAsync("/api/sips", new { }),
+                async () =>
+                {
+                    await harness.UnlockAsync();
+                    return await harness.Client.PostAsJsonAsync("/api/sips", new
+                    {
+                        instrumentId = 999999,
+                        labelPattern = "ICCL",
+                        amount = "5000.00",
+                        frequency = "monthly",
+                    });
+                },
+            ],
+            ["updateSip"] =
+            [
+                () => harness.CreateAnonymousClient().PatchAsJsonAsync("/api/sips/999999", new { active = false }),
+                async () =>
+                {
+                    await harness.UnlockAsync();
+                    return await harness.Client.PatchAsJsonAsync("/api/sips/999999", new { active = false });
+                },
+            ],
+            ["deleteSip"] =
+            [
+                () => harness.CreateAnonymousClient().DeleteAsync("/api/sips/999999"),
+                async () =>
+                {
+                    await harness.UnlockAsync();
+                    return await harness.Client.DeleteAsync("/api/sips/999999");
+                },
+            ],
         };
     }
 

@@ -487,6 +487,7 @@ public static class TrueTallyApiHost
             app.MapLlmEndpoints();
             app.MapExtractionReviewEndpoints();
             app.MapPortfolioManualEndpoints();
+            app.MapInvestmentEndpoints();
         }
 
         hostOptions?.ConfigureAdditionalEndpoints?.Invoke(app);

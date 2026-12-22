@@ -1405,6 +1405,107 @@ paths:
         '400': { $ref: '#/components/responses/Problem' }
         '401': { $ref: '#/components/responses/Problem' }
 
+  /api/investments:
+    get:
+      tags: [portfolio]
+      operationId: listInvestments
+      responses:
+        '200':
+          description: Latest valuation snapshot per held instrument with previous-snapshot deltas and active SIP summary
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/InvestmentHolding' }
+        '401': { $ref: '#/components/responses/Problem' }
+
+  /api/investments/{instrumentId}:
+    get:
+      tags: [portfolio]
+      operationId: getInvestmentDetail
+      parameters:
+        - name: instrumentId
+          in: path
+          required: true
+          schema: { type: integer }
+      responses:
+        '200':
+          description: Holding snapshot history, configured SIPs (for MF/ETF), and matched bank statement SIP debit lines
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/InvestmentDetail' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+
+  /api/sips:
+    get:
+      tags: [portfolio]
+      operationId: listSips
+      parameters:
+        - { name: instrumentId, in: query, schema: { type: integer } }
+      responses:
+        '200':
+          description: Configured SIPs linked to mutual fund or ETF instruments
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Sip' }
+        '401': { $ref: '#/components/responses/Problem' }
+    post:
+      tags: [portfolio]
+      operationId: createSip
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SipInput' }
+      responses:
+        '201':
+          description: SIP created
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Sip' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+
+  /api/sips/{sipId}:
+    patch:
+      tags: [portfolio]
+      operationId: updateSip
+      parameters:
+        - name: sipId
+          in: path
+          required: true
+          schema: { type: integer }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SipPatch' }
+      responses:
+        '200':
+          description: SIP updated
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Sip' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+    delete:
+      tags: [portfolio]
+      operationId: deleteSip
+      parameters:
+        - name: sipId
+          in: path
+          required: true
+          schema: { type: integer }
+      responses:
+        '204':
+          description: SIP deleted
+        '401': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+
 components:
   securitySchemes:
     session:
@@ -2627,3 +2728,156 @@ components:
         fixedDepositsCount: { type: integer }
         insurancePoliciesCount: { type: integer }
         loansCount: { type: integer }
+
+    SipFrequency:
+      type: string
+      enum: [weekly, monthly, quarterly]
+
+    InvestmentHolding:
+      type: object
+      required:
+        - instrumentId
+        - kind
+        - symbol
+        - isin
+        - name
+        - currency
+        - accountId
+        - accountName
+        - asOf
+        - units
+        - price
+        - valueInr
+        - costInr
+        - unrealisedGainInr
+        - unrealisedGainPercent
+        - origin
+        - previousAsOf
+        - previousValueInr
+        - valueChangeInr
+        - priceChange
+        - unitChange
+        - activeSipCount
+        - monthlySipTotal
+        - historyCount
+      properties:
+        instrumentId: { type: integer }
+        kind: { $ref: '#/components/schemas/InstrumentKind' }
+        symbol: { type: [string, 'null'] }
+        isin: { type: [string, 'null'] }
+        name: { type: string }
+        currency: { $ref: '#/components/schemas/Currency' }
+        accountId: { type: integer }
+        accountName: { type: string }
+        asOf: { type: string, format: date }
+        units: { type: [string, 'null'] }
+        price: { type: [string, 'null'] }
+        valueInr: { $ref: '#/components/schemas/Money' }
+        costInr: { $ref: '#/components/schemas/NullableMoney' }
+        unrealisedGainInr: { $ref: '#/components/schemas/NullableMoney' }
+        unrealisedGainPercent: { type: [number, 'null'] }
+        origin: { $ref: '#/components/schemas/ValuationOrigin' }
+        previousAsOf: { type: [string, 'null'], format: date }
+        previousValueInr: { $ref: '#/components/schemas/NullableMoney' }
+        valueChangeInr: { $ref: '#/components/schemas/NullableMoney' }
+        priceChange: { type: [string, 'null'] }
+        unitChange: { type: [string, 'null'] }
+        activeSipCount: { type: integer }
+        monthlySipTotal: { $ref: '#/components/schemas/Money' }
+        historyCount: { type: integer }
+
+    InvestmentSnapshotPoint:
+      type: object
+      required: [id, asOf, units, price, value, currency, valueInr, costInr, unrealisedGainInr, origin, documentId]
+      properties:
+        id: { type: integer }
+        asOf: { type: string, format: date }
+        units: { type: [string, 'null'] }
+        price: { type: [string, 'null'] }
+        value: { type: string }
+        currency: { $ref: '#/components/schemas/Currency' }
+        valueInr: { $ref: '#/components/schemas/Money' }
+        costInr: { $ref: '#/components/schemas/NullableMoney' }
+        unrealisedGainInr: { $ref: '#/components/schemas/NullableMoney' }
+        origin: { $ref: '#/components/schemas/ValuationOrigin' }
+        documentId: { type: [integer, 'null'] }
+
+    Sip:
+      type: object
+      required: [id, instrumentId, instrumentName, accountId, sourceAccountId, sourceAccountName, labelPattern, amount, matchExactAmount, debitDay, frequency, active, startDate, endDate, matchedLinesCount]
+      properties:
+        id: { type: integer }
+        instrumentId: { type: integer }
+        instrumentName: { type: string }
+        accountId: { type: [integer, 'null'] }
+        sourceAccountId: { type: [integer, 'null'] }
+        sourceAccountName: { type: [string, 'null'] }
+        labelPattern: { type: string }
+        amount: { $ref: '#/components/schemas/Money' }
+        matchExactAmount: { type: boolean }
+        debitDay: { type: [integer, 'null'], minimum: 1, maximum: 31 }
+        frequency: { $ref: '#/components/schemas/SipFrequency' }
+        active: { type: boolean }
+        startDate: { type: [string, 'null'], format: date }
+        endDate: { type: [string, 'null'], format: date }
+        matchedLinesCount: { type: integer }
+
+    SipInput:
+      type: object
+      required: [instrumentId, labelPattern, amount, frequency]
+      properties:
+        instrumentId: { type: integer }
+        accountId: { type: [integer, 'null'] }
+        sourceAccountId: { type: [integer, 'null'] }
+        labelPattern: { type: string, minLength: 1, maxLength: 120 }
+        amount: { $ref: '#/components/schemas/Money' }
+        matchExactAmount: { type: boolean }
+        debitDay: { type: [integer, 'null'], minimum: 1, maximum: 31 }
+        frequency: { $ref: '#/components/schemas/SipFrequency' }
+        active: { type: boolean }
+        startDate: { type: [string, 'null'], format: date }
+        endDate: { type: [string, 'null'], format: date }
+
+    SipPatch:
+      type: object
+      properties:
+        sourceAccountId: { type: [integer, 'null'] }
+        labelPattern: { type: string, minLength: 1, maxLength: 120 }
+        amount: { $ref: '#/components/schemas/Money' }
+        matchExactAmount: { type: boolean }
+        debitDay: { type: [integer, 'null'], minimum: 1, maximum: 31 }
+        frequency: { $ref: '#/components/schemas/SipFrequency' }
+        active: { type: boolean }
+        startDate: { type: [string, 'null'], format: date }
+        endDate: { type: [string, 'null'], format: date }
+
+    MatchedSipLine:
+      type: object
+      required: [sipId, statementLineId, accountId, accountName, lineKey, postingDate, amount, description, effectiveEntryKind, sourceDocumentId, sourceFilename]
+      properties:
+        sipId: { type: integer }
+        statementLineId: { type: integer }
+        accountId: { type: integer }
+        accountName: { type: string }
+        lineKey: { $ref: '#/components/schemas/LineKey' }
+        postingDate: { type: string, format: date }
+        amount: { $ref: '#/components/schemas/Money' }
+        description: { type: string }
+        effectiveEntryKind: { $ref: '#/components/schemas/EntryKind' }
+        sourceDocumentId: { type: integer }
+        sourceFilename: { type: [string, 'null'] }
+
+    InvestmentDetail:
+      type: object
+      required: [holding, snapshots, sips, matchedSipLines]
+      properties:
+        holding: { $ref: '#/components/schemas/InvestmentHolding' }
+        snapshots:
+          type: array
+          items: { $ref: '#/components/schemas/InvestmentSnapshotPoint' }
+        sips:
+          type: array
+          items: { $ref: '#/components/schemas/Sip' }
+        matchedSipLines:
+          type: array
+          items: { $ref: '#/components/schemas/MatchedSipLine' }

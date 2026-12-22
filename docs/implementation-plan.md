@@ -446,6 +446,11 @@ Goal: bring credit cards, payslips/tax, retirement (EPF/PPF), mutual funds/stock
 
   Done when tests verify temp-file cleanup, timeout error handling, instrument/snapshot creation, `EgressGuardTests`, and `LogScan`.
 
+- [x] **S4-15a Mutual fund SIPs & clickable Investments view.** Owner: agent. Depends: S4-15.
+  - Add `tt.sips` table linking recurring SIPs to `mf`/`etf` instruments with case-insensitive `label_pattern`, `amount`, and `match_exact_amount` (preventing gateway collisions across ICCL/BSE mandates).
+  - Add `/api/investments`, `/api/investments/{instrumentId}`, and `/api/sips` CRUD endpoints matching bank statement debit lines dynamically without mutating posted ledger entries.
+  - Build `/investments` page showing Mutual Funds (with snapshot history, SIP management, and matched bank debit lines + source preview popup) and Stocks/ETF/Bond/US/NPS holding snapshots.
+
 - [ ] **S4-16 INDmoney `.xlsx` fixtures (LRS, wallet, holdings).** Owner: him.
   - Provide sanitized `.xlsx` fixtures (real header/sheet layouts with fake data/amounts) for INDmoney LRS report, wallet statement, and holdings export under `tests/TrueTally.Importers.Tests/Fixtures/indmoney/`.
 

@@ -45,6 +45,7 @@ public sealed class Stage1SchemaTests(LocalDbDatabaseFixture fixture)
             "month_closes",
             "postings",
             "settings",
+            "sips",
             "source_document_contents",
             "source_documents",
             "staged_statement_lines",

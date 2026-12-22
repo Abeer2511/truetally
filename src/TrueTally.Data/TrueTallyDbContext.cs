@@ -36,6 +36,7 @@ public sealed class TrueTallyDbContext(DbContextOptions<TrueTallyDbContext> opti
     public DbSet<FixedDepositEntity> FixedDeposits => Set<FixedDepositEntity>();
     public DbSet<InsurancePolicyEntity> InsurancePolicies => Set<InsurancePolicyEntity>();
     public DbSet<LoanEntity> Loans => Set<LoanEntity>();
+    public DbSet<SipEntity> Sips => Set<SipEntity>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {

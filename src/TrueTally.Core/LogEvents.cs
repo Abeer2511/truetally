@@ -83,6 +83,9 @@ public static class LogEvents
     public const string InsurancePolicyChanged = "portfolio.insurance_policy_changed";
     public const string LoanChanged = "portfolio.loan_changed";
     public const string ValuationRecorded = "portfolio.valuation_recorded";
+    public const string SipCreated = "portfolio.sip_created";
+    public const string SipUpdated = "portfolio.sip_updated";
+    public const string SipDeleted = "portfolio.sip_deleted";
 
     public static IReadOnlyList<string> All { get; } = typeof(LogEvents)
         .GetFields(BindingFlags.Public | BindingFlags.Static | BindingFlags.FlattenHierarchy)

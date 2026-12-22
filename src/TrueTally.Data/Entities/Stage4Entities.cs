@@ -106,3 +106,21 @@ public sealed class LoanEntity
     public DateTimeOffset CreatedAt { get; set; }
     public DateTimeOffset UpdatedAt { get; set; }
 }
+
+public sealed class SipEntity
+{
+    public int Id { get; set; }
+    public int InstrumentId { get; set; }
+    public int? AccountId { get; set; }
+    public int? SourceAccountId { get; set; }
+    public string LabelPattern { get; set; } = string.Empty;
+    public decimal Amount { get; set; }
+    public bool MatchExactAmount { get; set; } = true;
+    public byte? DebitDay { get; set; }
+    public string Frequency { get; set; } = string.Empty;
+    public bool Active { get; set; } = true;
+    public DateOnly? StartDate { get; set; }
+    public DateOnly? EndDate { get; set; }
+    public DateTimeOffset CreatedAt { get; set; }
+    public DateTimeOffset UpdatedAt { get; set; }
+}

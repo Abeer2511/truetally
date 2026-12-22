@@ -1862,6 +1862,99 @@ namespace TrueTally.Data.Migrations
                         });
                 });
 
+            modelBuilder.Entity("TrueTally.Data.Entities.SipEntity", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int")
+                        .HasColumnName("id");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<int?>("AccountId")
+                        .HasColumnType("int")
+                        .HasColumnName("account_id");
+
+                    b.Property<bool>("Active")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bit")
+                        .HasDefaultValue(true)
+                        .HasColumnName("active");
+
+                    b.Property<decimal>("Amount")
+                        .HasColumnType("decimal(18,2)")
+                        .HasColumnName("amount");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("datetimeoffset(3)")
+                        .HasColumnName("created_at")
+                        .HasDefaultValueSql("sysutcdatetime()");
+
+                    b.Property<byte?>("DebitDay")
+                        .HasColumnType("tinyint")
+                        .HasColumnName("debit_day");
+
+                    b.Property<DateOnly?>("EndDate")
+                        .HasColumnType("date")
+                        .HasColumnName("end_date");
+
+                    b.Property<string>("Frequency")
+                        .IsRequired()
+                        .HasColumnType("varchar(12)")
+                        .HasColumnName("frequency");
+
+                    b.Property<int>("InstrumentId")
+                        .HasColumnType("int")
+                        .HasColumnName("instrument_id");
+
+                    b.Property<string>("LabelPattern")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(120)")
+                        .HasColumnName("label_pattern");
+
+                    b.Property<bool>("MatchExactAmount")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bit")
+                        .HasDefaultValue(true)
+                        .HasColumnName("match_exact_amount");
+
+                    b.Property<int?>("SourceAccountId")
+                        .HasColumnType("int")
+                        .HasColumnName("source_account_id");
+
+                    b.Property<DateOnly?>("StartDate")
+                        .HasColumnType("date")
+                        .HasColumnName("start_date");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("datetimeoffset(3)")
+                        .HasColumnName("updated_at")
+                        .HasDefaultValueSql("sysutcdatetime()");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("AccountId");
+
+                    b.HasIndex("Active");
+
+                    b.HasIndex("InstrumentId");
+
+                    b.HasIndex("SourceAccountId");
+
+                    b.ToTable("sips", "tt", t =>
+                        {
+                            t.HasCheckConstraint("CK_sips_amount_positive", "[amount] > 0");
+
+                            t.HasCheckConstraint("CK_sips_date_range", "[end_date] IS NULL OR [start_date] IS NULL OR [end_date] >= [start_date]");
+
+                            t.HasCheckConstraint("CK_sips_debit_day", "[debit_day] IS NULL OR ([debit_day] >= 1 AND [debit_day] <= 31)");
+
+                            t.HasCheckConstraint("CK_sips_frequency", "[frequency] IN ('weekly', 'monthly', 'quarterly')");
+                        });
+                });
+
             modelBuilder.Entity("TrueTally.Data.Entities.SourceDocumentContentEntity", b =>
                 {
                     b.Property<int>("SourceDocumentId")
@@ -2763,6 +2856,25 @@ namespace TrueTally.Data.Migrations
                         .HasForeignKey("EntryId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
+                });
+
+            modelBuilder.Entity("TrueTally.Data.Entities.SipEntity", b =>
+                {
+                    b.HasOne("TrueTally.Data.Entities.AccountEntity", null)
+                        .WithMany()
+                        .HasForeignKey("AccountId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("TrueTally.Data.Entities.InstrumentEntity", null)
+                        .WithMany()
+                        .HasForeignKey("InstrumentId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("TrueTally.Data.Entities.AccountEntity", null)
+                        .WithMany()
+                        .HasForeignKey("SourceAccountId")
+                        .OnDelete(DeleteBehavior.Restrict);
                 });
 
             modelBuilder.Entity("TrueTally.Data.Entities.SourceDocumentContentEntity", b =>

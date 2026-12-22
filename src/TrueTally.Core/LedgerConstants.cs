@@ -492,3 +492,15 @@ public static class PremiumFrequencies
         Monthly, Quarterly, HalfYearly, Yearly, Single,
     ];
 }
+
+public static class SipFrequencies
+{
+    public const string Weekly = "weekly";
+    public const string Monthly = "monthly";
+    public const string Quarterly = "quarterly";
+
+    public static readonly IReadOnlyList<string> All =
+    [
+        Weekly, Monthly, Quarterly,
+    ];
+}

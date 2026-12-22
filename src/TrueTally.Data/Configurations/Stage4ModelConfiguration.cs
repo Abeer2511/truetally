@@ -15,6 +15,7 @@ internal static class Stage4ModelConfiguration
         ConfigureFixedDeposits(modelBuilder);
         ConfigureInsurancePolicies(modelBuilder);
         ConfigureLoans(modelBuilder);
+        ConfigureSips(modelBuilder);
     }
 
     private static void ConfigureLlmCalls(ModelBuilder modelBuilder)
@@ -258,6 +259,50 @@ internal static class Stage4ModelConfiguration
             b.HasOne<CounterpartyEntity>()
                 .WithMany()
                 .HasForeignKey(x => x.CounterpartyId)
+                .OnDelete(DeleteBehavior.Restrict);
+        });
+    }
+
+    private static void ConfigureSips(ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<SipEntity>(b =>
+        {
+            b.ToTable("sips", t =>
+            {
+                t.HasCheckConstraint("CK_sips_amount_positive", "[amount] > 0");
+                t.HasCheckConstraint("CK_sips_debit_day", "[debit_day] IS NULL OR ([debit_day] >= 1 AND [debit_day] <= 31)");
+                t.HasCheckConstraint("CK_sips_frequency", CheckSql.InList("frequency", SipFrequencies.All));
+                t.HasCheckConstraint("CK_sips_date_range", "[end_date] IS NULL OR [start_date] IS NULL OR [end_date] >= [start_date]");
+            });
+
+            b.HasKey(x => x.Id);
+            b.Property(x => x.Id).HasColumnName("id").UseIdentityColumn();
+            b.Property(x => x.InstrumentId).HasColumnName("instrument_id").IsRequired();
+            b.Property(x => x.AccountId).HasColumnName("account_id");
+            b.Property(x => x.SourceAccountId).HasColumnName("source_account_id");
+            b.Property(x => x.LabelPattern).HasColumnName("label_pattern").HasColumnType("nvarchar(120)").IsRequired();
+            b.Property(x => x.Amount).HasColumnName("amount").HasColumnType("decimal(18,2)").IsRequired();
+            b.Property(x => x.MatchExactAmount).HasColumnName("match_exact_amount").HasColumnType("bit").HasDefaultValue(true).IsRequired();
+            b.Property(x => x.DebitDay).HasColumnName("debit_day").HasColumnType("tinyint");
+            b.Property(x => x.Frequency).HasColumnName("frequency").HasColumnType("varchar(12)").IsRequired();
+            b.Property(x => x.Active).HasColumnName("active").HasColumnType("bit").HasDefaultValue(true).IsRequired();
+            b.Property(x => x.StartDate).HasColumnName("start_date").HasColumnType("date");
+            b.Property(x => x.EndDate).HasColumnName("end_date").HasColumnType("date");
+            CheckSql.ConfigureTimestamps(b, x => x.CreatedAt, x => x.UpdatedAt);
+
+            b.HasIndex(x => x.InstrumentId);
+            b.HasIndex(x => x.Active);
+            b.HasOne<InstrumentEntity>()
+                .WithMany()
+                .HasForeignKey(x => x.InstrumentId)
+                .OnDelete(DeleteBehavior.Restrict);
+            b.HasOne<AccountEntity>()
+                .WithMany()
+                .HasForeignKey(x => x.AccountId)
+                .OnDelete(DeleteBehavior.Restrict);
+            b.HasOne<AccountEntity>()
+                .WithMany()
+                .HasForeignKey(x => x.SourceAccountId)
                 .OnDelete(DeleteBehavior.Restrict);
         });
     }

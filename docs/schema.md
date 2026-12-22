@@ -511,6 +511,24 @@ Hand-entered (RFC stage 4). Each FD/RD and loan references an `accounts` row whe
 - `insurance_policies`: `id` (int PK), `name` (`nvarchar(120)`), `insurer` (`nvarchar(100)`), `kind` (`term`/`health`/`vehicle`/`other`), `sum_assured` (`decimal(18,2)`), `premium` (`decimal(18,2)`), `frequency` (`monthly`/`quarterly`/`half_yearly`/`yearly`/`single`), `renewal_date` (`date null`).
 - `loans`: `id` (int PK), `account_id` (`loan` or `money_lent`), `counterparty_id` (`int null FK counterparties`), `principal` (`decimal(18,2)`), `annual_rate_percent` (`decimal(7,4)`), `start_date`, `emi` (`decimal(18,2) null`), `tenure_months` (`int null`), `purpose` (`nvarchar(200) null`). A purchase converted to EMI is recorded once as spending; instalments are transfers to the loan account (RFC Major A, EMIs).
 
+### `sips`
+Links recurring mutual fund / ETF SIPs to an `instruments` row and matches bank statement debit lines dynamically by text pattern (plus optional exact amount & source account) without mutating posted ledger entries (`S4-15a`).
+
+| Column | Type | Notes |
+|---|---|---|
+| id | int identity PK | |
+| instrument_id | int not null FK instruments | mutual fund / ETF instrument |
+| account_id | int null FK accounts | optional holding investment/demat account |
+| source_account_id | int null FK accounts | optional bank account debited by the SIP |
+| label_pattern | nvarchar(120) not null | case-insensitive match against description, counterparty name, or VPA |
+| amount | decimal(18,2) not null | CHECK `> 0` |
+| match_exact_amount | bit not null default 1 | prevents collisions when multiple SIPs share one gateway narration (e.g. ICCL/BSE) |
+| debit_day | tinyint null | CHECK `1..31` |
+| frequency | varchar(12) not null | `weekly`, `monthly`, `quarterly` |
+| active | bit not null default 1 | |
+| start_date | date null | |
+| end_date | date null | CHECK `>= start_date` when both set |
+
 ---
 
 ## Stage 7: monitors

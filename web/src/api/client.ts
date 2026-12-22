@@ -62,6 +62,14 @@ export type LoanInput = components["schemas"]["LoanInput"];
 export type LoanPatch = components["schemas"]["LoanPatch"];
 export type ValuationSnapshot = components["schemas"]["ValuationSnapshot"];
 export type ManualValuationInput = components["schemas"]["ManualValuationInput"];
+export type InvestmentHolding = components["schemas"]["InvestmentHolding"];
+export type InvestmentSnapshotPoint = components["schemas"]["InvestmentSnapshotPoint"];
+export type InvestmentDetail = components["schemas"]["InvestmentDetail"];
+export type Sip = components["schemas"]["Sip"];
+export type SipInput = components["schemas"]["SipInput"];
+export type SipPatch = components["schemas"]["SipPatch"];
+export type SipFrequency = components["schemas"]["SipFrequency"];
+export type MatchedSipLine = components["schemas"]["MatchedSipLine"];
 
 export type LinesPage = NonNullable<
   paths["/api/lines"]["get"]["responses"]["200"]["content"]["application/json"]
@@ -713,4 +721,41 @@ export async function fetchValuations(accountId?: number): Promise<ValuationSnap
 export async function createManualValuation(body: ManualValuationInput): Promise<ValuationSnapshot> {
   const result = await api.POST("/api/valuations", { body });
   return unwrap(result);
+}
+
+export async function fetchInvestments(): Promise<InvestmentHolding[]> {
+  const result = await api.GET("/api/investments");
+  return unwrap(result);
+}
+
+export async function fetchInvestmentDetail(instrumentId: number): Promise<InvestmentDetail> {
+  const result = await api.GET("/api/investments/{instrumentId}", {
+    params: { path: { instrumentId } },
+  });
+  return unwrap(result);
+}
+
+export async function fetchSips(instrumentId?: number): Promise<Sip[]> {
+  const result = await api.GET("/api/sips", instrumentId ? { params: { query: { instrumentId } } } : undefined);
+  return unwrap(result);
+}
+
+export async function createSip(body: SipInput): Promise<Sip> {
+  const result = await api.POST("/api/sips", { body });
+  return unwrap(result);
+}
+
+export async function updateSip(sipId: number, body: SipPatch): Promise<Sip> {
+  const result = await api.PATCH("/api/sips/{sipId}", {
+    params: { path: { sipId } },
+    body,
+  });
+  return unwrap(result);
+}
+
+export async function deleteSip(sipId: number): Promise<void> {
+  const result = await api.DELETE("/api/sips/{sipId}", {
+    params: { path: { sipId } },
+  });
+  unwrapEmpty(result);
 }
