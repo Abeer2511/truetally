@@ -11,6 +11,7 @@ import { LedgerPage } from "@/features/ledger/LedgerPage";
 import { LinesPage } from "@/features/lines/LinesPage";
 import { LoanPartiesPage } from "@/features/loans/LoanPartiesPage";
 import { MonthsPage } from "@/features/months/MonthsPage";
+import { NetWorthPage } from "@/features/networth/NetWorthPage";
 import { ReviewPage } from "@/features/review/ReviewPage";
 import { SettingsPage } from "@/features/settings/SettingsPage";
 import { SpendingPage } from "@/features/spending/SpendingPage";
@@ -82,6 +83,7 @@ function SessionGate() {
             <Route path="/ledger" element={<LedgerPage />} />
             <Route path="/accounts" element={<AccountsPage />} />
             <Route path="/investments" element={<InvestmentsPage />} />
+            <Route path="/net-worth" element={<NetWorthPage />} />
             <Route path="/loans" element={<LoanPartiesPage />} />
             <Route path="/months" element={<MonthsPage />} />
             <Route path="/health" element={<HealthPage />} />

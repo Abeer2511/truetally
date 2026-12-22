@@ -15,6 +15,7 @@ import {
   TrendingUp,
   Upload,
   Users,
+  Wallet,
   X,
 } from "lucide-react";
 import { fetchHealth } from "@/api/client";
@@ -29,6 +30,7 @@ const NAV_ITEMS = [
   { to: "/ledger", label: "Ledger", icon: BookOpen, end: false },
   { to: "/accounts", label: "Accounts", icon: Landmark, end: false },
   { to: "/investments", label: "Investments", icon: TrendingUp, end: false },
+  { to: "/net-worth", label: "Net worth", icon: Wallet, end: false },
   { to: "/loans", label: "Loan parties", icon: Users, end: false },
   { to: "/months", label: "Months", icon: CalendarRange, end: false },
   { to: "/health", label: "Health", icon: HeartPulse, end: false },

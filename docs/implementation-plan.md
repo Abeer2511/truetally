@@ -460,7 +460,7 @@ Goal: bring credit cards, payslips/tax, retirement (EPF/PPF), mutual funds/stock
 
   Done when fixture tests cover LRS, wallet, holdings reconciliation (`<= $0.10` pass, `> $0.10` review), USD-INR commit, and UI rate entry.
 
-- [ ] **S4-18 Valuation snapshots & Net Worth endpoint + page.** Owner: agent. Depends: S4-05, S4-13, S4-15, S4-17.
+- [x] **S4-18 Valuation snapshots & Net Worth endpoint + page.** Owner: agent. Depends: S4-05, S4-13, S4-15, S4-17.
   - Implement `GET /api/net-worth` (`D-083`): latest valuation snapshot per account/instrument (statements beat estimates; market value minus `cost_inr` shown as unrealised gain, never income), combined with bank/card/loan/FD balances, showing source and age for every figure.
   - Build functional Net Worth view in `web/` (using tokens from `tokens.css`, functional layout per D-092).
   - Remove all remaining items from `ContractPending.cs` (`ContractPending.PendingOperationIds` must be empty).

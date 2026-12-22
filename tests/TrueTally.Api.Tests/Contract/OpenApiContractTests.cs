@@ -1467,6 +1467,20 @@ public sealed class OpenApiContractTests
                     return await harness.Client.DeleteAsync("/api/sips/999999");
                 },
             ],
+            ["getNetWorth"] =
+            [
+                () => harness.CreateAnonymousClient().GetAsync("/api/net-worth"),
+                async () =>
+                {
+                    await harness.UnlockAsync();
+                    return await harness.Client.GetAsync("/api/net-worth?asOf=invalid");
+                },
+                async () =>
+                {
+                    await harness.UnlockAsync();
+                    return await harness.Client.GetAsync("/api/net-worth");
+                },
+            ],
         };
     }
 

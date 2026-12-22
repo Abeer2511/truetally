@@ -7,6 +7,5 @@ public static class ContractPending
 {
     public static readonly IReadOnlySet<string> PendingOperationIds = new HashSet<string>(StringComparer.Ordinal)
     {
-        "getNetWorth",
     };
 }

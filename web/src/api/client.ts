@@ -62,6 +62,8 @@ export type LoanInput = components["schemas"]["LoanInput"];
 export type LoanPatch = components["schemas"]["LoanPatch"];
 export type ValuationSnapshot = components["schemas"]["ValuationSnapshot"];
 export type ManualValuationInput = components["schemas"]["ManualValuationInput"];
+export type NetWorthAccountRow = components["schemas"]["NetWorthAccountRow"];
+export type NetWorthSummary = components["schemas"]["NetWorthSummary"];
 export type InvestmentHolding = components["schemas"]["InvestmentHolding"];
 export type InvestmentSnapshotPoint = components["schemas"]["InvestmentSnapshotPoint"];
 export type InvestmentDetail = components["schemas"]["InvestmentDetail"];
@@ -720,6 +722,14 @@ export async function fetchValuations(accountId?: number): Promise<ValuationSnap
 
 export async function createManualValuation(body: ManualValuationInput): Promise<ValuationSnapshot> {
   const result = await api.POST("/api/valuations", { body });
+  return unwrap(result);
+}
+
+export async function fetchNetWorth(asOf?: string): Promise<NetWorthSummary> {
+  const result = await api.GET(
+    "/api/net-worth",
+    asOf ? { params: { query: { asOf } } } : undefined,
+  );
   return unwrap(result);
 }
 
