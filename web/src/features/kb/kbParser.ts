@@ -2,6 +2,7 @@ export type KbBlock =
   | { type: "heading"; level: 2 | 3 | 4; text: string }
   | { type: "paragraph"; text: string }
   | { type: "list"; ordered: boolean; items: string[] }
+  | { type: "code"; language: string | null; text: string }
   | { type: "divider" };
 
 export interface KbArticle {
@@ -104,6 +105,22 @@ function parseBlocks(lines: string[]): KbBlock[] {
       continue;
     }
 
+    const fenceMatch = /^```(\S*)\s*$/.exec(trimmed);
+    if (fenceMatch) {
+      const language = fenceMatch[1] || null;
+      const codeLines: string[] = [];
+      idx += 1;
+      while (idx < lines.length && !/^```\s*$/.test(lines[idx].trim())) {
+        codeLines.push(lines[idx]);
+        idx += 1;
+      }
+      if (idx < lines.length) {
+        idx += 1;
+      }
+      blocks.push({ type: "code", language, text: codeLines.join("\n") });
+      continue;
+    }
+
     const headingMatch = /^(#{2,4})\s+(.+)$/.exec(trimmed);
     if (headingMatch) {
       const level = headingMatch[1].length as 2 | 3 | 4;
@@ -159,6 +176,7 @@ function parseBlocks(lines: string[]): KbBlock[] {
       if (
         cur.length === 0 ||
         /^---+$/.test(cur) ||
+        /^```/.test(cur) ||
         /^#{2,4}\s+/.test(cur) ||
         /^[-*]\s+/.test(cur) ||
         /^\d+\.\s+/.test(cur)

@@ -12,7 +12,7 @@ describe("KnowledgeBasePage", () => {
     );
 
     expect(screen.getByRole("heading", { name: "Knowledge base" })).toBeInTheDocument();
-    expect(screen.getByText("9 guides")).toBeInTheDocument();
+    expect(screen.getByText("10 guides")).toBeInTheDocument();
 
     // First article is selected by default.
     expect(
@@ -76,6 +76,18 @@ describe("KnowledgeBasePage", () => {
     ).toBeInTheDocument();
     expect(screen.getAllByText(/Total Outstanding/i).length).toBeGreaterThan(0);
     expect(screen.getAllByText(/Previous Balance/i).length).toBeGreaterThan(0);
+
+    fireEvent.click(screen.getByRole("button", { name: "Getting Started & Imports" }));
+    expect(
+      screen.getByRole("heading", {
+        name: "How do I unlock a password-protected PDF or Excel file before uploading?",
+      }),
+    ).toBeInTheDocument();
+    expect(screen.getAllByText(/QPDF\.QPDF/i).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/--decrypt/i).length).toBeGreaterThan(0);
+    const codeBlocks = Array.from(document.querySelectorAll("pre code"));
+    expect(codeBlocks.length).toBeGreaterThanOrEqual(3);
+    expect(codeBlocks.some((el) => el.textContent?.includes("C:\\Program Files\\qpdf\\bin\\qpdf.exe"))).toBe(true);
 
     // Search across all topics after resetting category to All.
     fireEvent.click(screen.getByRole("button", { name: "All" }));

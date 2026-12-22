@@ -3,6 +3,7 @@ import { BookMarked, Search } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { StatusBadge } from "@/ui/status-badge";
 import { loadKnowledgeBaseArticles, type KbArticle, type KbBlock } from "./kbParser";
+import { PdfUnlockHelper } from "./PdfUnlockHelper";
 
 const INLINE_TOKEN_REGEX = /(`[^`]+`|\*\*[^*]+\*\*|\*[^*]+\*)/g;
 
@@ -69,6 +70,15 @@ function renderBlock(block: KbBlock, idx: number) {
         <p key={idx} className="text-sm leading-relaxed text-secondary-foreground">
           {renderInlineMarkdown(block.text)}
         </p>
+      );
+    case "code":
+      return (
+        <pre
+          key={idx}
+          className="overflow-x-auto rounded-md border border-border bg-surface-raised p-3 font-mono text-xs leading-relaxed text-foreground"
+        >
+          <code data-language={block.language ?? undefined}>{block.text}</code>
+        </pre>
       );
     case "list":
       if (block.ordered) {
@@ -224,6 +234,9 @@ export function KnowledgeBasePage({
               </div>
 
               <div className="flex flex-col gap-3">
+                {activeArticle.id === "10-unlocking-password-protected-pdfs" ? (
+                  <PdfUnlockHelper />
+                ) : null}
                 {activeArticle.blocks.map((block, idx) => renderBlock(block, idx))}
               </div>
 
