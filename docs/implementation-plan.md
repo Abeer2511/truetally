@@ -336,7 +336,7 @@ Goal: everything the monthly session needs, so stage 5's checkpoint can start on
   - Review page (unknown payees with "create rule" and preview, decide-later list), Transfers page (pending, confirm, reject, pair by hand), Months page (checklist, close, exempt, session time trend), and Ledger page (entries, manual entry).
   - After this task, `ContractPending.cs` must be empty.
 
-- [ ] **S3-13 Close a real month.** Owner: him. Depends: S3-10.
+- [x] **S3-13 Close a real month.** Owner: him. Depends: S3-10.
   - Run the full monthly session for one month with SBI and Axis. Record the duration, the unlabelled share and any balance mismatch in `progress.md`.
 
 ---
@@ -436,10 +436,10 @@ Goal: bring credit cards, payslips/tax, retirement (EPF/PPF), mutual funds/stock
 
   Done when replayed tests verify payslip compound entry postings sum to zero, `Salary clearing` nets to zero with bank salary credit, EPF/PPF create statement valuations, and failures enter `extraction_reviews`.
 
-- [ ] **S4-14 Verify `casparser` on a browser-saved CDSL CAS.** Owner: him. Depends: D-042.
+- [x] **S4-14 Verify `casparser` on a browser-saved CDSL CAS.** Owner: him. Depends: D-042.
   - Check that local Python + `casparser` (D-018) reads a password-free browser-saved CDSL CAS, note the Python path to configure, and record the check result in `progress.md` (`Open checks`). Commit a synthetic/sanitized sample CAS payload if needed for fixtures.
 
-- [ ] **S4-15 CDSL CAS `casparser` bridge & importer.** Owner: agent. Depends: S4-02, S4-14.
+- [x] **S4-15 CDSL CAS `casparser` bridge & importer.** Owner: agent. Depends: S4-02, S4-14.
   - Add `tools/casparser-bridge/parse_cas.py` (`architecture §4.7`): reads `{ "path": ... }` on stdin, calls `casparser.read_cas_pdf` with empty password (D-042), writes JSON to stdout.
   - Implement `CasparserRunner` (writes bytes to `data\tmp\` and deletes in `finally`, configured full Python path, 60s timeout, no automatic `casparser-isin --update`). **Egress-guard allowlist (D-043):** this task adds ONLY `CasparserRunner` for `System.Diagnostics.Process` in `EgressGuardTests` (still disallowing network types outside `TrueTally.Llm`).
   - Wire `cas_parse` job + importer creating `instruments` (deduped by ISIN), `valuation_snapshots` (`origin = statement`), and CAS transaction lines where present.

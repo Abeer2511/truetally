@@ -362,6 +362,16 @@ The app never stores or uses a document password (D-042). Remove the password be
 3. Upload the `-open` file in Import.
 4. Delete **both** files from Downloads with Shift+Delete, so they skip the Recycle Bin.
 
+**PDF fallback when Print → Save as PDF breaks formatting (for example CDSL CAS):**
+Install `qpdf` once (`winget install --id QPDF.QPDF -e`), then unlock locally without re-rendering the PDF:
+```powershell
+$pw = Read-Host "PDF password" -AsSecureString
+$plainPw = [System.Net.NetworkCredential]::new("", $pw).Password
+& "C:\Program Files\qpdf\bin\qpdf.exe" --password="$plainPw" --decrypt "C:\path\to\locked.pdf" "C:\path\to\unlocked.pdf"
+$plainPw = $null; $pw = $null
+```
+Upload `unlocked.pdf`, then delete **both** files with Shift+Delete.
+
 **Excel (`.xlsx`), only if it has a password:** open it, then File → Info → Protect Workbook → Encrypt with Password. Clear the box, choose OK, and save as a new file. Upload it, then delete both files.
 
 If Import says `password_protected`, the copy still has a password. Do step 2 again.

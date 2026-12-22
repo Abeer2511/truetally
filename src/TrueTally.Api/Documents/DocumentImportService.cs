@@ -63,6 +63,7 @@ public sealed partial class DocumentImportService(
     TransferMatchingService transferMatchingService,
     ImportSessionService importSessionService,
     ILlmGateway llmGateway,
+    ICasparserRunner casparserRunner,
     ExtractionReviewService extractionReviewService,
     TimeProvider timeProvider,
     Serilog.ILogger logger)
@@ -168,7 +169,9 @@ public sealed partial class DocumentImportService(
 
                 var existingJobId = await db.Jobs
                     .AsNoTracking()
-                    .Where(j => (j.Kind == JobKinds.ParseDocument || j.Kind == JobKinds.LlmExtract)
+                    .Where(j => (j.Kind == JobKinds.ParseDocument
+                            || j.Kind == JobKinds.LlmExtract
+                            || j.Kind == JobKinds.CasParse)
                         && j.SubjectId == existing.Id)
                     .OrderByDescending(static j => j.Id)
                     .Select(static j => (int?)j.Id)
@@ -993,6 +996,15 @@ public sealed partial class DocumentImportService(
             return await CommitIndmoneyHoldingsAsync(
                 documentId,
                 input,
+                targetAccountId,
+                targetAccount,
+                cancellationToken).ConfigureAwait(false);
+        }
+
+        if (docType == DocTypes.CdslCas)
+        {
+            return await CommitCdslCasAsync(
+                documentId,
                 targetAccountId,
                 targetAccount,
                 cancellationToken).ConfigureAwait(false);
@@ -1839,15 +1851,18 @@ public sealed partial class DocumentImportService(
     }
 
     private static string ResolveIngestionJobKind(string docType) =>
-        docType is DocTypes.AxisCard
-            or DocTypes.SbiCard
-            or DocTypes.IciciCard
-            or DocTypes.Payslip
-            or DocTypes.Form16
-            or DocTypes.EpfPassbook
-            or DocTypes.PpfStatement
-                ? JobKinds.LlmExtract
-                : JobKinds.ParseDocument;
+        docType switch
+        {
+            DocTypes.CdslCas => JobKinds.CasParse,
+            DocTypes.AxisCard
+                or DocTypes.SbiCard
+                or DocTypes.IciciCard
+                or DocTypes.Payslip
+                or DocTypes.Form16
+                or DocTypes.EpfPassbook
+                or DocTypes.PpfStatement => JobKinds.LlmExtract,
+            _ => JobKinds.ParseDocument,
+        };
 
     private static (string Kind, IReadOnlyList<string> InstitutionsList) ResolveExpectedAccountTargets(
         string docType,
@@ -1871,6 +1886,11 @@ public sealed partial class DocumentImportService(
         if (docType is DocTypes.IndmoneyLrs or DocTypes.IndmoneyWallet or DocTypes.IndmoneyHoldings)
         {
             return (AccountKinds.UsBroker, [Institutions.Indmoney]);
+        }
+
+        if (docType == DocTypes.CdslCas)
+        {
+            return (AccountKinds.Investment, [Institutions.Cdsl]);
         }
 
         if (docType == DocTypes.AxisStatement)

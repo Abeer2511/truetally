@@ -12,7 +12,7 @@ describe("KnowledgeBasePage", () => {
     );
 
     expect(screen.getByRole("heading", { name: "Knowledge base" })).toBeInTheDocument();
-    expect(screen.getByText("8 guides")).toBeInTheDocument();
+    expect(screen.getByText("9 guides")).toBeInTheDocument();
 
     // First article is selected by default.
     expect(
@@ -67,6 +67,15 @@ describe("KnowledgeBasePage", () => {
     ).toBeInTheDocument();
     expect(screen.getAllByText(/Mutual Funds/i).length).toBeGreaterThan(0);
     expect(screen.getAllByText(/Transfers in transit/i).length).toBeGreaterThan(0);
+
+    fireEvent.click(screen.getByRole("button", { name: "Credit Cards & Opening Balances" }));
+    expect(
+      screen.getByRole("heading", {
+        name: "How do I set opening balances, handle credit card EMIs, and troubleshoot month-end mismatches?",
+      }),
+    ).toBeInTheDocument();
+    expect(screen.getAllByText(/Total Outstanding/i).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/Previous Balance/i).length).toBeGreaterThan(0);
 
     // Search across all topics after resetting category to All.
     fireEvent.click(screen.getByRole("button", { name: "All" }));

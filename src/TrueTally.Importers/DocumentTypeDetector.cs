@@ -98,6 +98,12 @@ public static class DocumentTypeDetector
         var hasAmount = false;
         var hasDetails = false;
         var hasSerNo = false;
+        var hasCdsl = false;
+        var hasConsolidated = false;
+        var hasIsin = false;
+        var hasDemat = false;
+        var hasCasToken = false;
+        var hasHoldingToken = false;
 
         foreach (var page in document.Pages)
         {
@@ -173,7 +179,41 @@ public static class DocumentTypeDetector
                 {
                     hasTran = true;
                 }
+                else if (token.Equals("CDSL", StringComparison.OrdinalIgnoreCase)
+                    || token.Contains("cdslindia", StringComparison.OrdinalIgnoreCase))
+                {
+                    hasCdsl = true;
+                }
+                else if (token.Equals("Consolidated", StringComparison.OrdinalIgnoreCase))
+                {
+                    hasConsolidated = true;
+                }
+                else if (token.Equals("ISIN", StringComparison.OrdinalIgnoreCase))
+                {
+                    hasIsin = true;
+                }
+                else if (token.Equals("Demat", StringComparison.OrdinalIgnoreCase)
+                    || token.Equals("Depository", StringComparison.OrdinalIgnoreCase))
+                {
+                    hasDemat = true;
+                }
+                else if (token.Equals("CAS", StringComparison.OrdinalIgnoreCase))
+                {
+                    hasCasToken = true;
+                }
+                else if (token.Equals("HOLDING", StringComparison.OrdinalIgnoreCase)
+                    || token.Equals("HOLDINGS", StringComparison.OrdinalIgnoreCase))
+                {
+                    hasHoldingToken = true;
+                }
             }
+        }
+
+        if (hasCdsl
+            && ((hasConsolidated && (hasIsin || hasDemat || hasHoldingToken))
+                || (hasCasToken && (hasIsin || hasDemat))))
+        {
+            return DocTypes.CdslCas;
         }
 
         if (hasIciciBrand

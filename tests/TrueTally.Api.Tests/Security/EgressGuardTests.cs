@@ -33,6 +33,15 @@ public sealed class EgressGuardTests
         "TrueTally.Llm",
     };
 
+    // D-043 / S4-15: System.Diagnostics.Process is permitted ONLY in CasparserRunner inside TrueTally.Api.
+    private static readonly HashSet<string> ProcessAllowlistedAssemblies = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "TrueTally.Api",
+    };
+
+    private static readonly string ProcessAllowlistedSourceRelativePath =
+        Path.Combine("src", "TrueTally.Api", "Documents", "CasparserRunner.cs");
+
     private static readonly string[] ExpectedNonLlmAssemblies =
     [
         "TrueTally.Api",
@@ -68,8 +77,19 @@ public sealed class EgressGuardTests
             }
 
             scannedAssemblies.Add(assemblyName);
-            violations.AddRange(FindDisallowedTypeReferences(dllPath));
+            var assemblyViolations = FindDisallowedTypeReferences(dllPath);
+            if (ProcessAllowlistedAssemblies.Contains(assemblyName))
+            {
+                assemblyViolations = assemblyViolations
+                    .Where(static v => v.TypeName != "System.Diagnostics.Process"
+                        && !v.TypeName.StartsWith("System.Diagnostics.Process+", StringComparison.Ordinal))
+                    .ToList();
+            }
+
+            violations.AddRange(assemblyViolations);
         }
+
+        AssertOnlyCasparserRunnerReferencesProcess();
 
         foreach (var expected in ExpectedNonLlmAssemblies)
         {
@@ -117,6 +137,65 @@ public sealed class EgressGuardTests
         }
 
         return violations;
+    }
+
+    private static void AssertOnlyCasparserRunnerReferencesProcess()
+    {
+        var repoRoot = FindRepoRoot();
+        var offendingFiles = new List<string>();
+        var scanRoots = new[] { Path.Combine(repoRoot, "src"), Path.Combine(repoRoot, "tools") };
+
+        foreach (var root in scanRoots)
+        {
+            if (!Directory.Exists(root))
+            {
+                continue;
+            }
+
+            foreach (var file in Directory.EnumerateFiles(root, "*.cs", SearchOption.AllDirectories))
+            {
+                var relPath = Path.GetRelativePath(repoRoot, file);
+                if (relPath.Contains($"{Path.DirectorySeparatorChar}bin{Path.DirectorySeparatorChar}", StringComparison.OrdinalIgnoreCase)
+                    || relPath.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}", StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                if (string.Equals(relPath, ProcessAllowlistedSourceRelativePath, StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                var text = File.ReadAllText(file);
+                if (text.Contains("System.Diagnostics.Process", StringComparison.Ordinal)
+                    || text.Contains("ProcessStartInfo", StringComparison.Ordinal)
+                    || text.Contains("Process.Start", StringComparison.Ordinal))
+                {
+                    offendingFiles.Add(relPath);
+                }
+            }
+        }
+
+        if (offendingFiles.Count > 0)
+        {
+            Assert.Fail(
+                $"Only {ProcessAllowlistedSourceRelativePath} may reference System.Diagnostics.Process (D-043, S4-15):{Environment.NewLine}"
+                + string.Join(Environment.NewLine, offendingFiles.Select(static f => $"- {f}")));
+        }
+    }
+
+    private static string FindRepoRoot()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        for (var i = 0; i < 8 && dir is not null; i++, dir = dir.Parent)
+        {
+            if (File.Exists(Path.Combine(dir.FullName, "TrueTally.sln")))
+            {
+                return dir.FullName;
+            }
+        }
+
+        throw new InvalidOperationException("Could not locate TrueTally.sln above test output directory.");
     }
 
     private static (string RootNamespace, string FullTypeName) ResolveTypeReference(

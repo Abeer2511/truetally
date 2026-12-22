@@ -180,6 +180,7 @@ public static class TrueTallyApiHost
             services.TryAddSingleton<BackupService>();
             services.TryAddSingleton<LlmGateway>();
             services.TryAddSingleton<ILlmGateway>(static sp => sp.GetRequiredService<LlmGateway>());
+            services.TryAddSingleton<ICasparserRunner, CasparserRunner>();
             services.TryAddSingleton<DocumentImportService>();
             services.TryAddSingleton<ExtractionReviewService>();
             services.TryAddSingleton<LineLabelService>();
@@ -195,6 +196,7 @@ public static class TrueTallyApiHost
             services.TryAddEnumerable(ServiceDescriptor.Singleton<IJobHandler, BackupJobHandler>());
             services.TryAddEnumerable(ServiceDescriptor.Singleton<IJobHandler, ParseDocumentJobHandler>());
             services.TryAddEnumerable(ServiceDescriptor.Singleton<IJobHandler, LlmExtractJobHandler>());
+            services.TryAddEnumerable(ServiceDescriptor.Singleton<IJobHandler, CasParseJobHandler>());
             services.TryAddEnumerable(ServiceDescriptor.Singleton<IJobHandler, RederiveJobHandler>());
             services.TryAddSingleton<JobRunner>();
             services.TryAddSingleton<BackupScheduler>();
