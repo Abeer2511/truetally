@@ -18,7 +18,7 @@ public sealed class CardStatementExtractionTests
     [Fact]
     public void Sbi_card_prompt_instructs_Total_Outstanding_and_excludes_Total_Amount_Due()
     {
-        CardStatementExtraction.PromptVersion.ShouldBe("card-v6");
+        CardStatementExtraction.PromptVersion.ShouldBe("card-v7");
         CardStatementExtraction.SchemaVersion.ShouldBe("2.1");
 
         var wordDoc = WordDocumentJson.ReadFromFile(LocateFixturePath("cards", "sbi", "sbi-pulse-0826.words.json"));
@@ -801,6 +801,9 @@ public sealed class CardStatementExtractionTests
             var request = CardStatementExtraction.BuildCardRequest(DocTypes.IciciCard, documentId: null, wordDoc);
 
             request.Purpose.ShouldBe(LlmCallPurposes.ExtractCard);
+            request.SystemPrompt.ShouldContain("SINGLE lone number");
+            request.SystemPrompt.ShouldContain("NEVER swap `openingBalance` and `closingBalance`");
+            request.SystemPrompt.ShouldContain("Credit Limit - Available Credit");
             request.DocumentText.ShouldContain("SerNo.");
             request.DocumentText.ShouldContain("11,584.56 CR");
 

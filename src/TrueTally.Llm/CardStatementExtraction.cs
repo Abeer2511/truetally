@@ -9,7 +9,7 @@ namespace TrueTally.Llm;
 /// </summary>
 public static class CardStatementExtraction
 {
-    public const string PromptVersion = "card-v6";
+    public const string PromptVersion = "card-v7";
     public const string SchemaVersion = "2.1";
 
     private sealed record IssuerExtractionSpec(
@@ -78,11 +78,14 @@ public static class CardStatementExtraction
                 SpecificGuidance:
                 """
                 Issuer rules (ICICI Bank Credit Card):
-                - `STATEMENT SUMMARY` line shows `Total Amount due = Previous Balance + Purchases / Charges + Cash Advances - Payments / Credits` (note the currency symbol may render as `₹` or `Á` before numbers).
-                - `openingBalance`: copy `Previous Balance` digits and decimals without commas (`Dr`/positive if owed, `Cr`/negative if overpaid, `0.00` if zero).
-                - `closingBalance`: copy `Total Amount due` digits and decimals without commas (do NOT use `Minimum Amount due` or `Credit Limit`).
-                - `summaryDebitParts`: copy `[ "<Purchases / Charges>", "<Cash Advances>" ]` without commas (do NOT add them in your head).
-                - `summaryCreditParts`: copy `[ "<Payments / Credits>" ]` without commas.
+                - `STATEMENT SUMMARY` shows 5 headers (`Total Amount due | Previous Balance | Purchases / Charges | Cash Advances | Payments / Credits`), with the formula `Total Amount due = Previous Balance + Purchases / Charges + Cash Advances - Payments / Credits` (note the currency symbol may render as `₹` or `Á` before numbers).
+                - CRITICAL visual row-wrapping layout: because the left-side `Total Amount due` box sits slightly higher than the right-side summary row, PdfPig often places `Total Amount due` as a **SINGLE lone number on the line immediately ABOVE the 4-number row** `[Previous Balance | Purchases / Charges | Cash Advances | Payments / Credits]`.
+                - Exact mapping (NEVER swap `openingBalance` and `closingBalance`, even when `Purchases / Charges` equals `Total Amount due` or `Payments / Credits` equals `Previous Balance`):
+                  * `closingBalance`: the **lone value** under `Total Amount due` (do NOT use `Minimum Amount due` or `Credit Limit`).
+                  * `openingBalance`: column **1 of the 4-number row** (`Previous Balance`; `Dr`/positive if owed, `Cr`/negative if overpaid, `0.00` if zero).
+                  * `summaryDebitParts`: columns **2 and 3 of the 4-number row** in order without commas: `[ "<Purchases / Charges>", "<Cash Advances>" ]`.
+                  * `summaryCreditParts`: column **4 of the 4-number row** without commas: `[ "<Payments / Credits>" ]`.
+                - Also cross-check against `Available Credit`: on ICICI statements, `Credit Limit - Available Credit` equals `closingBalance` (`Total Amount due`), not `openingBalance`.
                 - `maskedAccountNumber`: extract the masked card number directly above the transactions table (for example `6500XXXXXXXX4727` or `1749XXXXXXXX9272`).
                 - Transaction table columns: `Date` (`DD/MM/YYYY`), `SerNo.` (11-digit reference -> put into `reference`), `Transaction Details` (join wrapped trailing country lines like `IN`), `Reward Points` (IGNORE — never treat reward points integers as currency amounts), `Intl. amount`, and `Amount (in ₹)`.
                 - Polarity: rows marked `CR` after the amount are credits (`direction = "C"`); unmarked rows are debits (`direction = "D"`).
