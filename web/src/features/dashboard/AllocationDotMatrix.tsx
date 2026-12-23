@@ -1,6 +1,8 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { motion, useReducedMotion } from "motion/react";
 import { formatInr, parsePaise, sumMoneyStrings } from "@/lib/money";
 import { cn } from "@/lib/utils";
+import { TT_DURATION_ACTION_S, TT_EASE } from "@/ui/motion-tokens";
 
 interface AllocationSlice {
   key: "need" | "want" | "savings" | "unclassified" | "buffer";
@@ -76,7 +78,18 @@ export function AllocationDotMatrix({
   unclassified,
   onSelectKey,
 }: AllocationDotMatrixProps) {
+  const reducedMotion = useReducedMotion();
+  const [entered, setEntered] = useState(Boolean(reducedMotion));
   const [hoveredKey, setHoveredKey] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (reducedMotion) {
+      setEntered(true);
+      return;
+    }
+    const timer = window.setTimeout(() => setEntered(true), 220);
+    return () => window.clearTimeout(timer);
+  }, [reducedMotion]);
 
   const { slices, percents, dots, denominatorPaise, hasIncome } = useMemo(() => {
     const incomePaise = parsePaise(incomeBase);
@@ -205,9 +218,11 @@ export function AllocationDotMatrix({
             const cx = 12 + col * 22;
             const cy = 12 + row * 22;
             const dimmed = hoveredKey !== null && hoveredKey !== dot.key;
+            const highlighted = hoveredKey !== null && hoveredKey === dot.key;
             const isBuffer = dot.key === "buffer";
+            const staggerDelay = reducedMotion || entered ? 0 : Math.min((col + row) * 0.012, 0.16);
             return (
-              <circle
+              <motion.circle
                 key={idx}
                 cx={cx}
                 cy={cy}
@@ -215,8 +230,17 @@ export function AllocationDotMatrix({
                 fill={dot.patternId ? `url(#${dot.patternId})` : dot.colorVar}
                 stroke={isBuffer ? "var(--chart-empty-ring)" : "none"}
                 strokeWidth={isBuffer ? 1 : 0}
-                opacity={dimmed ? 0.25 : 1}
-                className="tt-transition-action"
+                initial={reducedMotion ? false : { opacity: 0, scale: 0.65 }}
+                animate={{
+                  opacity: dimmed ? 0.25 : 1,
+                  scale: highlighted ? 1.06 : 1,
+                }}
+                transition={{
+                  duration: reducedMotion ? 0 : TT_DURATION_ACTION_S,
+                  delay: staggerDelay,
+                  ease: TT_EASE,
+                }}
+                style={{ transformOrigin: `${cx}px ${cy}px` }}
               />
             );
           })}

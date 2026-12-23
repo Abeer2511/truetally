@@ -195,9 +195,11 @@
 @keyframes tt-reveal {
   from {
     opacity: 0;
+    transform: translateY(8px);
   }
   to {
     opacity: 1;
+    transform: translateY(0);
   }
 }
 
@@ -216,9 +218,19 @@
   }
 }
 
-/* Note: opacity-only so fixed-position drawers/dialogs are never trapped in a transformed containing block */
+/* Overlays portal to document.body so subtle entrance motion never traps fixed elements */
 .tt-reveal {
-  animation: tt-reveal var(--duration-reveal) var(--ease-standard) both;
+  animation: tt-reveal var(--duration-reveal) var(--ease-standard) backwards;
+}
+
+.tt-card-lift {
+  transition-property: transform, border-color, background-color, box-shadow;
+  transition-duration: var(--duration-action);
+  transition-timing-function: var(--ease-standard);
+}
+
+.tt-card-lift:hover {
+  transform: translateY(-2px);
 }
 
 .tt-confirm-pulse {

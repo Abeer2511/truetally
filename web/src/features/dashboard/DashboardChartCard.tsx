@@ -1,11 +1,12 @@
 import { useMemo, useState, type ReactNode } from "react";
+import { ArrowRight, Table2 } from "lucide-react";
+import { motion, useReducedMotion } from "motion/react";
+import { Link } from "react-router";
 import { AxisBottom, AxisLeft } from "@visx/axis";
 import { GridRows } from "@visx/grid";
 import { Group } from "@visx/group";
 import { scaleBand, scaleLinear } from "@visx/scale";
 import { BarRounded } from "@visx/shape";
-import { ArrowRight, Table2 } from "lucide-react";
-import { Link } from "react-router";
 import type { SpendingTrendPoint } from "@/api/client";
 import { formatYearMonthLabel } from "@/lib/dates";
 import {
@@ -28,6 +29,8 @@ import {
 } from "@/ui/data-table";
 import { DisclosurePanel } from "@/ui/disclosure-panel";
 import { MascotIllustration } from "@/ui/mascot";
+import { TT_DURATION_ACTION_S, TT_EASE } from "@/ui/motion-tokens";
+import { SegmentedTabs } from "@/ui/segmented-tabs";
 import { EmptyState } from "@/ui/state-panels";
 import { WidgetCard } from "@/ui/widget-card";
 
@@ -131,6 +134,7 @@ export function DashboardChartCard({
   selectedMonth,
   onSelectMonth,
 }: DashboardChartCardProps) {
+  const reducedMotion = useReducedMotion();
   const [mode, setMode] = useState<ChartMode>("allocation");
   const [focusedMonth, setFocusedMonth] = useState<string | null>(null);
   const [showTable, setShowTable] = useState(false);
@@ -237,35 +241,18 @@ export function DashboardChartCard({
       subtitle={`${trendFrom} to ${selectedMonth} · Click any month to inspect`}
       action={
         <div className="flex flex-wrap items-center gap-2">
-          <div
+          <SegmentedTabs<ChartMode>
+            ariaLabel="Chart view"
             role="tablist"
-            aria-label="Chart view"
-            className="inline-flex gap-1 rounded-md border border-border bg-surface-raised p-1"
-          >
-            {(
-              [
-                { id: "allocation", label: "Allocation" },
-                { id: "trend", label: "Trend" },
-                { id: "cashflow", label: "Compare" },
-              ] as const
-            ).map((tab) => (
-              <button
-                key={tab.id}
-                type="button"
-                role="tab"
-                aria-selected={mode === tab.id}
-                onClick={() => setMode(tab.id)}
-                className={cn(
-                  "tt-transition-action rounded-sm px-3 py-1 text-xs font-medium outline-none focus-visible:ring-2 focus-visible:ring-primary/30",
-                  mode === tab.id
-                    ? "bg-card text-foreground"
-                    : "text-secondary-foreground hover:text-foreground",
-                )}
-              >
-                {tab.label}
-              </button>
-            ))}
-          </div>
+            size="sm"
+            value={mode}
+            onChange={setMode}
+            options={[
+              { id: "allocation", label: "Allocation" },
+              { id: "trend", label: "Trend" },
+              { id: "cashflow", label: "Compare" },
+            ]}
+          />
 
           <Button
             type="button"
@@ -384,6 +371,12 @@ export function DashboardChartCard({
             ) : null}
           </div>
 
+          <motion.div
+            key={mode}
+            initial={reducedMotion ? false : { opacity: 0, y: 6 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: reducedMotion ? 0 : TT_DURATION_ACTION_S, ease: TT_EASE }}
+          >
           {mode === "cashflow" ? (
             <div className="grid grid-cols-1 gap-4 md:grid-cols-12">
               {/* Segmented radial gauge for focused month's savings ratio */}
@@ -806,6 +799,7 @@ export function DashboardChartCard({
               </Group>
             </svg>
           )}
+          </motion.div>
 
           <DisclosurePanel open={showTable}>
             <DataTable ariaLabel="Six month spending trend table">

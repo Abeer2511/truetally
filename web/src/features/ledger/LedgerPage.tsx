@@ -2,9 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  AlertCircle,
   ArrowLeftRight,
-  CheckCircle2,
   Copy,
   Download,
   Eye,
@@ -53,6 +51,7 @@ import { Button } from "@/ui/button";
 import { InrMoneyInput } from "@/ui/inr-money-input";
 import { SortableHeader, type SortDirection } from "@/ui/sortable-header";
 import { StatusBadge } from "@/ui/status-badge";
+import { StatusToastBanner } from "@/ui/status-toast";
 import { TablePagination } from "@/ui/table-pagination";
 
 type ManualKind = ManualEntryInput["kind"];
@@ -799,25 +798,14 @@ export function LedgerPage() {
         </div>
       </header>
 
-      {actionError ? (
-        <div
-          role="alert"
-          className="flex items-start gap-2 rounded-lg border border-destructive/30 bg-destructive-soft px-4 py-3 text-sm text-destructive"
-        >
-          <AlertCircle className="mt-0.5 size-icon-sm shrink-0" aria-hidden="true" />
-          <span>{actionError}</span>
-        </div>
-      ) : null}
-
-      {feedback ? (
-        <div
-          role="status"
-          className="flex items-start gap-2 rounded-lg border border-positive/30 bg-positive-soft px-4 py-3 text-sm text-positive"
-        >
-          <CheckCircle2 className="mt-0.5 size-icon-sm shrink-0" aria-hidden="true" />
-          <span>{feedback}</span>
-        </div>
-      ) : null}
+      <StatusToastBanner
+        message={actionError ?? feedback}
+        tone={actionError ? "destructive" : "positive"}
+        onDismiss={() => {
+          setActionError(null);
+          setFeedback(null);
+        }}
+      />
 
       {showCreateForm ? (
         <form

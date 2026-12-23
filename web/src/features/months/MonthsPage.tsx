@@ -5,7 +5,7 @@ import { GridRows } from "@visx/grid";
 import { Group } from "@visx/group";
 import { scaleBand, scaleLinear } from "@visx/scale";
 import { Bar } from "@visx/shape";
-import { AlertCircle, CheckCircle2, Clock, LockKeyhole, Play, Square } from "lucide-react";
+import { Clock, LockKeyhole, Play, Square } from "lucide-react";
 import { useSelectedMonth } from "@/app/MonthContext";
 import { MonthYearPicker } from "@/app/MonthYearPicker";
 import { useInsideShell } from "@/app/ShellContext";
@@ -25,6 +25,7 @@ import { toDisplayErrorMessage } from "@/lib/errors";
 import { formatInr, formatSharePercent } from "@/lib/money";
 import { Button } from "@/ui/button";
 import { StatusBadge, type StatusTone } from "@/ui/status-badge";
+import { StatusToastBanner } from "@/ui/status-toast";
 
 const CHART_WIDTH = 640;
 const CHART_HEIGHT = 200;
@@ -256,25 +257,14 @@ export function MonthsPage() {
         </div>
       </header>
 
-      {actionError ? (
-        <div
-          role="alert"
-          className="flex items-start gap-2 rounded-lg border border-destructive/30 bg-destructive-soft px-4 py-3 text-sm text-destructive"
-        >
-          <AlertCircle className="mt-0.5 size-icon-sm shrink-0" aria-hidden="true" />
-          <span>{actionError}</span>
-        </div>
-      ) : null}
-
-      {feedback ? (
-        <div
-          role="status"
-          className="flex items-start gap-2 rounded-lg border border-positive/30 bg-positive-soft px-4 py-3 text-sm text-positive"
-        >
-          <CheckCircle2 className="mt-0.5 size-icon-sm shrink-0" aria-hidden="true" />
-          <span>{feedback}</span>
-        </div>
-      ) : null}
+      <StatusToastBanner
+        message={actionError ?? feedback}
+        tone={actionError ? "destructive" : "positive"}
+        onDismiss={() => {
+          setActionError(null);
+          setFeedback(null);
+        }}
+      />
 
       {/* Closing checklist for selectedMonth */}
       <section className="tt-glass-card rounded-xl border border-border p-5">

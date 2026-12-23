@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useSearchParams } from "react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertCircle, CheckCircle2, ChevronDown, ChevronRight, Eye, Plus, Trash2, X } from "lucide-react";
+import { ChevronDown, ChevronRight, Eye, Plus, Trash2, X } from "lucide-react";
+import { motion, useReducedMotion } from "motion/react";
 import {
   bulkLabelLines,
   createCounterparty,
@@ -35,13 +36,16 @@ import { GroupedAccountOptions } from "@/lib/GroupedAccountOptions";
 import { formatDateOnly } from "@/lib/dates";
 import { toDisplayErrorMessage } from "@/lib/errors";
 import { formatInr, parsePaise } from "@/lib/money";
-import { cn } from "@/lib/utils";
 import { Button } from "@/ui/button";
 import { CopyButton } from "@/ui/copy-button";
+import { DisclosurePanel } from "@/ui/disclosure-panel";
 import { InrMoneyInput } from "@/ui/inr-money-input";
 import { MascotIllustration } from "@/ui/mascot";
+import { TT_DURATION_ACTION_S, TT_EASE } from "@/ui/motion-tokens";
+import { SegmentedTabs } from "@/ui/segmented-tabs";
 import { SortableHeader, type SortDirection } from "@/ui/sortable-header";
 import { StatusBadge } from "@/ui/status-badge";
+import { StatusToastBanner } from "@/ui/status-toast";
 
 type ReviewTab = "unknown" | "transfers" | "decide_later" | "rules" | "lines";
 type RuleSortField = "priority" | "counterparty" | "match" | "amount" | "effective" | "status";
@@ -136,6 +140,7 @@ const REVIEW_TABS: ReadonlySet<string> = new Set([
 ]);
 
 export function ReviewPage({ initialTab = "unknown" }: { initialTab?: ReviewTab }) {
+  const reducedMotion = useReducedMotion();
   const queryClient = useQueryClient();
   const [searchParams, setSearchParams] = useSearchParams();
   const location = useLocation();
@@ -1379,76 +1384,55 @@ export function ReviewPage({ initialTab = "unknown" }: { initialTab?: ReviewTab 
         </div>
       </header>
 
-      <nav
-        aria-label="Review sections"
-        className="inline-flex w-fit max-w-full flex-wrap gap-1 rounded-lg border border-border bg-surface-raised p-1"
-      >
-        {(
-          [
+      <nav aria-label="Review sections">
+        <SegmentedTabs<ReviewTab>
+          ariaLabel="Review section tabs"
+          role="group"
+          size="md"
+          value={activeTab}
+          onChange={(tabId) => {
+            setActiveTab(tabId);
+            if (searchParams.size > 0) {
+              setSearchParams({}, { replace: true });
+            }
+            if (tabId !== "unknown" && tabId !== "rules") {
+              closeRuleBuilder();
+            } else if (tabId === "unknown" && editingGroupKey === STANDALONE_RULE_KEY) {
+              closeRuleBuilder();
+            } else if (tabId === "rules" && editingGroupKey !== null && editingGroupKey !== STANDALONE_RULE_KEY) {
+              closeRuleBuilder();
+            }
+          }}
+          options={[
             { id: "unknown", label: "Unknown payees", count: unknownGroups.length },
-            { id: "transfers", label: "Transfers & loans", count: null },
-            { id: "decide_later", label: "Decide later", count: null },
+            { id: "transfers", label: "Transfers & loans" },
+            { id: "decide_later", label: "Decide later" },
             {
               id: "rules",
               label: "Rules & counterparties",
               count: rules.filter((r) => !r.retired).length,
             },
-            { id: "lines", label: "All lines", count: null },
-          ] as const
-        ).map((tab) => (
-          <button
-            key={tab.id}
-            type="button"
-            aria-current={activeTab === tab.id ? "page" : undefined}
-            onClick={() => {
-              setActiveTab(tab.id);
-              if (searchParams.size > 0) {
-                setSearchParams({}, { replace: true });
-              }
-              if (tab.id !== "unknown" && tab.id !== "rules") {
-                closeRuleBuilder();
-              } else if (tab.id === "unknown" && editingGroupKey === STANDALONE_RULE_KEY) {
-                closeRuleBuilder();
-              } else if (tab.id === "rules" && editingGroupKey !== null && editingGroupKey !== STANDALONE_RULE_KEY) {
-                closeRuleBuilder();
-              }
-            }}
-            className={cn(
-              "tt-transition-action inline-flex shrink-0 items-center gap-1 rounded-md px-3 py-1 text-sm font-medium whitespace-nowrap outline-none focus-visible:ring-2 focus-visible:ring-primary/30",
-              activeTab === tab.id
-                ? "bg-card text-foreground"
-                : "text-secondary-foreground hover:text-foreground",
-            )}
-          >
-            <span>{tab.label}</span>
-            {tab.count !== null ? (
-              <span className="tabular-nums text-xs text-muted-foreground">({tab.count})</span>
-            ) : null}
-          </button>
-        ))}
+            { id: "lines", label: "All lines" },
+          ]}
+        />
       </nav>
 
-      {actionError ? (
-        <div
-          role="alert"
-          className="flex items-start gap-2 rounded-lg border border-destructive/30 bg-destructive-soft px-4 py-3 text-sm text-destructive"
-        >
-          <AlertCircle className="mt-0.5 size-icon-sm shrink-0" aria-hidden="true" />
-          <span>{actionError}</span>
-        </div>
-      ) : null}
-
-      {feedback ? (
-        <div
-          role="status"
-          className="flex items-start gap-2 rounded-lg border border-positive/30 bg-positive-soft px-4 py-3 text-sm text-positive"
-        >
-          <CheckCircle2 className="mt-0.5 size-icon-sm shrink-0" aria-hidden="true" />
-          <span>{feedback}</span>
-        </div>
-      ) : null}
+      <StatusToastBanner
+        message={actionError ?? feedback}
+        tone={actionError ? "destructive" : "positive"}
+        onDismiss={() => {
+          setActionError(null);
+          setFeedback(null);
+        }}
+      />
 
       <div className="min-h-review-panel">
+      <motion.div
+        key={activeTab}
+        initial={reducedMotion ? false : { opacity: 0, y: 6 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: reducedMotion ? 0 : TT_DURATION_ACTION_S, ease: TT_EASE }}
+      >
       {activeTab === "unknown" ? (
         <div className="flex flex-col gap-5 xl:flex-row xl:items-start">
           <LineFilterBar
@@ -1514,7 +1498,9 @@ export function ReviewPage({ initialTab = "unknown" }: { initialTab?: ReviewTab 
                     openStandaloneRuleBuilder,
                   )}
                 </div>
-                {editingGroupKey === STANDALONE_RULE_KEY ? ruleBuilderPanel : null}
+                <DisclosurePanel open={editingGroupKey === STANDALONE_RULE_KEY}>
+              {editingGroupKey === STANDALONE_RULE_KEY ? ruleBuilderPanel : null}
+            </DisclosurePanel>
               </div>
             ) : (
               <section
@@ -1628,9 +1614,11 @@ export function ReviewPage({ initialTab = "unknown" }: { initialTab?: ReviewTab 
                           </div>
                         </div>
 
-                        {isEditing ? (
-                          <div className="mt-3 border-t border-border pt-3">{ruleBuilderPanel}</div>
-                        ) : null}
+                        <DisclosurePanel open={isEditing}>
+                          {isEditing ? (
+                            <div className="mt-3 border-t border-border pt-3">{ruleBuilderPanel}</div>
+                          ) : null}
+                        </DisclosurePanel>
                       </article>
                     );
                   })}
@@ -1660,7 +1648,9 @@ export function ReviewPage({ initialTab = "unknown" }: { initialTab?: ReviewTab 
                 openStandaloneRuleBuilder,
               )}
             </div>
-            {editingGroupKey === STANDALONE_RULE_KEY ? ruleBuilderPanel : null}
+            <DisclosurePanel open={editingGroupKey === STANDALONE_RULE_KEY}>
+              {editingGroupKey === STANDALONE_RULE_KEY ? ruleBuilderPanel : null}
+            </DisclosurePanel>
             <div className="mt-4 overflow-x-auto">
               <table className="w-full border-collapse text-left text-sm">
                 <thead>
@@ -1808,8 +1798,7 @@ export function ReviewPage({ initialTab = "unknown" }: { initialTab?: ReviewTab 
                 </span>
               </button>
 
-              {showRetiredRules ? (
-                <div className="mt-4 overflow-x-auto">
+              <DisclosurePanel open={showRetiredRules} className="mt-4 overflow-x-auto">
                   <table className="w-full border-collapse text-left text-sm">
                     <thead>
                       <tr className="border-b border-border text-xs text-muted-foreground">
@@ -1847,8 +1836,7 @@ export function ReviewPage({ initialTab = "unknown" }: { initialTab?: ReviewTab 
                       })}
                     </tbody>
                   </table>
-                </div>
-              ) : null}
+              </DisclosurePanel>
             </div>
           ) : null}
 
@@ -1875,6 +1863,7 @@ export function ReviewPage({ initialTab = "unknown" }: { initialTab?: ReviewTab 
       ) : null}
 
       {activeTab === "lines" ? <LinesPage initialLabelState="unlabelled" embedded /> : null}
+      </motion.div>
       </div>
 
       <ImportPreviewDialog

@@ -479,7 +479,7 @@ export function DashboardPage() {
                   onClick={() => setMetricDrawer(tile.id)}
                   aria-expanded={active}
                   className={cn(
-                    "tt-transition-action tt-press tt-glass-card group flex items-center justify-between gap-3 rounded-xl border p-5 text-left outline-none focus-visible:ring-2 focus-visible:ring-primary/30",
+                    "tt-transition-action tt-press tt-card-lift tt-glass-card group flex items-center justify-between gap-3 rounded-xl border p-5 text-left outline-none focus-visible:ring-2 focus-visible:ring-primary/30",
                     active ? "border-primary bg-primary-soft" : "border-border hover:border-primary/60",
                   )}
                 >

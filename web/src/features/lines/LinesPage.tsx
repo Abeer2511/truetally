@@ -1,8 +1,8 @@
 import { Fragment, useEffect, useMemo, useState } from "react";
+import { createPortal } from "react-dom";
+import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  AlertCircle,
-  CheckCircle2,
   Link2,
   Plus,
   Scissors,
@@ -48,9 +48,12 @@ import {
 } from "@/lib/money";
 import { cn } from "@/lib/utils";
 import { Button } from "@/ui/button";
+import { DisclosurePanel } from "@/ui/disclosure-panel";
 import { InrMoneyInput } from "@/ui/inr-money-input";
+import { TT_DURATION_DISCLOSURE_S, TT_EASE } from "@/ui/motion-tokens";
 import { SortableHeader, type SortDirection } from "@/ui/sortable-header";
 import { StatusBadge } from "@/ui/status-badge";
+import { StatusToastBanner } from "@/ui/status-toast";
 import { TablePagination } from "@/ui/table-pagination";
 
 type LabelStateFilter = NonNullable<LinesQuery["labelState"]>;
@@ -1452,8 +1455,301 @@ export function LinesPage({
   const allVisibleSelected =
     lines.length > 0 && lines.every((l) => selectedRefs.has(lineRefId(l)));
 
+  const reducedMotion = useReducedMotion();
+
+  const selectedSummaryTotal = useMemo(() => {
+    const selectedAmounts: string[] = [];
+    for (const line of lines) {
+      if (selectedRefs.has(lineRefId(line))) {
+        selectedAmounts.push(line.amount);
+      }
+    }
+    return selectedAmounts.length > 0 ? sumMoneyStrings(selectedAmounts) : null;
+  }, [lines, selectedRefs]);
+
+  function renderBulkToolbarCard() {
+    return (
+      <section
+        aria-label="Bulk label selected lines"
+        className={cn(
+          "flex flex-col gap-3 rounded-xl border border-border p-4",
+          isExternal ? "tt-glass-card" : "tt-glass-strong",
+        )}
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="rounded-sm bg-primary-soft px-2 py-1 text-xs font-medium text-primary tabular-nums">
+              {selectedRefs.size} selected
+            </span>
+            {selectedSummaryTotal ? (
+              <span className="text-xs font-medium text-secondary-foreground tabular-nums">
+                Total {formatInr(selectedSummaryTotal)}
+              </span>
+            ) : null}
+            <Button
+              type="button"
+              size="xs"
+              variant="outline"
+              onClick={() => setSelectedRefs(new Set())}
+            >
+              Clear selection
+            </Button>
+          </div>
+
+          <label
+            className={cn(
+              "tt-transition-action inline-flex h-7 cursor-pointer items-center gap-2 rounded-md border px-3 text-xs font-medium",
+              bulkDecideLater
+                ? "border-primary bg-primary-soft text-primary"
+                : "border-border bg-surface-raised text-secondary-foreground hover:text-foreground",
+            )}
+          >
+            <input
+              type="checkbox"
+              checked={bulkDecideLater}
+              onChange={(event) => setBulkDecideLater(event.target.checked)}
+            />
+            <span>Decide later</span>
+          </label>
+        </div>
+
+        <div className="flex flex-wrap items-end justify-between gap-3">
+          <div className="flex flex-wrap items-end gap-2">
+            <div className="flex flex-col gap-1">
+              <label htmlFor="bulk-kind" className="text-xs text-secondary-foreground">
+                Entry kind
+              </label>
+              <select
+                id="bulk-kind"
+                value={bulkEntryKind}
+                onChange={(event) => {
+                  const nextKind = event.target.value as EditorEntryKind;
+                  setBulkEntryKind(nextKind);
+                  if (nextKind !== "transfer" && nextKind !== "investment") {
+                    setBulkTargetAccountId("");
+                    setShowAllBulkTransferTargets(false);
+                  }
+                }}
+                className="h-8 rounded-md border border-input bg-input-bg px-2 text-xs text-foreground"
+              >
+                <option value="spend">Spend</option>
+                <option value="income">Income</option>
+                <option value="refund">Refund</option>
+                <option value="transfer">Transfer</option>
+                <option value="card_payment">Card payment</option>
+                <option value="investment">Investment</option>
+                <option value="unclassified">Unclassified</option>
+              </select>
+            </div>
+
+            {bulkCategories.length > 0 ? (
+              <div className="flex flex-col gap-1">
+                <label htmlFor="bulk-category" className="text-xs text-secondary-foreground">
+                  Category
+                </label>
+                <select
+                  id="bulk-category"
+                  value={bulkCategoryId}
+                  onChange={(event) =>
+                    setBulkCategoryId(event.target.value ? Number(event.target.value) : "")
+                  }
+                  className="h-8 rounded-md border border-input bg-input-bg px-2 text-xs text-foreground"
+                >
+                  {bulkCategories.map((cat) => (
+                    <option key={cat.id} value={cat.id}>
+                      {cat.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            ) : null}
+
+            {bulkEntryKind === "transfer" || bulkEntryKind === "investment" ? (
+              <div className="flex flex-col gap-1">
+                <div className="flex items-center justify-between gap-2">
+                  <label htmlFor="bulk-target-account" className="text-xs text-secondary-foreground">
+                    Target account (optional)
+                  </label>
+                  {hiddenBulkDepositCount > 0 ? (
+                    <button
+                      type="button"
+                      onClick={() => setShowAllBulkTransferTargets((prev) => !prev)}
+                      className="text-xs font-medium text-primary underline"
+                    >
+                      {showAllBulkTransferTargets ? "Hide inactive FDs" : "Show all accounts"}
+                    </button>
+                  ) : null}
+                </div>
+                <select
+                  id="bulk-target-account"
+                  value={bulkTargetAccountId}
+                  onChange={(event) =>
+                    setBulkTargetAccountId(event.target.value ? Number(event.target.value) : "")
+                  }
+                  className="h-8 rounded-md border border-input bg-input-bg px-2 text-xs text-foreground"
+                >
+                  <option value="">Transfers in transit (default)</option>
+                  <GroupedAccountOptions
+                    accounts={bulkTransferTargetAccounts}
+                    formatRegularLabel={(acc) =>
+                      acc.archived ? `${acc.name} (archived)` : `${acc.name} (${acc.kind})`
+                    }
+                  />
+                </select>
+              </div>
+            ) : null}
+
+            {bulkEntryKind === "spend" || bulkEntryKind === "refund" ? (
+              <div className="flex flex-col gap-1">
+                <label htmlFor="bulk-bucket" className="text-xs text-secondary-foreground">
+                  Bucket override
+                </label>
+                <select
+                  id="bulk-bucket"
+                  value={bulkBucket}
+                  onChange={(event) => setBulkBucket(event.target.value as "" | "need" | "want")}
+                  className="h-8 rounded-md border border-input bg-input-bg px-2 text-xs text-foreground"
+                >
+                  <option value="">Category default</option>
+                  <option value="need">Need</option>
+                  <option value="want">Want</option>
+                </select>
+              </div>
+            ) : null}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {!isExternal ? (
+              <>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => {
+                    const picked = lines.filter((l) => selectedRefs.has(lineRefId(l)));
+                    const eligibilityError = getPairingEligibilityError(picked, moneyLentAccountIds);
+                    if (eligibilityError) {
+                      setFeedback(null);
+                      setActionError(eligibilityError);
+                      return;
+                    }
+                    stagePairLines(picked);
+                    setSelectedRefs(new Set());
+                    setActionError(null);
+                    setFeedback(`Staged ${picked.length} line(s) in the pairing tray.`);
+                  }}
+                >
+                  <Link2 className="size-icon-sm" strokeWidth={1.5} aria-hidden="true" />
+                  Stage to pair
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={bulkLabelMutation.isPending || bulkEntryKind === "unclassified"}
+                  title={
+                    bulkEntryKind === "unclassified"
+                      ? "Choose a classification before staging lines to pair"
+                      : "Apply this label to selected lines and stage them into the pairing tray"
+                  }
+                  onClick={() => submitBulkLabel(true)}
+                >
+                  <Link2 className="size-icon-sm" strokeWidth={1.5} aria-hidden="true" />
+                  Apply &amp; stage to pair
+                </Button>
+              </>
+            ) : null}
+            <Button
+              type="button"
+              size="sm"
+              disabled={bulkLabelMutation.isPending}
+              onClick={() => submitBulkLabel(false)}
+            >
+              {bulkLabelMutation.isPending ? "Applying..." : "Apply to selected"}
+            </Button>
+          </div>
+        </div>
+      </section>
+    );
+  }
+
+  const floatingBulkDockNode = !isExternal ? (
+    <div className="pointer-events-none fixed inset-x-4 bottom-5 z-40 lg:left-[calc(var(--sidebar-width)+1.5rem)] lg:right-6">
+      <AnimatePresence>
+        {selectedRefs.size > 0 ? (
+          <motion.div
+            key="lines-bulk-dock"
+            initial={reducedMotion ? false : { opacity: 0, y: 16, scale: 0.985 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={
+              reducedMotion
+                ? { opacity: 0, transition: { duration: 0 } }
+                : { opacity: 0, y: 12, scale: 0.985 }
+            }
+            transition={{ duration: reducedMotion ? 0 : TT_DURATION_DISCLOSURE_S, ease: TT_EASE }}
+            className="pointer-events-auto mx-auto max-w-page"
+          >
+            {renderBulkToolbarCard()}
+          </motion.div>
+        ) : null}
+      </AnimatePresence>
+    </div>
+  ) : null;
+
   return (
     <div className={cn(!embedded && "tt-reveal", "flex flex-col gap-6")}>
+      <StatusToastBanner
+        message={actionError}
+        tone="destructive"
+        onDismiss={() => setActionError(null)}
+      />
+      <StatusToastBanner
+        message={feedback}
+        tone="positive"
+        onDismiss={() => {
+          setFeedback(null);
+          setLastBulkUpdatedLines([]);
+        }}
+        actions={
+          !isExternal && lastBulkUpdatedLines.length > 0 ? (
+            <>
+              {getPairingEligibilityError(lastBulkUpdatedLines, moneyLentAccountIds) === null ? (
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="outline"
+                  className="bg-card text-foreground hover:bg-surface-raised"
+                  onClick={() => {
+                    stagePairLines(lastBulkUpdatedLines);
+                    const count = lastBulkUpdatedLines.length;
+                    setLastBulkUpdatedLines([]);
+                    setFeedback(`Staged ${count} line(s) in the pairing tray.`);
+                  }}
+                >
+                  <Link2 className="size-icon-sm" strokeWidth={1.5} aria-hidden="true" />
+                  Stage to pair
+                </Button>
+              ) : null}
+              <Button
+                type="button"
+                size="xs"
+                variant="outline"
+                className="bg-card text-foreground hover:bg-surface-raised"
+                onClick={() => {
+                  const refsToRestore = new Set(lastBulkUpdatedLines.map(lineRefId));
+                  setLabelStateFilter("any");
+                  setPage(1);
+                  setSelectedRefs(refsToRestore);
+                  setLastBulkUpdatedLines([]);
+                }}
+              >
+                Show in Any
+              </Button>
+            </>
+          ) : undefined
+        }
+      />
+
       {!embedded ? (
         <header>
           <h1 className="text-title font-medium text-foreground">Lines &amp; labelling</h1>
@@ -1523,62 +1819,6 @@ export function LinesPage({
         ) : null}
 
         <div className="flex min-w-0 flex-1 flex-col gap-4">
-          {actionError ? (
-        <div
-          role="alert"
-          className="flex items-start gap-2 rounded-lg border border-destructive bg-destructive-soft p-4 text-sm text-destructive"
-        >
-          <AlertCircle className="mt-0.5 h-icon-sm w-icon-sm shrink-0" aria-hidden="true" />
-          <p>{actionError}</p>
-        </div>
-      ) : null}
-
-      {feedback ? (
-        <div
-          role="status"
-          className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-positive bg-positive-soft p-4 text-sm text-positive"
-        >
-          <div className="flex items-center gap-2">
-            <CheckCircle2 className="h-icon-sm w-icon-sm shrink-0" aria-hidden="true" />
-            <p>{feedback}</p>
-          </div>
-          {!isExternal && lastBulkUpdatedLines.length > 0 ? (
-            <div className="flex flex-wrap items-center gap-2">
-              {getPairingEligibilityError(lastBulkUpdatedLines, moneyLentAccountIds) === null ? (
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  onClick={() => {
-                    stagePairLines(lastBulkUpdatedLines);
-                    const count = lastBulkUpdatedLines.length;
-                    setLastBulkUpdatedLines([]);
-                    setFeedback(`Staged ${count} line(s) in the pairing tray.`);
-                  }}
-                >
-                  <Link2 className="size-icon-sm" aria-hidden="true" />
-                  Stage to pair
-                </Button>
-              ) : null}
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                onClick={() => {
-                  const refsToRestore = new Set(lastBulkUpdatedLines.map(lineRefId));
-                  setLabelStateFilter("any");
-                  setPage(1);
-                  setSelectedRefs(refsToRestore);
-                  setLastBulkUpdatedLines([]);
-                }}
-              >
-                Show in Any
-              </Button>
-            </div>
-          ) : null}
-        </div>
-      ) : null}
-
       {!isExternal ? (
         <TransferPairingTray
           stagedLines={stagedPairLines}
@@ -1596,185 +1836,10 @@ export function LinesPage({
         />
       ) : null}
 
-      {selectedRefs.size > 0 ? (
-        <section
-          aria-label="Bulk label selected lines"
-          className="tt-glass-card flex flex-wrap items-end gap-3 rounded-xl border border-border p-3"
-        >
-          <div className="flex items-center gap-2 self-center">
-            <span className="text-sm font-medium text-foreground">
-              {selectedRefs.size} selected
-            </span>
-            <Button
-              type="button"
-              size="xs"
-              variant="ghost"
-              onClick={() => setSelectedRefs(new Set())}
-            >
-              Clear selection
-            </Button>
-          </div>
-
-          <div className="flex flex-col gap-1">
-            <label htmlFor="bulk-kind" className="text-xs text-secondary-foreground">
-              Entry kind
-            </label>
-            <select
-              id="bulk-kind"
-              value={bulkEntryKind}
-              onChange={(event) => {
-                const nextKind = event.target.value as EditorEntryKind;
-                setBulkEntryKind(nextKind);
-                if (nextKind !== "transfer" && nextKind !== "investment") {
-                  setBulkTargetAccountId("");
-                  setShowAllBulkTransferTargets(false);
-                }
-              }}
-              className="h-8 rounded-md border border-input bg-input-bg px-2 text-xs text-foreground"
-            >
-              <option value="spend">Spend</option>
-              <option value="income">Income</option>
-              <option value="refund">Refund</option>
-              <option value="transfer">Transfer</option>
-              <option value="card_payment">Card payment</option>
-              <option value="investment">Investment</option>
-              <option value="unclassified">Unclassified</option>
-            </select>
-          </div>
-
-          {bulkCategories.length > 0 ? (
-            <div className="flex flex-col gap-1">
-              <label htmlFor="bulk-category" className="text-xs text-secondary-foreground">
-                Category
-              </label>
-              <select
-                id="bulk-category"
-                value={bulkCategoryId}
-                onChange={(event) =>
-                  setBulkCategoryId(event.target.value ? Number(event.target.value) : "")
-                }
-                className="h-8 rounded-md border border-input bg-input-bg px-2 text-xs text-foreground"
-              >
-                {bulkCategories.map((cat) => (
-                  <option key={cat.id} value={cat.id}>
-                    {cat.name}
-                  </option>
-                ))}
-              </select>
-            </div>
-          ) : null}
-
-          {bulkEntryKind === "transfer" || bulkEntryKind === "investment" ? (
-            <div className="flex flex-col gap-1">
-              <div className="flex items-center justify-between gap-2">
-                <label htmlFor="bulk-target-account" className="text-xs text-secondary-foreground">
-                  Target account (optional)
-                </label>
-                {hiddenBulkDepositCount > 0 ? (
-                  <button
-                    type="button"
-                    onClick={() => setShowAllBulkTransferTargets((prev) => !prev)}
-                    className="text-xs font-medium text-primary underline"
-                  >
-                    {showAllBulkTransferTargets ? "Hide inactive FDs" : "Show all accounts"}
-                  </button>
-                ) : null}
-              </div>
-              <select
-                id="bulk-target-account"
-                value={bulkTargetAccountId}
-                onChange={(event) =>
-                  setBulkTargetAccountId(event.target.value ? Number(event.target.value) : "")
-                }
-                className="h-8 rounded-md border border-input bg-input-bg px-2 text-xs text-foreground"
-              >
-                <option value="">Transfers in transit (default)</option>
-                <GroupedAccountOptions
-                  accounts={bulkTransferTargetAccounts}
-                  formatRegularLabel={(acc) =>
-                    acc.archived ? `${acc.name} (archived)` : `${acc.name} (${acc.kind})`
-                  }
-                />
-              </select>
-            </div>
-          ) : null}
-
-          {bulkEntryKind === "spend" || bulkEntryKind === "refund" ? (
-            <div className="flex flex-col gap-1">
-              <label htmlFor="bulk-bucket" className="text-xs text-secondary-foreground">
-                Bucket override
-              </label>
-              <select
-                id="bulk-bucket"
-                value={bulkBucket}
-                onChange={(event) => setBulkBucket(event.target.value as "" | "need" | "want")}
-                className="h-8 rounded-md border border-input bg-input-bg px-2 text-xs text-foreground"
-              >
-                <option value="">Category default</option>
-                <option value="need">Need</option>
-                <option value="want">Want</option>
-              </select>
-            </div>
-          ) : null}
-
-          <label className="flex h-8 items-center gap-2 text-xs text-foreground">
-            <input
-              type="checkbox"
-              checked={bulkDecideLater}
-              onChange={(event) => setBulkDecideLater(event.target.checked)}
-            />
-            Decide later
-          </label>
-
-          <Button
-            type="button"
-            size="sm"
-            disabled={bulkLabelMutation.isPending}
-            onClick={() => submitBulkLabel(false)}
-          >
-            {bulkLabelMutation.isPending ? "Applying..." : "Apply to selected"}
-          </Button>
-          {!isExternal ? (
-            <>
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                disabled={bulkLabelMutation.isPending || bulkEntryKind === "unclassified"}
-                title={
-                  bulkEntryKind === "unclassified"
-                    ? "Choose a classification before staging lines to pair"
-                    : "Apply this label to selected lines and stage them into the pairing tray"
-                }
-                onClick={() => submitBulkLabel(true)}
-              >
-                <Link2 className="size-icon-sm" aria-hidden="true" />
-                Apply &amp; stage to pair
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                onClick={() => {
-                  const picked = lines.filter((l) => selectedRefs.has(lineRefId(l)));
-                  const eligibilityError = getPairingEligibilityError(picked, moneyLentAccountIds);
-                  if (eligibilityError) {
-                    setFeedback(null);
-                    setActionError(eligibilityError);
-                    return;
-                  }
-                  stagePairLines(picked);
-                  setSelectedRefs(new Set());
-                  setActionError(null);
-                  setFeedback(`Staged ${picked.length} line(s) in the pairing tray.`);
-                }}
-              >
-                <Link2 className="size-icon-sm" aria-hidden="true" />
-                Stage to pair
-              </Button>
-            </>
-          ) : null}
-        </section>
+      {isExternal ? (
+        <DisclosurePanel open={selectedRefs.size > 0}>
+          {renderBulkToolbarCard()}
+        </DisclosurePanel>
       ) : null}
 
       <section
@@ -2087,7 +2152,7 @@ export function LinesPage({
                         {isEditing && inlineEditorPanel ? (
                           <tr className="bg-background">
                             <td colSpan={7} className="p-3">
-                              {inlineEditorPanel}
+                              <DisclosurePanel open>{inlineEditorPanel}</DisclosurePanel>
                             </td>
                           </tr>
                         ) : null}
@@ -2117,6 +2182,12 @@ export function LinesPage({
         accounts={accounts}
         onClose={() => setPreviewSource(null)}
       />
+
+      {floatingBulkDockNode
+        ? typeof document !== "undefined" && document.body
+          ? createPortal(floatingBulkDockNode, document.body)
+          : floatingBulkDockNode
+        : null}
     </div>
   );
 }

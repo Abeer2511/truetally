@@ -1,4 +1,6 @@
 import { Fragment, useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
+import { createPortal } from "react-dom";
+import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { Link } from "react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { BookMarked, MessageSquareText, RotateCcw, Send, X } from "lucide-react";
@@ -12,6 +14,7 @@ import { toDisplayErrorMessage } from "@/lib/errors";
 import { cn } from "@/lib/utils";
 import { Button } from "@/ui/button";
 import { CopyButton } from "@/ui/copy-button";
+import { TT_DURATION_DISCLOSURE_S, TT_EASE } from "@/ui/motion-tokens";
 
 export interface ChatTurn {
   id: string;
@@ -218,9 +221,7 @@ export function KbChatDrawer({
     }
   }, [open, turns, chatMutation.isPending]);
 
-  if (!open) {
-    return null;
-  }
+  const reducedMotion = useReducedMotion();
 
   function submitQuestion() {
     const question = draft.trim();
@@ -255,23 +256,39 @@ export function KbChatDrawer({
     inputRef.current?.focus();
   }
 
-  return (
-    <div
-      className="fixed inset-0 z-50 flex justify-end"
-      role="dialog"
-      aria-modal="true"
-      aria-label="Ask Knowledge Base"
-    >
-      <div
-        className="fixed inset-0 bg-backdrop"
-        aria-hidden="true"
-        onClick={() => {
-          onClose();
-          returnFocusRef?.current?.focus();
-        }}
-      />
+  const drawerNode = (
+    <AnimatePresence>
+      {open ? (
+        <div
+          className="fixed inset-0 z-50 flex justify-end"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Ask Knowledge Base"
+        >
+          <motion.div
+            initial={reducedMotion ? false : { opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={reducedMotion ? { opacity: 0, transition: { duration: 0 } } : { opacity: 0 }}
+            transition={{ duration: reducedMotion ? 0 : TT_DURATION_DISCLOSURE_S, ease: TT_EASE }}
+            className="fixed inset-0 bg-backdrop"
+            aria-hidden="true"
+            onClick={() => {
+              onClose();
+              returnFocusRef?.current?.focus();
+            }}
+          />
 
-      <aside className="tt-glass-strong tt-transition-disclosure relative z-10 flex h-full w-full max-w-drawer flex-col border-l border-border">
+          <motion.aside
+            initial={reducedMotion ? false : { x: "100%", opacity: 0.85 }}
+            animate={{ x: 0, opacity: 1 }}
+            exit={
+              reducedMotion
+                ? { opacity: 0, transition: { duration: 0 } }
+                : { x: "100%", opacity: 0.85 }
+            }
+            transition={{ duration: reducedMotion ? 0 : TT_DURATION_DISCLOSURE_S, ease: TT_EASE }}
+            className="tt-glass-strong relative z-10 flex h-full w-full max-w-drawer flex-col border-l border-border"
+          >
         <header className="flex min-h-topbar items-center justify-between gap-2 border-b border-border px-4 py-2">
           <div className="flex items-center gap-2 min-w-0">
             <MessageSquareText className="size-icon-sm shrink-0 text-primary" strokeWidth={1.5} aria-hidden="true" />
@@ -457,7 +474,14 @@ export function KbChatDrawer({
             Press Enter to send, Shift+Enter for a new line. Chat resets on page refresh.
           </p>
         </form>
-      </aside>
-    </div>
+      </motion.aside>
+        </div>
+      ) : null}
+    </AnimatePresence>
   );
+
+  if (typeof document !== "undefined" && document.body) {
+    return createPortal(drawerNode, document.body);
+  }
+  return drawerNode;
 }

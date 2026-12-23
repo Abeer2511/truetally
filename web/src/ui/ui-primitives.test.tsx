@@ -20,8 +20,10 @@ import { IconCrossfade } from "./icon-crossfade";
 import { InrMoneyInput } from "./inr-money-input";
 import { JsonTreeViewer } from "./json-tree-viewer";
 import { MaskReveal } from "./mask-reveal";
+import { SegmentedTabs } from "./segmented-tabs";
 import { SourcePagesViewer } from "./source-pages-viewer";
 import { EmptyState, ErrorState, LoadingState, PartialState } from "./state-panels";
+import { StatusToastBanner } from "./status-toast";
 import { WidgetCard } from "./widget-card";
 
 function wrap(ui: React.ReactNode) {
@@ -392,5 +394,99 @@ describe("JsonTreeViewer", () => {
 
     fireEvent.change(textarea, { target: { value: '{"closingBalance":"750.00"}' } });
     expect(onChange).toHaveBeenCalledWith('{"closingBalance":"750.00"}');
+  });
+});
+
+describe("StatusToastBanner", () => {
+  it("renders floating notification with dismiss X button, auto-hides, and pauses on hover", () => {
+    vi.useFakeTimers();
+    try {
+      const onDismiss = vi.fn();
+      render(
+        wrap(
+          <StatusToastBanner
+            message="Saved label for 1 line."
+            tone="positive"
+            onDismiss={onDismiss}
+          />,
+        ),
+      );
+
+      const status = screen.getByRole("status");
+      expect(status).toHaveTextContent("Saved label for 1 line.");
+
+      // Hover pauses timer across the default 4500ms duration.
+      fireEvent.mouseEnter(status);
+      act(() => {
+        vi.advanceTimersByTime(5000);
+      });
+      expect(onDismiss).not.toHaveBeenCalled();
+
+      // Leaving restarts timer and auto-dismisses cleanly.
+      fireEvent.mouseLeave(status);
+      act(() => {
+        vi.advanceTimersByTime(4500);
+      });
+      expect(onDismiss).toHaveBeenCalledTimes(1);
+
+      // Clicking the explicit X dismiss button dismisses immediately.
+      fireEvent.click(screen.getByRole("button", { name: "Dismiss notification" }));
+      expect(onDismiss).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("renders alert role for destructive tone without auto-dismissing", () => {
+    vi.useFakeTimers();
+    try {
+      const onDismiss = vi.fn();
+      render(
+        wrap(
+          <StatusToastBanner
+            message="Could not save rule."
+            tone="destructive"
+            onDismiss={onDismiss}
+          />,
+        ),
+      );
+
+      expect(screen.getByRole("alert")).toHaveTextContent("Could not save rule.");
+      act(() => {
+        vi.advanceTimersByTime(10000);
+      });
+      expect(onDismiss).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe("SegmentedTabs", () => {
+  it("switches options smoothly and preserves accessible roles and counts", () => {
+    const onChange = vi.fn();
+    render(
+      wrap(
+        <SegmentedTabs<"unknown" | "lines">
+          ariaLabel="Review section tabs"
+          role="group"
+          value="unknown"
+          onChange={onChange}
+          options={[
+            { id: "unknown", label: "Unknown payees", count: 4 },
+            { id: "lines", label: "All lines" },
+          ]}
+        />,
+      ),
+    );
+
+    const unknownBtn = screen.getByRole("button", { name: /Unknown payees/ });
+    const allLinesBtn = screen.getByRole("button", { name: "All lines" });
+    expect(unknownBtn).toHaveAttribute("aria-pressed", "true");
+    expect(allLinesBtn).toHaveAttribute("aria-pressed", "false");
+    expect(screen.getByText("(4)")).toBeInTheDocument();
+
+    fireEvent.click(allLinesBtn);
+    expect(onChange).toHaveBeenCalledWith("lines");
   });
 });

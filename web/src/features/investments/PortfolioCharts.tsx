@@ -4,6 +4,7 @@ import { GridRows } from "@visx/grid";
 import { Group } from "@visx/group";
 import { scaleLinear, scalePoint } from "@visx/scale";
 import { AreaClosed, LinePath, Pie } from "@visx/shape";
+import { motion, useReducedMotion } from "motion/react";
 import type { InvestmentHolding, PortfolioPerformancePoint } from "@/api/client";
 import { formatDateOnly } from "@/lib/dates";
 import {
@@ -16,6 +17,8 @@ import {
   sumMoneyStrings,
 } from "@/lib/money";
 import { cn } from "@/lib/utils";
+import { TT_DURATION_ACTION_S, TT_EASE } from "@/ui/motion-tokens";
+import { SegmentedTabs } from "@/ui/segmented-tabs";
 
 type PerformanceRange = "3m" | "6m" | "1y" | "all";
 type PerformanceSeries = "all" | "mf" | "stock" | "us";
@@ -235,6 +238,7 @@ export function PortfolioPerformanceCard({
   latestAsOf,
   topClassSummary,
 }: PortfolioPerformanceCardProps) {
+  const reducedMotion = useReducedMotion();
   const [range, setRange] = useState<PerformanceRange>("all");
   const [series, setSeries] = useState<PerformanceSeries>("all");
   const [showCostLine, setShowCostLine] = useState(true);
@@ -402,67 +406,41 @@ export function PortfolioPerformanceCard({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <div
-            className="inline-flex rounded-lg border border-ink-card-border bg-ink-card-raised p-1"
+          <SegmentedTabs<PerformanceRange>
+            ariaLabel="Performance timeframe"
             role="group"
-            aria-label="Performance timeframe"
-          >
-            {(
-              [
-                { id: "3m", label: "3M" },
-                { id: "6m", label: "6M" },
-                { id: "1y", label: "1Y" },
-                { id: "all", label: "All" },
-              ] as const
-            ).map((opt) => (
-              <button
-                key={opt.id}
-                type="button"
-                aria-pressed={range === opt.id}
-                onClick={() => {
-                  setRange(opt.id);
-                  setInspectedIndex(null);
-                }}
-                className={cn(
-                  "tt-transition-action rounded-md px-2 py-1 text-xs font-medium",
-                  range === opt.id
-                    ? "bg-card text-foreground"
-                    : "text-ink-card-muted hover:text-ink-card-foreground",
-                )}
-              >
-                {opt.label}
-              </button>
-            ))}
-          </div>
+            variant="ink"
+            size="sm"
+            value={range}
+            onChange={(next) => {
+              setRange(next);
+              setInspectedIndex(null);
+            }}
+            options={[
+              { id: "3m", label: "3M" },
+              { id: "6m", label: "6M" },
+              { id: "1y", label: "1Y" },
+              { id: "all", label: "All" },
+            ]}
+          />
         </div>
       </div>
 
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Chart series">
-          {(
-            [
-              { id: "all", label: "All holdings" },
-              { id: "mf", label: "Mutual funds" },
-              { id: "stock", label: "Stocks & ETFs" },
-              { id: "us", label: "US stocks" },
-            ] as const
-          ).map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              aria-pressed={series === item.id}
-              onClick={() => setSeries(item.id)}
-              className={cn(
-                "tt-transition-action rounded-md border px-2 py-1 text-xs font-medium",
-                series === item.id
-                  ? "border-ink-accent bg-ink-card-raised text-ink-card-foreground"
-                  : "border-ink-card-border text-ink-card-muted hover:text-ink-card-foreground",
-              )}
-            >
-              {item.label}
-            </button>
-          ))}
-        </div>
+        <SegmentedTabs<PerformanceSeries>
+          ariaLabel="Chart series"
+          role="group"
+          variant="ink"
+          size="sm"
+          value={series}
+          onChange={setSeries}
+          options={[
+            { id: "all", label: "All holdings" },
+            { id: "mf", label: "Mutual funds" },
+            { id: "stock", label: "Stocks & ETFs" },
+            { id: "us", label: "US stocks" },
+          ]}
+        />
 
         {series === "all" && chartModel?.hasCostSeries ? (
           <button
@@ -486,7 +464,13 @@ export function PortfolioPerformanceCard({
       </div>
 
       {chartModel ? (
-        <div className="w-full">
+        <motion.div
+          key={`${range}-${series}`}
+          initial={reducedMotion ? false : { opacity: 0, y: 6 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: reducedMotion ? 0 : TT_DURATION_ACTION_S, ease: TT_EASE }}
+          className="w-full"
+        >
           <svg
             viewBox={`0 0 ${PERF_WIDTH} ${PERF_HEIGHT}`}
             className="w-full"
@@ -651,7 +635,7 @@ export function PortfolioPerformanceCard({
               })}
             </Group>
           </svg>
-        </div>
+        </motion.div>
       ) : (
         <div className="rounded-lg border border-ink-card-border bg-ink-card-raised p-4 text-xs text-ink-card-muted">
           {filteredPoints.length === 1
@@ -783,6 +767,7 @@ export function PortfolioAllocationCard({
   totalValueInr,
   onSelectSector,
 }: PortfolioAllocationCardProps) {
+  const reducedMotion = useReducedMotion();
   const [mode, setMode] = useState<AllocationMode>("market");
   const [hoveredKey, setHoveredKey] = useState<string | null>(null);
 
@@ -808,38 +793,23 @@ export function PortfolioAllocationCard({
           </p>
         </div>
 
-        <div
-          className="inline-flex flex-wrap rounded-lg border border-border bg-surface-raised p-1"
+        <SegmentedTabs<AllocationMode>
+          ariaLabel="Allocation breakdown view"
           role="group"
-          aria-label="Allocation breakdown view"
-        >
-          {(
-            [
-              { id: "market", label: "Market" },
-              { id: "sector", label: "Sector" },
-              { id: "cap", label: "Cap" },
-              { id: "asset", label: "Asset" },
-            ] as const
-          ).map((opt) => (
-            <button
-              key={opt.id}
-              type="button"
-              aria-pressed={mode === opt.id}
-              onClick={() => {
-                setMode(opt.id);
-                setHoveredKey(null);
-              }}
-              className={cn(
-                "tt-transition-action rounded-md px-2 py-1 text-xs font-medium",
-                mode === opt.id
-                  ? "bg-card text-foreground"
-                  : "text-secondary-foreground hover:text-foreground",
-              )}
-            >
-              {opt.label}
-            </button>
-          ))}
-        </div>
+          variant="surface"
+          size="sm"
+          value={mode}
+          onChange={(next) => {
+            setMode(next);
+            setHoveredKey(null);
+          }}
+          options={[
+            { id: "market", label: "Market" },
+            { id: "sector", label: "Sector" },
+            { id: "cap", label: "Cap" },
+            { id: "asset", label: "Asset" },
+          ]}
+        />
       </div>
 
       {slices.length === 0 ? (
@@ -847,7 +817,13 @@ export function PortfolioAllocationCard({
           No holdings available to chart yet.
         </p>
       ) : (
-        <div className="grid grid-cols-1 items-center gap-4 sm:grid-cols-12">
+        <motion.div
+          key={mode}
+          initial={reducedMotion ? false : { opacity: 0, y: 6 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: reducedMotion ? 0 : TT_DURATION_ACTION_S, ease: TT_EASE }}
+          className="grid grid-cols-1 items-center gap-4 sm:grid-cols-12"
+        >
           <div className="flex justify-center sm:col-span-5">
             <svg
               viewBox="0 0 180 180"
@@ -948,7 +924,7 @@ export function PortfolioAllocationCard({
               Total mapped: {formatInr(totalValueInr)}
             </div>
           </div>
-        </div>
+        </motion.div>
       )}
     </section>
   );

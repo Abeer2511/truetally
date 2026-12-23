@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link2, X } from "lucide-react";
+import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import {
   createTransferLink,
   type Account,
@@ -13,6 +14,7 @@ import { toDisplayErrorMessage } from "@/lib/errors";
 import { formatInr, formatPaise, parsePaise, sumMoneyStrings } from "@/lib/money";
 import { Button } from "@/ui/button";
 import { InrMoneyInput } from "@/ui/inr-money-input";
+import { TT_DURATION_DISCLOSURE_S, TT_EASE } from "@/ui/motion-tokens";
 
 const LINK_KIND_OPTIONS: Array<{ value: TransferKind; label: string }> = [
   { value: "own_account", label: "Own account" },
@@ -42,6 +44,7 @@ export function TransferPairingTray({
   onSuccess: (message: string) => void;
   onError: (message: string) => void;
 }) {
+  const reducedMotion = useReducedMotion();
   const queryClient = useQueryClient();
 
   const accountById = useMemo(() => {
@@ -200,15 +203,18 @@ export function TransferPairingTray({
     },
   });
 
-  if (stagedLines.length === 0) {
-    return null;
-  }
-
   return (
-    <section
-      aria-label="Pair or settle staged lines"
-      className="flex flex-col gap-4 rounded-xl border border-primary bg-card p-4"
-    >
+    <AnimatePresence initial={false}>
+      {stagedLines.length > 0 ? (
+        <motion.section
+          key="transfer-pairing-tray"
+          aria-label="Pair or settle staged lines"
+          initial={reducedMotion ? false : { opacity: 0, y: 8 }}
+          animate={{ opacity: 1, y: 0 }}
+          exit={reducedMotion ? { opacity: 0, transition: { duration: 0 } } : { opacity: 0, y: 6 }}
+          transition={{ duration: reducedMotion ? 0 : TT_DURATION_DISCLOSURE_S, ease: TT_EASE }}
+          className="flex flex-col gap-4 rounded-xl border border-primary bg-card p-4"
+        >
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h2 className="flex items-center gap-2 text-sm font-medium text-foreground">
@@ -391,6 +397,8 @@ export function TransferPairingTray({
           </div>
         </div>
       ) : null}
-    </section>
+        </motion.section>
+      ) : null}
+    </AnimatePresence>
   );
 }

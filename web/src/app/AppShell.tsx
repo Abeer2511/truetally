@@ -1,6 +1,7 @@
 import { useRef, useState } from "react";
-import { Link, NavLink, Outlet } from "react-router";
+import { Link, NavLink, Outlet, useLocation } from "react-router";
 import { useQuery } from "@tanstack/react-query";
+import { LayoutGroup, motion, useReducedMotion } from "motion/react";
 import {
   BookMarked,
   BookOpen,
@@ -26,6 +27,7 @@ import { formatTimestamp } from "@/lib/dates";
 import { cn } from "@/lib/utils";
 import { Button } from "@/ui/button";
 import { Drawer } from "@/ui/dialog";
+import { TT_DURATION_ACTION_S, TT_DURATION_REVEAL_S, TT_EASE } from "@/ui/motion-tokens";
 import { useSelectedMonth } from "./MonthContext";
 import { MonthYearPicker } from "./MonthYearPicker";
 import { ShellProvider } from "./ShellContext";
@@ -70,6 +72,8 @@ export function AppShell() {
   const menuButtonRef = useRef<HTMLButtonElement | null>(null);
   const askKbButtonRef = useRef<HTMLButtonElement | null>(null);
 
+  const location = useLocation();
+  const reducedMotion = useReducedMotion();
   const { selectedMonth, setSelectedMonth } = useSelectedMonth();
   const lockMutation = useLockMutation();
 
@@ -84,45 +88,63 @@ export function AppShell() {
   const lastImportAt = healthQuery.data?.lastImportAt ?? null;
   const lastBackupAt = healthQuery.data?.lastBackupAt ?? null;
 
-  function renderNavLinks(onNavigate?: () => void) {
+  function renderNavLinks(scopeId: string, onNavigate?: () => void) {
     return (
-      <nav aria-label="Primary" className="flex flex-col">
-        {NAV_GROUPS.map((group, groupIndex) => (
-          <div key={group.id} className={cn(groupIndex > 0 && "mt-6")}>
-            <p className="mb-2 px-3 text-xs font-medium text-muted-foreground">
-              {group.label}
-            </p>
-            <div className="flex flex-col gap-1">
-              {group.items.map(({ to, label, icon: Icon, end }) => (
-                <NavLink
-                  key={to}
-                  to={to}
-                  end={end}
-                  onClick={onNavigate}
-                  className={({ isActive }) =>
-                    cn(
-                      "tt-transition-action flex h-nav-row items-center gap-2 rounded-md px-3 text-sm outline-none focus-visible:ring-2 focus-visible:ring-primary/30",
-                      isActive
-                        ? "bg-primary-soft font-medium text-primary"
-                        : "text-secondary-foreground hover:bg-surface-raised hover:text-foreground",
-                    )
-                  }
-                >
-                  <span className="flex size-icon-box shrink-0 items-center justify-center">
-                    <Icon className="size-icon-sm" strokeWidth={1.5} aria-hidden="true" />
-                  </span>
-                  <span className="flex-1 truncate">{label}</span>
-                  {to === "/health" && hasHealthIssue ? (
-                    <span className="rounded-sm bg-warning-soft px-2 py-0 text-xs font-medium text-warning">
-                      Attention
-                    </span>
-                  ) : null}
-                </NavLink>
-              ))}
+      <LayoutGroup id={scopeId}>
+        <nav aria-label="Primary" className="flex flex-col">
+          {NAV_GROUPS.map((group, groupIndex) => (
+            <div key={group.id} className={cn(groupIndex > 0 && "mt-6")}>
+              <p className="mb-2 px-3 text-xs font-medium text-muted-foreground">
+                {group.label}
+              </p>
+              <div className="flex flex-col gap-1">
+                {group.items.map(({ to, label, icon: Icon, end }) => (
+                  <NavLink
+                    key={to}
+                    to={to}
+                    end={end}
+                    onClick={onNavigate}
+                    className={({ isActive }) =>
+                      cn(
+                        "tt-transition-action relative flex h-nav-row items-center gap-2 rounded-md px-3 text-sm outline-none focus-visible:ring-2 focus-visible:ring-primary/30",
+                        isActive
+                          ? "font-medium text-primary"
+                          : "text-secondary-foreground hover:bg-surface-raised hover:text-foreground",
+                      )
+                    }
+                  >
+                    {({ isActive }) => (
+                      <>
+                        {isActive ? (
+                          <motion.span
+                            layoutId="tt-sidebar-pill"
+                            aria-hidden="true"
+                            transition={
+                              reducedMotion
+                                ? { duration: 0 }
+                                : { duration: TT_DURATION_ACTION_S, ease: TT_EASE }
+                            }
+                            className="absolute inset-0 rounded-md bg-primary-soft"
+                          />
+                        ) : null}
+                        <span className="relative z-10 flex size-icon-box shrink-0 items-center justify-center">
+                          <Icon className="size-icon-sm" strokeWidth={1.5} aria-hidden="true" />
+                        </span>
+                        <span className="relative z-10 flex-1 truncate">{label}</span>
+                        {to === "/health" && hasHealthIssue ? (
+                          <span className="relative z-10 rounded-sm bg-warning-soft px-2 py-0 text-xs font-medium text-warning">
+                            Attention
+                          </span>
+                        ) : null}
+                      </>
+                    )}
+                  </NavLink>
+                ))}
+              </div>
             </div>
-          </div>
-        ))}
-      </nav>
+          ))}
+        </nav>
+      </LayoutGroup>
     );
   }
 
@@ -143,7 +165,7 @@ export function AppShell() {
           </Link>
         </div>
         <div className="tt-rubberband-scroll flex-1 overflow-y-auto p-4">
-          {renderNavLinks()}
+          {renderNavLinks("desktop-nav")}
         </div>
       </aside>
 
@@ -157,7 +179,7 @@ export function AppShell() {
         returnFocusRef={menuButtonRef}
         className="w-sidebar max-w-full lg:hidden"
       >
-        {renderNavLinks(() => setDrawerOpen(false))}
+        {renderNavLinks("mobile-nav", () => setDrawerOpen(false))}
       </Drawer>
 
       <div className="flex min-w-0 flex-1 flex-col">
@@ -242,7 +264,14 @@ export function AppShell() {
 
         {/* Main page area */}
         <main className="mx-auto w-full max-w-page flex-1 p-4 sm:p-6">
-          <Outlet />
+          <motion.div
+            key={location.pathname}
+            initial={reducedMotion ? false : { opacity: 0, y: 6 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: reducedMotion ? 0 : TT_DURATION_REVEAL_S, ease: TT_EASE }}
+          >
+            <Outlet />
+          </motion.div>
         </main>
       </div>
 

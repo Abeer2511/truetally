@@ -2,6 +2,7 @@ import { useMemo, useState, type FormEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router";
 import { ArrowUpRight, Plus, Search, Tag, Trash2, X } from "lucide-react";
+import { LayoutGroup, motion, useReducedMotion } from "motion/react";
 import {
   createSip,
   deleteCostAllocation,
@@ -47,6 +48,7 @@ import {
 import { DisclosurePanel } from "@/ui/disclosure-panel";
 import { InrMoneyInput } from "@/ui/inr-money-input";
 import { MascotIllustration } from "@/ui/mascot";
+import { TT_DURATION_ACTION_S, TT_EASE } from "@/ui/motion-tokens";
 import { EmptyState, ErrorState, LoadingState } from "@/ui/state-panels";
 import { StatusBadge, type StatusTone } from "@/ui/status-badge";
 import { HoldingValuationChart } from "./HoldingValuationChart";
@@ -229,6 +231,7 @@ function formatNativeMoney(value: string, currency: string): string {
 }
 
 export function InvestmentsPage() {
+  const reducedMotion = useReducedMotion();
   const queryClient = useQueryClient();
   const [activeTab, setActiveTab] = useState<HoldingTab>("mf");
   const [selectedInstrumentId, setSelectedInstrumentId] = useState<number | null>(null);
@@ -632,49 +635,63 @@ export function InvestmentsPage() {
       </div>
 
       {/* Compact Asset-Class Selector Strip */}
-      <div
-        className="flex flex-wrap items-center gap-2"
-        role="tablist"
-        aria-label="Investment categories"
-      >
-        {summary.tabBreakdown.map((tab) => {
-          const isSelected = activeTab === tab.id;
-          const hasHoldings = tab.count > 0 || parsePaise(tab.total) > 0n;
-          return (
-            <button
-              key={tab.id}
-              type="button"
-              role="tab"
-              aria-selected={isSelected}
-              onClick={() => {
-                setActiveTab(tab.id);
-                setShowAddSip(false);
-                setShowEditTags(false);
-                setSipError(null);
-              }}
-              className={cn(
-                "tt-transition-action inline-flex items-center gap-2 rounded-lg border px-3 py-2 text-xs whitespace-nowrap outline-none focus-visible:ring-2 focus-visible:ring-primary/30",
-                isSelected
-                  ? "border-primary bg-primary-soft text-foreground font-medium"
-                  : "tt-glass-card border-border text-secondary-foreground hover:bg-surface-raised hover:text-foreground",
-              )}
-            >
-              <span
-                aria-hidden="true"
-                style={{ backgroundColor: tab.colorVar }}
-                className="inline-block size-2 shrink-0 rounded-sm"
-              />
-              <span>{tab.label}</span>
-              <span className="font-mono text-muted-foreground tabular-nums">({tab.count})</span>
-              {hasHoldings ? (
-                <span className="font-medium tabular-nums text-foreground">
-                  · {formatInr(tab.total)}
-                </span>
-              ) : null}
-            </button>
-          );
-        })}
-      </div>
+      <LayoutGroup id="investments-category-tabs">
+        <div
+          className="flex flex-wrap items-center gap-2"
+          role="tablist"
+          aria-label="Investment categories"
+        >
+          {summary.tabBreakdown.map((tab) => {
+            const isSelected = activeTab === tab.id;
+            const hasHoldings = tab.count > 0 || parsePaise(tab.total) > 0n;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={isSelected}
+                onClick={() => {
+                  setActiveTab(tab.id);
+                  setShowAddSip(false);
+                  setShowEditTags(false);
+                  setSipError(null);
+                }}
+                className={cn(
+                  "tt-transition-action tt-card-lift relative inline-flex items-center gap-2 rounded-lg border px-3 py-2 text-xs whitespace-nowrap outline-none focus-visible:ring-2 focus-visible:ring-primary/30",
+                  isSelected
+                    ? "border-primary text-foreground font-medium"
+                    : "tt-glass-card border-border text-secondary-foreground hover:bg-surface-raised hover:text-foreground",
+                )}
+              >
+                {isSelected ? (
+                  <motion.span
+                    layoutId="tt-investments-tab-pill"
+                    aria-hidden="true"
+                    transition={
+                      reducedMotion
+                        ? { duration: 0 }
+                        : { duration: TT_DURATION_ACTION_S, ease: TT_EASE }
+                    }
+                    className="absolute inset-0 rounded-lg bg-primary-soft"
+                  />
+                ) : null}
+                <span
+                  aria-hidden="true"
+                  style={{ backgroundColor: tab.colorVar }}
+                  className="relative z-10 inline-block size-2 shrink-0 rounded-sm"
+                />
+                <span className="relative z-10">{tab.label}</span>
+                <span className="relative z-10 font-mono text-muted-foreground tabular-nums">({tab.count})</span>
+                {hasHoldings ? (
+                  <span className="relative z-10 font-medium tabular-nums text-foreground">
+                    · {formatInr(tab.total)}
+                  </span>
+                ) : null}
+              </button>
+            );
+          })}
+        </div>
+      </LayoutGroup>
 
       {overviewQuery.isLoading ? (
         <LoadingState label="Loading holdings..." />

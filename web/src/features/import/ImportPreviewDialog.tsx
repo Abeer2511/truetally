@@ -1,4 +1,6 @@
 import { useEffect, useId, useMemo, useState } from "react";
+import { createPortal } from "react-dom";
+import { motion, useReducedMotion } from "motion/react";
 import { useQuery } from "@tanstack/react-query";
 import { X } from "lucide-react";
 import { fetchImportPreview, type Account, type DocType } from "@/api/client";
@@ -6,6 +8,7 @@ import { formatDateOnly } from "@/lib/dates";
 import { toDisplayErrorMessage } from "@/lib/errors";
 import { formatMoney } from "@/lib/money";
 import { Button } from "@/ui/button";
+import { TT_DURATION_DISCLOSURE_S, TT_EASE } from "@/ui/motion-tokens";
 import { StatusBadge } from "@/ui/status-badge";
 import { ExtractedLinesTable, type PreviewLineHighlight } from "./ExtractedLinesTable";
 
@@ -32,6 +35,7 @@ export function ImportPreviewDialog({
   onClose: () => void;
 }) {
   const titleId = useId();
+  const reducedMotion = useReducedMotion();
   const [sectionOverride, setSectionOverride] = useState<number | undefined>(undefined);
 
   useEffect(() => {
@@ -93,8 +97,7 @@ export function ImportPreviewDialog({
   const linkedAccount = linkedAccountId !== null ? accountById.get(linkedAccountId) : undefined;
   const previewCurrency =
     preview && INDMONEY_DOC_TYPES.has(preview.docType) ? "USD" : "INR";
-
-  return (
+  const dialogNode = (
     <div
       role="dialog"
       aria-modal="true"
@@ -106,7 +109,10 @@ export function ImportPreviewDialog({
         }
       }}
     >
-      <div
+      <motion.div
+        initial={reducedMotion ? false : { opacity: 0, scale: 0.98, y: 8 }}
+        animate={{ opacity: 1, scale: 1, y: 0 }}
+        transition={{ duration: reducedMotion ? 0 : TT_DURATION_DISCLOSURE_S, ease: TT_EASE }}
         className="flex max-h-full w-full flex-col gap-4 overflow-y-auto rounded-xl border border-border bg-card p-6"
         style={{ maxWidth: "calc(var(--content-max-width) - var(--space-16) * 4)" }}
       >
@@ -234,7 +240,12 @@ export function ImportPreviewDialog({
             </div>
           </div>
         ) : null}
-      </div>
+      </motion.div>
     </div>
   );
+
+  if (typeof document !== "undefined" && document.body) {
+    return createPortal(dialogNode, document.body);
+  }
+  return dialogNode;
 }

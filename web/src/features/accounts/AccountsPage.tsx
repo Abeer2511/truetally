@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
+import { createPortal } from "react-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertCircle, CheckCircle2, MoreHorizontal, Plus } from "lucide-react";
+import { MoreHorizontal, Plus } from "lucide-react";
 import { Link, useNavigate } from "react-router";
 import {
   ApiError,
@@ -30,6 +31,7 @@ import { cn } from "@/lib/utils";
 import { Button } from "@/ui/button";
 import { InrMoneyInput } from "@/ui/inr-money-input";
 import { StatusBadge } from "@/ui/status-badge";
+import { StatusToastBanner } from "@/ui/status-toast";
 import { PortfolioSections } from "./PortfolioSections";
 
 type CreatableAccountKind = Exclude<Account["kind"], "clearing">;
@@ -685,25 +687,14 @@ export function AccountsPage() {
         </Button>
       </header>
 
-      {actionError ? (
-        <div
-          role="alert"
-          className="flex items-start gap-2 rounded-lg border border-destructive bg-destructive-soft p-4 text-sm text-destructive"
-        >
-          <AlertCircle className="mt-0.5 h-icon-sm w-icon-sm shrink-0" aria-hidden="true" />
-          <p>{actionError}</p>
-        </div>
-      ) : null}
-
-      {feedback ? (
-        <div
-          role="status"
-          className="flex items-center gap-2 rounded-lg border border-positive bg-positive-soft p-4 text-sm text-positive"
-        >
-          <CheckCircle2 className="h-icon-sm w-icon-sm shrink-0" aria-hidden="true" />
-          <p>{feedback}</p>
-        </div>
-      ) : null}
+      <StatusToastBanner
+        message={actionError ?? feedback}
+        tone={actionError ? "destructive" : "positive"}
+        onDismiss={() => {
+          setActionError(null);
+          setFeedback(null);
+        }}
+      />
 
       {showAddForm ? (
         <section aria-label="Add account" className="rounded-lg border border-primary bg-card p-5">
@@ -1780,84 +1771,90 @@ export function AccountsPage() {
 
       <PortfolioSections accounts={accounts} />
 
-      {archiveConfirmAccount ? (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="archive-dialog-title"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-backdrop p-4"
-        >
-          <div className="w-full max-w-unlock rounded-lg border border-border bg-card p-6">
-            <h2 id="archive-dialog-title" className="text-base font-medium text-foreground">
-              Archive {archiveConfirmAccount.name}?
-            </h2>
-            <p className="mt-2 text-sm text-secondary-foreground">
-              It will be hidden from your account list and can&apos;t be chosen for new labels. Its past transactions stay. You can turn this off later.
-            </p>
-            <div className="mt-5 flex justify-end gap-2">
-              <Button
-                type="button"
-                variant="outline"
-                disabled={archiveMutation.isPending}
-                onClick={() => setArchiveConfirmAccount(null)}
-              >
-                Cancel
-              </Button>
-              <Button
-                type="button"
-                variant="destructive"
-                disabled={archiveMutation.isPending}
-                onClick={() =>
-                  archiveMutation.mutate({ id: archiveConfirmAccount.id, archived: true })
-                }
-              >
-                {archiveMutation.isPending ? "Archiving..." : "Archive"}
-              </Button>
-            </div>
-          </div>
-        </div>
-      ) : null}
+      {archiveConfirmAccount
+        ? createPortal(
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="archive-dialog-title"
+              className="fixed inset-0 z-50 flex items-center justify-center bg-backdrop p-4"
+            >
+              <div className="w-full max-w-unlock rounded-lg border border-border bg-card p-6">
+                <h2 id="archive-dialog-title" className="text-base font-medium text-foreground">
+                  Archive {archiveConfirmAccount.name}?
+                </h2>
+                <p className="mt-2 text-sm text-secondary-foreground">
+                  It will be hidden from your account list and can&apos;t be chosen for new labels. Its past transactions stay. You can turn this off later.
+                </p>
+                <div className="mt-5 flex justify-end gap-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    disabled={archiveMutation.isPending}
+                    onClick={() => setArchiveConfirmAccount(null)}
+                  >
+                    Cancel
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="destructive"
+                    disabled={archiveMutation.isPending}
+                    onClick={() =>
+                      archiveMutation.mutate({ id: archiveConfirmAccount.id, archived: true })
+                    }
+                  >
+                    {archiveMutation.isPending ? "Archiving..." : "Archive"}
+                  </Button>
+                </div>
+              </div>
+            </div>,
+            document.body,
+          )
+        : null}
 
-      {deleteConfirmAccount ? (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="delete-dialog-title"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-backdrop p-4"
-        >
-          <div className="w-full max-w-unlock rounded-lg border border-border bg-card p-6">
-            <h2 id="delete-dialog-title" className="text-base font-medium text-foreground">
-              Delete {deleteConfirmAccount.name}?
-            </h2>
-            <p className="mt-2 text-sm text-secondary-foreground">
-              This permanently removes this unused account and any initial opening balance entry recorded for it. This cannot be undone.
-            </p>
-            <div className="mt-5 flex justify-end gap-2">
-              <Button
-                type="button"
-                variant="outline"
-                disabled={deleteMutation.isPending}
-                onClick={() => setDeleteConfirmAccount(null)}
-              >
-                Cancel
-              </Button>
-              <Button
-                type="button"
-                variant="destructive"
-                disabled={deleteMutation.isPending}
-                onClick={() =>
-                  deleteMutation.mutate({
-                    id: deleteConfirmAccount.id,
-                    name: deleteConfirmAccount.name,
-                  })
-                }
-              >
-                {deleteMutation.isPending ? "Deleting..." : "Delete account"}
-              </Button>
-            </div>
-          </div>
-        </div>
-      ) : null}
+      {deleteConfirmAccount
+        ? createPortal(
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="delete-dialog-title"
+              className="fixed inset-0 z-50 flex items-center justify-center bg-backdrop p-4"
+            >
+              <div className="w-full max-w-unlock rounded-lg border border-border bg-card p-6">
+                <h2 id="delete-dialog-title" className="text-base font-medium text-foreground">
+                  Delete {deleteConfirmAccount.name}?
+                </h2>
+                <p className="mt-2 text-sm text-secondary-foreground">
+                  This permanently removes this unused account and any initial opening balance entry recorded for it. This cannot be undone.
+                </p>
+                <div className="mt-5 flex justify-end gap-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    disabled={deleteMutation.isPending}
+                    onClick={() => setDeleteConfirmAccount(null)}
+                  >
+                    Cancel
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="destructive"
+                    disabled={deleteMutation.isPending}
+                    onClick={() =>
+                      deleteMutation.mutate({
+                        id: deleteConfirmAccount.id,
+                        name: deleteConfirmAccount.name,
+                      })
+                    }
+                  >
+                    {deleteMutation.isPending ? "Deleting..." : "Delete account"}
+                  </Button>
+                </div>
+              </div>
+            </div>,
+            document.body,
+          )
+        : null}
     </div>
   );
 }

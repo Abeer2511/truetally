@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { createPortal } from "react-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AlertCircle,
@@ -1620,84 +1621,90 @@ export function LoanPartiesPage() {
         </section>
       ) : null}
 
-      {archiveConfirmPerson ? (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="archive-person-title"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-backdrop p-4"
-        >
-          <div className="w-full max-w-unlock rounded-lg border border-border bg-card p-6">
-            <h2 id="archive-person-title" className="text-base font-medium text-foreground">
-              Archive {archiveConfirmPerson.name}?
-            </h2>
-            <p className="mt-2 text-sm text-secondary-foreground">
-              Their balance is ₹0.00. They will be hidden from active loan parties and new label pickers, while keeping their past ledger intact. You can unarchive them anytime.
-            </p>
-            <div className="mt-5 flex justify-end gap-2">
-              <Button
-                type="button"
-                variant="outline"
-                disabled={archiveMutation.isPending}
-                onClick={() => setArchiveConfirmPerson(null)}
-              >
-                Cancel
-              </Button>
-              <Button
-                type="button"
-                variant="destructive"
-                disabled={archiveMutation.isPending}
-                onClick={() =>
-                  archiveMutation.mutate({ id: archiveConfirmPerson.id, archived: true })
-                }
-              >
-                {archiveMutation.isPending ? "Archiving..." : "Archive"}
-              </Button>
-            </div>
-          </div>
-        </div>
-      ) : null}
+      {archiveConfirmPerson
+        ? createPortal(
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="archive-person-title"
+              className="fixed inset-0 z-50 flex items-center justify-center bg-backdrop p-4"
+            >
+              <div className="w-full max-w-unlock rounded-lg border border-border bg-card p-6">
+                <h2 id="archive-person-title" className="text-base font-medium text-foreground">
+                  Archive {archiveConfirmPerson.name}?
+                </h2>
+                <p className="mt-2 text-sm text-secondary-foreground">
+                  Their balance is ₹0.00. They will be hidden from active loan parties and new label pickers, while keeping their past ledger intact. You can unarchive them anytime.
+                </p>
+                <div className="mt-5 flex justify-end gap-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    disabled={archiveMutation.isPending}
+                    onClick={() => setArchiveConfirmPerson(null)}
+                  >
+                    Cancel
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="destructive"
+                    disabled={archiveMutation.isPending}
+                    onClick={() =>
+                      archiveMutation.mutate({ id: archiveConfirmPerson.id, archived: true })
+                    }
+                  >
+                    {archiveMutation.isPending ? "Archiving..." : "Archive"}
+                  </Button>
+                </div>
+              </div>
+            </div>,
+            document.body,
+          )
+        : null}
 
-      {deleteConfirmPerson ? (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="delete-person-title"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-backdrop p-4"
-        >
-          <div className="w-full max-w-unlock rounded-lg border border-border bg-card p-6">
-            <h2 id="delete-person-title" className="text-base font-medium text-foreground">
-              Delete {deleteConfirmPerson.name}?
-            </h2>
-            <p className="mt-2 text-sm text-secondary-foreground">
-              This permanently removes this unused loan party and any initial opening balance entry recorded for them. This cannot be undone.
-            </p>
-            <div className="mt-5 flex justify-end gap-2">
-              <Button
-                type="button"
-                variant="outline"
-                disabled={deleteMutation.isPending}
-                onClick={() => setDeleteConfirmPerson(null)}
-              >
-                Cancel
-              </Button>
-              <Button
-                type="button"
-                variant="destructive"
-                disabled={deleteMutation.isPending}
-                onClick={() =>
-                  deleteMutation.mutate({
-                    id: deleteConfirmPerson.id,
-                    name: deleteConfirmPerson.name,
-                  })
-                }
-              >
-                {deleteMutation.isPending ? "Deleting..." : "Delete person"}
-              </Button>
-            </div>
-          </div>
-        </div>
-      ) : null}
+      {deleteConfirmPerson
+        ? createPortal(
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="delete-person-title"
+              className="fixed inset-0 z-50 flex items-center justify-center bg-backdrop p-4"
+            >
+              <div className="w-full max-w-unlock rounded-lg border border-border bg-card p-6">
+                <h2 id="delete-person-title" className="text-base font-medium text-foreground">
+                  Delete {deleteConfirmPerson.name}?
+                </h2>
+                <p className="mt-2 text-sm text-secondary-foreground">
+                  This permanently removes this unused loan party and any initial opening balance entry recorded for them. This cannot be undone.
+                </p>
+                <div className="mt-5 flex justify-end gap-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    disabled={deleteMutation.isPending}
+                    onClick={() => setDeleteConfirmPerson(null)}
+                  >
+                    Cancel
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="destructive"
+                    disabled={deleteMutation.isPending}
+                    onClick={() =>
+                      deleteMutation.mutate({
+                        id: deleteConfirmPerson.id,
+                        name: deleteConfirmPerson.name,
+                      })
+                    }
+                  >
+                    {deleteMutation.isPending ? "Deleting..." : "Delete person"}
+                  </Button>
+                </div>
+              </div>
+            </div>,
+            document.body,
+          )
+        : null}
     </div>
   );
 }

@@ -1614,4 +1614,156 @@ describe("LinesPage", () => {
       expect((screen.getByLabelText("Max amount") as HTMLInputElement).value).toBe("");
     });
   });
+
+  it("ports the bulk selection bar outside the table flow and supports clearing and dismissing toasts", async () => {
+    const lk1 = "a".repeat(64);
+    const lk2 = "b".repeat(64);
+    const dockItems = [
+      {
+        accountId: 10,
+        accountName: "SBI Savings",
+        lineKey: lk1,
+        postingDate: "2026-10-15",
+        amount: "250.00",
+        direction: "D" as const,
+        reference: "9001",
+        description: "DOCK TEST ONE",
+        runningBalance: "9750.00",
+        channel: "upi" as const,
+        upiKind: "P2M" as const,
+        counterpartyName: null,
+        counterpartyVpa: null,
+        labelSource: "none" as const,
+        ruleId: null,
+        entryKind: "unclassified" as const,
+        counterpartyId: null,
+        categoryId: null,
+        bucket: null,
+        note: null,
+        decideLater: false,
+        splits: [],
+        entryId: null,
+        transferState: null,
+        sourceDocumentId: 1,
+        sourceFilename: "stmt.pdf",
+      },
+      {
+        accountId: 10,
+        accountName: "SBI Savings",
+        lineKey: lk2,
+        postingDate: "2026-10-14",
+        amount: "150.00",
+        direction: "D" as const,
+        reference: "9002",
+        description: "DOCK TEST TWO",
+        runningBalance: "9600.00",
+        channel: "upi" as const,
+        upiKind: "P2M" as const,
+        counterpartyName: null,
+        counterpartyVpa: null,
+        labelSource: "none" as const,
+        ruleId: null,
+        entryKind: "unclassified" as const,
+        counterpartyId: null,
+        categoryId: null,
+        bucket: null,
+        note: null,
+        decideLater: false,
+        splits: [],
+        entryId: null,
+        transferState: null,
+        sourceDocumentId: 1,
+        sourceFilename: "stmt.pdf",
+      },
+    ];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = typeof input === "string" ? input : input instanceof Request ? input.url : String(input);
+        const method = (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase();
+        if (url.includes("/api/accounts")) {
+          return jsonResponse([
+            {
+              id: 10,
+              kind: "savings",
+              name: "SBI Savings",
+              loanGroup: null,
+              institution: "sbi",
+              maskedIdentifier: "5951",
+              currency: "INR",
+              openingDate: "2026-04-01",
+              openingBalance: "10000.00",
+              balance: "10000.00",
+              balanceAsOf: "2026-10-01",
+              coveredTo: "2026-10-31",
+              isSpendingAccount: true,
+              statementDueDay: null,
+              archived: false,
+            },
+          ]);
+        }
+        if (url.endsWith("/api/categories")) {
+          return jsonResponse([
+            { id: 22, kind: "expense", name: "Dining out", parentId: null, defaultBucket: "want", isSystem: false, archived: false },
+          ]);
+        }
+        if (url.endsWith("/api/labels/bulk") && method === "POST") {
+          return jsonResponse({ updated: 1, items: [{ ...dockItems[0], labelSource: "manual", entryKind: "spend", categoryId: 22 }] });
+        }
+        if (url.includes("/api/lines")) {
+          return jsonResponse({
+            items: dockItems,
+            nextCursor: null,
+            totalCount: 2,
+            page: 1,
+            pageSize: 25,
+          });
+        }
+        throw new Error(`Unexpected request: ${method} ${url}`);
+      }),
+    );
+
+    const { container } = render(
+      <QueryClientProvider client={createAppQueryClient()}>
+        <MemoryRouter>
+          <LedgerFilterProvider>
+            <LinesPage initialLabelState="unlabelled" />
+          </LedgerFilterProvider>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByText("DOCK TEST ONE")).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Bulk label selected lines" })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByLabelText("Select line DOCK TEST ONE"));
+    fireEvent.click(screen.getByLabelText("Select line DOCK TEST TWO"));
+
+    const bulkDock = await screen.findByRole("region", { name: "Bulk label selected lines" });
+    expect(within(bulkDock).getByText("2 selected")).toBeInTheDocument();
+    expect(within(bulkDock).getByText("Total ₹400.00")).toBeInTheDocument();
+
+    // Floating dock portals to document.body outside the LinesPage render tree so table rows never shift.
+    expect(container.contains(bulkDock)).toBe(false);
+    expect(document.body.contains(bulkDock)).toBe(true);
+
+    // Clear selection dismisses the bulk dock and unchecks rows.
+    fireEvent.click(within(bulkDock).getByRole("button", { name: "Clear selection" }));
+    await waitFor(() => {
+      expect(screen.queryByRole("region", { name: "Bulk label selected lines" })).not.toBeInTheDocument();
+    });
+    expect((screen.getByLabelText("Select line DOCK TEST ONE") as HTMLInputElement).checked).toBe(false);
+
+    // Apply single item then close floating status toast via X button.
+    fireEvent.click(screen.getByLabelText("Select line DOCK TEST ONE"));
+    const reopenedDock = await screen.findByRole("region", { name: "Bulk label selected lines" });
+    fireEvent.click(within(reopenedDock).getByRole("button", { name: "Apply to selected" }));
+
+    const toast = await screen.findByRole("status");
+    expect(within(toast).getByText("Updated 1 line(s).")).toBeInTheDocument();
+    fireEvent.click(within(toast).getByRole("button", { name: "Dismiss notification" }));
+    await waitFor(() => {
+      expect(screen.queryByRole("status")).not.toBeInTheDocument();
+    });
+  });
 });
