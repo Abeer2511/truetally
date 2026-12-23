@@ -288,4 +288,291 @@ describe("InvestmentsPage", () => {
     ).toBeInTheDocument();
     expect(screen.queryByText("SIPs & linked statement lines")).not.toBeInTheDocument();
   });
+
+  it("renders portfolio mix, multi-snapshot valuation trajectory, search/sort filtering, USD price formatting, and empty state mascot", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = typeof input === "string" ? input : input instanceof Request ? input.url : String(input);
+        const method = init?.method ?? (input instanceof Request ? input.method : "GET");
+
+        if (url.endsWith("/api/investments") && method === "GET") {
+          return jsonResponse([
+            {
+              instrumentId: 11,
+              kind: "mf",
+              symbol: "PPFCF",
+              isin: "INF879O01027",
+              name: "Parag Parikh Flexi Cap Direct Growth",
+              currency: "INR",
+              accountId: 10,
+              accountName: "CDSL Demat",
+              asOf: "2026-12-10",
+              units: "1234.5678",
+              price: "85.5",
+              valueInr: "105555.55",
+              costInr: "90000.00",
+              unrealisedGainInr: "15555.55",
+              unrealisedGainPercent: 17.28,
+              origin: "statement",
+              previousAsOf: "2026-11-10",
+              previousValueInr: "95000.00",
+              valueChangeInr: "10555.55",
+              priceChange: "3.2",
+              unitChange: "100",
+              activeSipCount: 0,
+              monthlySipTotal: "0.00",
+              historyCount: 2,
+            },
+            {
+              instrumentId: 12,
+              kind: "mf",
+              symbol: "HDFCMID",
+              isin: "INF179K01XQ0",
+              name: "HDFC Mid-Cap Opportunities Direct Growth",
+              currency: "INR",
+              accountId: 10,
+              accountName: "CDSL Demat",
+              asOf: "2026-12-10",
+              units: "500",
+              price: "220",
+              valueInr: "110000.00",
+              costInr: "80000.00",
+              unrealisedGainInr: "30000.00",
+              unrealisedGainPercent: 37.5,
+              origin: "statement",
+              previousAsOf: null,
+              previousValueInr: null,
+              valueChangeInr: null,
+              priceChange: null,
+              unitChange: null,
+              activeSipCount: 1,
+              monthlySipTotal: "10000.00",
+              historyCount: 1,
+            },
+            {
+              instrumentId: 13,
+              kind: "stock_us",
+              symbol: "MSFT",
+              isin: null,
+              name: "Microsoft Corp",
+              currency: "USD",
+              accountId: 15,
+              accountName: "INDmoney US",
+              asOf: "2026-12-10",
+              units: "4",
+              price: "420.5",
+              valueInr: "142000.00",
+              costInr: null,
+              unrealisedGainInr: null,
+              unrealisedGainPercent: null,
+              origin: "statement",
+              previousAsOf: null,
+              previousValueInr: null,
+              valueChangeInr: null,
+              priceChange: null,
+              unitChange: null,
+              activeSipCount: 0,
+              monthlySipTotal: "0.00",
+              historyCount: 1,
+            },
+          ]);
+        }
+
+        if (url.endsWith("/api/accounts?includeArchived=true") && method === "GET") {
+          return jsonResponse([]);
+        }
+
+        if (url.endsWith("/api/investments/12") && method === "GET") {
+          return jsonResponse({
+            holding: {
+              instrumentId: 12,
+              kind: "mf",
+              symbol: "HDFCMID",
+              isin: "INF179K01XQ0",
+              name: "HDFC Mid-Cap Opportunities Direct Growth",
+              currency: "INR",
+              accountId: 10,
+              accountName: "CDSL Demat",
+              asOf: "2026-12-10",
+              units: "500",
+              price: "220",
+              valueInr: "110000.00",
+              costInr: "80000.00",
+              unrealisedGainInr: "30000.00",
+              unrealisedGainPercent: 37.5,
+              origin: "statement",
+              previousAsOf: null,
+              previousValueInr: null,
+              valueChangeInr: null,
+              priceChange: null,
+              unitChange: null,
+              activeSipCount: 1,
+              monthlySipTotal: "10000.00",
+              historyCount: 1,
+            },
+            snapshots: [
+              {
+                id: 21,
+                asOf: "2026-12-10",
+                units: "500",
+                price: "220",
+                value: "110000",
+                currency: "INR",
+                valueInr: "110000.00",
+                costInr: "80000.00",
+                unrealisedGainInr: "30000.00",
+                origin: "statement",
+                documentId: 9,
+              },
+            ],
+            sips: [],
+            matchedSipLines: [],
+          });
+        }
+
+        if (url.endsWith("/api/investments/11") && method === "GET") {
+          return jsonResponse({
+            holding: {
+              instrumentId: 11,
+              kind: "mf",
+              symbol: "PPFCF",
+              isin: "INF879O01027",
+              name: "Parag Parikh Flexi Cap Direct Growth",
+              currency: "INR",
+              accountId: 10,
+              accountName: "CDSL Demat",
+              asOf: "2026-12-10",
+              units: "1234.5678",
+              price: "85.5",
+              valueInr: "105555.55",
+              costInr: "90000.00",
+              unrealisedGainInr: "15555.55",
+              unrealisedGainPercent: 17.28,
+              origin: "statement",
+              previousAsOf: "2026-11-10",
+              previousValueInr: "95000.00",
+              valueChangeInr: "10555.55",
+              priceChange: "3.2",
+              unitChange: "100",
+              activeSipCount: 0,
+              monthlySipTotal: "0.00",
+              historyCount: 2,
+            },
+            snapshots: [
+              {
+                id: 31,
+                asOf: "2026-11-10",
+                units: "1134.5678",
+                price: "83.73",
+                value: "95000",
+                currency: "INR",
+                valueInr: "95000.00",
+                costInr: "85000.00",
+                unrealisedGainInr: "10000.00",
+                origin: "statement",
+                documentId: 8,
+              },
+              {
+                id: 32,
+                asOf: "2026-12-10",
+                units: "1234.5678",
+                price: "85.5",
+                value: "105555.55",
+                currency: "INR",
+                valueInr: "105555.55",
+                costInr: "90000.00",
+                unrealisedGainInr: "15555.55",
+                origin: "statement",
+                documentId: 9,
+              },
+            ],
+            sips: [],
+            matchedSipLines: [],
+          });
+        }
+
+        if (url.endsWith("/api/investments/13") && method === "GET") {
+          return jsonResponse({
+            holding: {
+              instrumentId: 13,
+              kind: "stock_us",
+              symbol: "MSFT",
+              isin: null,
+              name: "Microsoft Corp",
+              currency: "USD",
+              accountId: 15,
+              accountName: "INDmoney US",
+              asOf: "2026-12-10",
+              units: "4",
+              price: "420.5",
+              valueInr: "142000.00",
+              costInr: null,
+              unrealisedGainInr: null,
+              unrealisedGainPercent: null,
+              origin: "statement",
+              previousAsOf: null,
+              previousValueInr: null,
+              valueChangeInr: null,
+              priceChange: null,
+              unitChange: null,
+              activeSipCount: 0,
+              monthlySipTotal: "0.00",
+              historyCount: 1,
+            },
+            snapshots: [
+              {
+                id: 41,
+                asOf: "2026-12-10",
+                units: "4",
+                price: "420.5",
+                value: "1682.00",
+                currency: "USD",
+                valueInr: "142000.00",
+                costInr: null,
+                unrealisedGainInr: null,
+                origin: "statement",
+                documentId: 10,
+              },
+            ],
+            sips: [],
+            matchedSipLines: [],
+          });
+        }
+
+        throw new Error(`Unexpected fetch: ${method} ${url}`);
+      }),
+    );
+
+    render(
+      <QueryClientProvider client={createAppQueryClient()}>
+        <MemoryRouter>
+          <InvestmentsPage />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    // Total portfolio sum uses exact BigInt arithmetic: 105555.55 + 110000.00 + 142000.00 = 357555.55.
+    expect(await screen.findByText("₹3,57,555.55")).toBeInTheDocument();
+    expect(screen.getByText(/Unrealised gain \(2 of 3 with cost\)/)).toBeInTheDocument();
+
+    // Selecting Parag Parikh displays multi-snapshot @visx Valuation trajectory chart.
+    fireEvent.click(screen.getByRole("button", { name: /Parag Parikh Flexi Cap Direct Growth/i }));
+    expect(await screen.findByText("Valuation trajectory")).toBeInTheDocument();
+    expect(screen.getByRole("img", { name: /Valuation chart across 2 statement snapshots/i })).toBeInTheDocument();
+
+    // Search narrows the Holdings list to matching fund/ISIN.
+    fireEvent.change(screen.getByLabelText("Search holdings"), { target: { value: "HDFC" } });
+    expect(screen.getByText("1 of 2 · ₹2,15,555.55")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Clear search" }));
+    expect(screen.getByText("2 of 2 · ₹2,15,555.55")).toBeInTheDocument();
+
+    // Switch to US stocks -> formats unit price in USD ($420.5) cleanly.
+    fireEvent.click(screen.getByRole("tab", { name: /US stocks/i }));
+    expect(await screen.findByText(/At \$420\.5/i)).toBeInTheDocument();
+
+    // Switch to empty Bonds tab -> calm EmptyState.
+    fireEvent.click(screen.getByRole("tab", { name: /Bonds/i }));
+    expect(await screen.findByText("No bonds imported yet")).toBeInTheDocument();
+  });
 });
