@@ -23,6 +23,8 @@ export interface LedgerEntryFilterState {
   accountId: number | "";
   categoryId: number | "";
   kind: "" | EntryItem["kind"];
+  origin: "" | "derived" | "manual";
+  search: string;
   from: string;
   to: string;
 }
@@ -41,10 +43,13 @@ export interface LedgerFilterContextValue {
   setLedgerAccountId: (accountId: number | "") => void;
   setLedgerCategoryId: (categoryId: number | "") => void;
   setLedgerKind: (kind: "" | EntryItem["kind"]) => void;
+  setLedgerOrigin: (origin: "" | "derived" | "manual") => void;
+  setLedgerSearch: (search: string) => void;
   setLedgerFrom: (from: string) => void;
   setLedgerTo: (to: string) => void;
   openAccountInLedger: (accountId: number) => void;
   openPeriodInReviewLines: (from: string, to: string) => void;
+  openAccountDateInReviewLines: (accountId: number, date: string) => void;
   resetLedgerFilters: () => void;
   stagedPairLines: LineItem[];
   toggleStagedPairLine: (line: LineItem) => void;
@@ -74,6 +79,8 @@ export function createInitialLedgerEntryFilters(): LedgerEntryFilterState {
     accountId: "",
     categoryId: "",
     kind: "",
+    origin: "",
+    search: "",
     from: "",
     to: "",
   };
@@ -168,6 +175,14 @@ export function useLedgerFilterStateValue(): LedgerFilterContextValue {
     setLedgerFilters((prev) => ({ ...prev, kind }));
   }, []);
 
+  const setLedgerOrigin = useCallback((origin: "" | "derived" | "manual") => {
+    setLedgerFilters((prev) => ({ ...prev, origin }));
+  }, []);
+
+  const setLedgerSearch = useCallback((search: string) => {
+    setLedgerFilters((prev) => ({ ...prev, search }));
+  }, []);
+
   const setLedgerFrom = useCallback((from: string) => {
     setLedgerFilters((prev) => ({ ...prev, from }));
   }, []);
@@ -181,6 +196,8 @@ export function useLedgerFilterStateValue(): LedgerFilterContextValue {
       accountId,
       categoryId: "",
       kind: "",
+      origin: "",
+      search: "",
       from: "",
       to: "",
     });
@@ -191,6 +208,15 @@ export function useLedgerFilterStateValue(): LedgerFilterContextValue {
       ...createInitialLedgerFilters(),
       from,
       to,
+    });
+  }, []);
+
+  const openAccountDateInReviewLines = useCallback((accountId: number, date: string) => {
+    setFilters({
+      ...createInitialLedgerFilters(),
+      accountIds: [accountId],
+      from: date,
+      to: date,
     });
   }, []);
 
@@ -251,10 +277,13 @@ export function useLedgerFilterStateValue(): LedgerFilterContextValue {
     setLedgerAccountId,
     setLedgerCategoryId,
     setLedgerKind,
+    setLedgerOrigin,
+    setLedgerSearch,
     setLedgerFrom,
     setLedgerTo,
     openAccountInLedger,
     openPeriodInReviewLines,
+    openAccountDateInReviewLines,
     resetLedgerFilters,
     stagedPairLines,
     toggleStagedPairLine,

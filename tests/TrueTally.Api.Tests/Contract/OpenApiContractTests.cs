@@ -679,6 +679,12 @@ public sealed class OpenApiContractTests
 
                     return response;
                 },
+                async () =>
+                {
+                    await harness.UnlockAsync();
+                    return await harness.Client.GetAsync(
+                        $"/api/entries?accountId={createdAccountId!.Value}&origin=derived&sortBy=amount&sortDir=desc&page=1");
+                },
             ],
             ["createManualEntry"] =
             [

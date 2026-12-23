@@ -42,7 +42,12 @@ public sealed record ListEntriesQuery(
     DateOnly? From,
     DateOnly? To,
     string? Cursor,
-    int Limit);
+    int Limit,
+    string? Origin = null,
+    string? Search = null,
+    string SortBy = "date",
+    string SortDir = "desc",
+    int? Page = null);
 
 public sealed partial class LineLabelService(
     IDbContextFactory<TrueTallyDbContext> dbFactory,
@@ -702,23 +707,34 @@ public sealed partial class LineLabelService(
         return new BulkLabelResultDto(targetLines.Count, mapped);
     }
 
-    public async Task<PagedResultDto<EntryDto>> ListEntriesAsync(
+    public async Task<EntriesPagedResultDto> ListEntriesAsync(
         ListEntriesQuery query,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(query);
 
+        var isDefaultSort = query.SortBy == "date" && query.SortDir == "desc";
+        var ascending = query.SortDir == "asc";
         DateOnly? cursorDate = null;
         long cursorId = 0;
-        if (!string.IsNullOrWhiteSpace(query.Cursor))
+        var cursorOffset = 0;
+
+        if (query.Page is null && !string.IsNullOrWhiteSpace(query.Cursor))
         {
-            if (!LineDtoMapper.TryDecodeDateIdCursor(query.Cursor, out var d, out var id))
+            if (isDefaultSort)
+            {
+                if (!LineDtoMapper.TryDecodeDateIdCursor(query.Cursor, out var d, out var id))
+                {
+                    throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Could not load that page position. Refresh the list and try again.");
+                }
+
+                cursorDate = d;
+                cursorId = id;
+            }
+            else if (!LineDtoMapper.TryDecodeOffsetCursor(query.Cursor, out cursorOffset))
             {
                 throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Could not load that page position. Refresh the list and try again.");
             }
-
-            cursorDate = d;
-            cursorId = id;
         }
 
         await using var db = await dbFactory.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
@@ -742,6 +758,11 @@ public sealed partial class LineLabelService(
             entriesQuery = entriesQuery.Where(e => e.Kind == query.Kind);
         }
 
+        if (!string.IsNullOrWhiteSpace(query.Origin))
+        {
+            entriesQuery = entriesQuery.Where(e => e.Origin == query.Origin);
+        }
+
         if (query.From is DateOnly fromDate)
         {
             entriesQuery = entriesQuery.Where(e => e.EntryDate >= fromDate);
@@ -752,29 +773,119 @@ public sealed partial class LineLabelService(
             entriesQuery = entriesQuery.Where(e => e.EntryDate <= toDate);
         }
 
-        if (cursorDate is DateOnly cDate)
+        if (!string.IsNullOrWhiteSpace(query.Search))
         {
+            var term = query.Search.Trim();
             entriesQuery = entriesQuery.Where(e =>
-                e.EntryDate < cDate || (e.EntryDate == cDate && e.Id < cursorId));
+                e.Description.Contains(term)
+                || db.Postings.Any(p => p.EntryId == e.Id && p.Memo != null && p.Memo.Contains(term)));
         }
 
-        var entries = await entriesQuery
-            .OrderByDescending(static e => e.EntryDate)
-            .ThenByDescending(static e => e.Id)
-            .Take(query.Limit + 1)
-            .ToListAsync(cancellationToken)
-            .ConfigureAwait(false);
+        var totalCount = await entriesQuery.CountAsync(cancellationToken).ConfigureAwait(false);
+
+        if (query.SortBy == "amount")
+        {
+            var allMatching = await entriesQuery
+                .OrderByDescending(static e => e.EntryDate)
+                .ThenByDescending(static e => e.Id)
+                .ToListAsync(cancellationToken)
+                .ConfigureAwait(false);
+
+            var allMapped = await MapEntryDtosAsync(db, allMatching, cancellationToken).ConfigureAwait(false);
+            var sortedMapped = (ascending
+                ? allMapped.OrderBy(static e => ComputeEntryHeadlineAmount(e))
+                : allMapped.OrderByDescending(static e => ComputeEntryHeadlineAmount(e)))
+                .ThenByDescending(static e => e.EntryDate, StringComparer.Ordinal)
+                .ThenByDescending(static e => e.Id)
+                .ToList();
+
+            var offset = query.Page is int pAmt ? (pAmt - 1) * query.Limit : cursorOffset;
+            var slice = sortedMapped.Skip(offset).Take(query.Limit + 1).ToList();
+            var hasMoreAmt = slice.Count > query.Limit;
+            if (hasMoreAmt)
+            {
+                slice = slice.Take(query.Limit).ToList();
+            }
+
+            var nextCursorAmt = hasMoreAmt ? LineDtoMapper.EncodeOffsetCursor(offset + query.Limit) : null;
+            var resolvedPageAmt = query.Page ?? (query.Cursor is null ? 1 : (int?)null);
+            return new EntriesPagedResultDto(slice, nextCursorAmt, totalCount, resolvedPageAmt, query.Limit);
+        }
+
+        IOrderedQueryable<EntryEntity> orderedQuery = query.SortBy switch
+        {
+            "description" => ascending
+                ? entriesQuery.OrderBy(static e => e.Description).ThenByDescending(static e => e.EntryDate).ThenByDescending(static e => e.Id)
+                : entriesQuery.OrderByDescending(static e => e.Description).ThenByDescending(static e => e.EntryDate).ThenByDescending(static e => e.Id),
+            "kind" => ascending
+                ? entriesQuery.OrderBy(static e => e.Kind).ThenByDescending(static e => e.EntryDate).ThenByDescending(static e => e.Id)
+                : entriesQuery.OrderByDescending(static e => e.Kind).ThenByDescending(static e => e.EntryDate).ThenByDescending(static e => e.Id),
+            _ => ascending
+                ? entriesQuery.OrderBy(static e => e.EntryDate).ThenBy(static e => e.Id)
+                : entriesQuery.OrderByDescending(static e => e.EntryDate).ThenByDescending(static e => e.Id),
+        };
+
+        List<EntryEntity> entries;
+        if (query.Page is int pageNum)
+        {
+            entries = await orderedQuery
+                .Skip((pageNum - 1) * query.Limit)
+                .Take(query.Limit + 1)
+                .ToListAsync(cancellationToken)
+                .ConfigureAwait(false);
+        }
+        else if (isDefaultSort && cursorDate is DateOnly cDate)
+        {
+            entries = await entriesQuery
+                .Where(e => e.EntryDate < cDate || (e.EntryDate == cDate && e.Id < cursorId))
+                .OrderByDescending(static e => e.EntryDate)
+                .ThenByDescending(static e => e.Id)
+                .Take(query.Limit + 1)
+                .ToListAsync(cancellationToken)
+                .ConfigureAwait(false);
+        }
+        else
+        {
+            entries = await orderedQuery
+                .Skip(cursorOffset)
+                .Take(query.Limit + 1)
+                .ToListAsync(cancellationToken)
+                .ConfigureAwait(false);
+        }
 
         string? nextCursor = null;
         if (entries.Count > query.Limit)
         {
             entries = entries.Take(query.Limit).ToList();
-            var last = entries[^1];
-            nextCursor = LineDtoMapper.EncodeDateIdCursor(last.EntryDate, last.Id);
+            if (isDefaultSort && query.Page is null)
+            {
+                var last = entries[^1];
+                nextCursor = LineDtoMapper.EncodeDateIdCursor(last.EntryDate, last.Id);
+            }
+            else
+            {
+                var offsetUsed = query.Page is int p ? (p - 1) * query.Limit : cursorOffset;
+                nextCursor = LineDtoMapper.EncodeOffsetCursor(offsetUsed + query.Limit);
+            }
         }
 
         var dtos = await MapEntryDtosAsync(db, entries, cancellationToken).ConfigureAwait(false);
-        return new PagedResultDto<EntryDto>(dtos, nextCursor);
+        var resolvedPage = query.Page ?? (query.Cursor is null ? 1 : (int?)null);
+        return new EntriesPagedResultDto(dtos, nextCursor, totalCount, resolvedPage, query.Limit);
+    }
+
+    private static decimal ComputeEntryHeadlineAmount(EntryDto entry)
+    {
+        decimal total = 0m;
+        foreach (var posting in entry.Postings)
+        {
+            var amt = Money.Parse(posting.Amount).Amount;
+            if (amt > 0m)
+            {
+                total += amt;
+            }
+        }
+        return total;
     }
 
     public async Task<EntryDto?> GetEntryAsync(long entryId, CancellationToken cancellationToken)

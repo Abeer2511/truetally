@@ -173,6 +173,131 @@ public sealed class MonthsSessionsAndManualEntriesTests
         LogScan.AssertClean(harness.LogSink, ["MART", "BOOK", "Cash adjustment"]);
     }
 
+    [Fact]
+    public async Task List_entries_supports_search_origin_sorting_and_pagination()
+    {
+        await using var dbOwner = new TemporaryLocalDbDatabase();
+        await dbOwner.InitializeAsync();
+
+        var clock = new FakeTimeProvider(new DateTimeOffset(2026, 12, 1, 10, 0, 0, TimeSpan.Zero));
+        await using var harness = await ApiTestHostHarness.StartAsync(
+            connectionString: dbOwner.ConnectionString,
+            timeProvider: clock);
+        await harness.UnlockAsync();
+
+        var sbiId = await CreateAccountAsync(harness.Client, "SBI Search", AccountKinds.Savings, Institutions.Sbi, "7761");
+
+        var novPdf = DocumentEndpointsTests.BuildSyntheticSbiPdf(
+            maskedAccount: "XXXXXXX7761",
+            opening: 10000.00m,
+            rows:
+            [
+                ("10-11-26", "UPI/DR/700000000010/COFFEE/SBIN/coffee@oksbi/Cafe", "-", 0m, 250.00m, 9750.00m),
+            ],
+            closingDate: "30-11-26",
+            closing: 9750.00m);
+        await UploadParseAndCommitAsync(harness, novPdf, "sbi-nov-search.pdf", sbiId);
+
+        var categories = (await harness.Client.GetFromJsonAsync<List<CategoryDto>>("/api/categories"))!;
+        var expenseCat = categories.First(c => c.Kind == CategoryKinds.Expense && !c.IsSystem);
+        var incomeCat = categories.First(c => c.Kind == CategoryKinds.Income && !c.IsSystem);
+
+        var manualA = await harness.Client.PostAsJsonAsync("/api/entries", new
+        {
+            entryDate = "2026-11-15",
+            kind = EntryKinds.Spend,
+            description = "Market produce",
+            postings = new object[]
+            {
+                new { accountId = sbiId, amount = "-1200.00", memo = "Weekly veggie basket" },
+                new { categoryId = expenseCat.Id, amount = "1200.00" },
+            },
+        });
+        manualA.StatusCode.ShouldBe(HttpStatusCode.Created);
+
+        var manualB = await harness.Client.PostAsJsonAsync("/api/entries", new
+        {
+            entryDate = "2026-11-20",
+            kind = EntryKinds.Income,
+            description = "Cash refund note",
+            postings = new object[]
+            {
+                new { accountId = sbiId, amount = "100.00", memo = "Counter return" },
+                new { categoryId = incomeCat.Id, amount = "-100.00" },
+            },
+        });
+        manualB.StatusCode.ShouldBe(HttpStatusCode.Created);
+
+        // Search matches description and posting memo without leaking terms into logs.
+        var byMemo = await harness.Client.GetFromJsonAsync<EntriesPagedResultDto>(
+            "/api/entries?from=2026-11-01&search=veggie%20basket");
+        byMemo.ShouldNotBeNull();
+        byMemo.TotalCount.ShouldBe(1);
+        byMemo.Items.Count.ShouldBe(1);
+        byMemo.Items[0].Description.ShouldBe("Market produce");
+
+        var byDesc = await harness.Client.GetFromJsonAsync<EntriesPagedResultDto>(
+            "/api/entries?from=2026-11-01&search=coffee");
+        byDesc.ShouldNotBeNull();
+        byDesc.TotalCount.ShouldBe(1);
+        byDesc.Items[0].Origin.ShouldBe(EntryOrigins.Derived);
+
+        // Origin filtering separates derived statement entries from manual entries.
+        var manualOnly = await harness.Client.GetFromJsonAsync<EntriesPagedResultDto>(
+            "/api/entries?from=2026-11-01&origin=manual");
+        manualOnly.ShouldNotBeNull();
+        manualOnly.TotalCount.ShouldBe(2);
+        manualOnly.Items.Select(static e => e.Origin).ShouldAllBe(static o => o == EntryOrigins.Manual);
+
+        var derivedOnly = await harness.Client.GetFromJsonAsync<EntriesPagedResultDto>(
+            "/api/entries?from=2026-11-01&origin=derived");
+        derivedOnly.ShouldNotBeNull();
+        derivedOnly.TotalCount.ShouldBe(1);
+        derivedOnly.Items[0].Origin.ShouldBe(EntryOrigins.Derived);
+
+        // Amount sorting + 1-based page pagination returns totalCount, page, pageSize, and nextCursor.
+        var page1 = await harness.Client.GetFromJsonAsync<EntriesPagedResultDto>(
+            "/api/entries?from=2026-11-01&sortBy=amount&sortDir=desc&page=1&limit=2");
+        page1.ShouldNotBeNull();
+        page1.TotalCount.ShouldBe(3);
+        page1.Page.ShouldBe(1);
+        page1.PageSize.ShouldBe(2);
+        page1.NextCursor.ShouldNotBeNullOrWhiteSpace();
+        page1.Items.Select(static e => e.Description).ToArray().ShouldBe(
+        [
+            "Market produce",
+            "UPI/DR/700000000010/COFFEE/SBIN/coffee@oksbi/Cafe-",
+        ]);
+
+        var page2 = await harness.Client.GetFromJsonAsync<EntriesPagedResultDto>(
+            "/api/entries?from=2026-11-01&sortBy=amount&sortDir=desc&page=2&limit=2");
+        page2.ShouldNotBeNull();
+        page2.TotalCount.ShouldBe(3);
+        page2.Page.ShouldBe(2);
+        page2.NextCursor.ShouldBeNull();
+        page2.Items.Select(static e => e.Description).ToArray().ShouldBe(["Cash refund note"]);
+
+        // Description ascending sort works deterministically.
+        var byDescSort = await harness.Client.GetFromJsonAsync<EntriesPagedResultDto>(
+            "/api/entries?from=2026-11-01&sortBy=description&sortDir=asc");
+        byDescSort.ShouldNotBeNull();
+        byDescSort.Items.Select(static e => e.Description).ToArray().ShouldBe(
+        [
+            "Cash refund note",
+            "Market produce",
+            "UPI/DR/700000000010/COFFEE/SBIN/coffee@oksbi/Cafe-",
+        ]);
+
+        // Validation guards reject bad origin, sortBy, or page < 1 with 400.
+        (await harness.Client.GetAsync("/api/entries?origin=imported")).StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+        (await harness.Client.GetAsync("/api/entries?sortBy=invalid")).StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+        (await harness.Client.GetAsync("/api/entries?page=0")).StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+
+        LogScan.AssertClean(
+            harness.LogSink,
+            ["COFFEE", "Market produce", "Weekly veggie basket", "Cash refund note", "Counter return"]);
+    }
+
     private static async Task<int> CreateAccountAsync(
         HttpClient client,
         string name,

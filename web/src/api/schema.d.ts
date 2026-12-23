@@ -3124,8 +3124,13 @@ export interface operations {
                 accountId?: number;
                 categoryId?: number;
                 kind?: components["schemas"]["EntryKind"];
+                origin?: "any" | "derived" | "manual";
                 from?: string;
                 to?: string;
+                search?: string;
+                sortBy?: "date" | "amount" | "description" | "kind";
+                sortDir?: "asc" | "desc";
+                page?: number;
                 cursor?: string;
                 limit?: number;
             };
@@ -3144,6 +3149,9 @@ export interface operations {
                     "application/json": {
                         items: components["schemas"]["Entry"][];
                         nextCursor: string | null;
+                        totalCount?: number;
+                        page?: number | null;
+                        pageSize?: number;
                     };
                 };
             };

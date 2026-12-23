@@ -1,6 +1,6 @@
 import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { ArrowRight, ExternalLink } from "lucide-react";
+import { ArrowRight, Copy, ExternalLink, RotateCcw } from "lucide-react";
 import { Link } from "react-router";
 import {
   fetchEntries,
@@ -47,7 +47,7 @@ const ENTRY_KIND_LABELS: Record<string, string> = {
   unclassified: "Unclassified",
 };
 
-function computeEntryPositiveTotal(entry: EntryItem): string {
+export function computeEntryPositiveTotal(entry: EntryItem): string {
   const positives = entry.postings.filter((p) => !isNegativeMoney(p.amount) && !isZeroMoney(p.amount));
   return positives.length > 0 ? sumMoneyStrings(positives.map((p) => p.amount)) : "0.00";
 }
@@ -469,6 +469,11 @@ interface EntryDetailDrawerProps {
   accountsById: Map<number, Account>;
   categoriesById: Map<number, Category>;
   onOpenSourcePreview?: (entry: EntryItem) => void;
+  onOpenSourceLine?: (entry: EntryItem) => void;
+  onInspectEntryId?: (entryId: number) => void;
+  onDuplicate?: (entry: EntryItem) => void;
+  onReverse?: (entry: EntryItem) => void;
+  hideOpenInLedger?: boolean;
 }
 
 export function EntryDetailDrawer({
@@ -477,6 +482,11 @@ export function EntryDetailDrawer({
   accountsById,
   categoriesById,
   onOpenSourcePreview,
+  onOpenSourceLine,
+  onInspectEntryId,
+  onDuplicate,
+  onReverse,
+  hideOpenInLedger = false,
 }: EntryDetailDrawerProps) {
   const balanceSum = useMemo(
     () => (entry ? sumMoneyStrings(entry.postings.map((p) => p.amount)) : "0.00"),
@@ -497,27 +507,73 @@ export function EntryDetailDrawer({
       footer={
         entry ? (
           <div className="flex flex-wrap items-center justify-between gap-2">
-            {entry.documentId !== null && onOpenSourcePreview ? (
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() => onOpenSourcePreview(entry)}
-              >
-                <ExternalLink className="size-icon-sm" strokeWidth={1.5} aria-hidden="true" />
-                <span>View statement</span>
-              </Button>
-            ) : (
-              <span className="text-xs text-muted-foreground">
-                {entry.origin === "manual" ? "Manual ledger entry" : "Derived entry"}
-              </span>
-            )}
-            <Button asChild size="sm">
-              <Link to="/ledger" onClick={onClose}>
-                <span>Open in Ledger</span>
-                <ArrowRight className="size-icon-sm" strokeWidth={1.5} aria-hidden="true" />
-              </Link>
-            </Button>
+            <div className="flex flex-wrap items-center gap-2">
+              {entry.documentId !== null && onOpenSourcePreview ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => onOpenSourcePreview(entry)}
+                >
+                  <ExternalLink className="size-icon-sm" strokeWidth={1.5} aria-hidden="true" />
+                  <span>View statement</span>
+                </Button>
+              ) : null}
+              {entry.source && onOpenSourceLine ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => onOpenSourceLine(entry)}
+                >
+                  <span>Trace line in Review</span>
+                </Button>
+              ) : null}
+              {entry.documentId === null && !entry.source ? (
+                <span className="text-xs text-muted-foreground">
+                  {entry.origin === "manual" ? "Manual ledger entry" : "Derived entry"}
+                </span>
+              ) : null}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              {onDuplicate ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    onDuplicate(entry);
+                    onClose();
+                  }}
+                >
+                  <Copy className="size-icon-sm" strokeWidth={1.5} aria-hidden="true" />
+                  <span>Duplicate</span>
+                </Button>
+              ) : null}
+              {onReverse ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    onReverse(entry);
+                    onClose();
+                  }}
+                >
+                  <RotateCcw className="size-icon-sm" strokeWidth={1.5} aria-hidden="true" />
+                  <span>Reverse</span>
+                </Button>
+              ) : null}
+              {!hideOpenInLedger ? (
+                <Button asChild size="sm">
+                  <Link to="/ledger" onClick={onClose}>
+                    <span>Open in Ledger</span>
+                    <ArrowRight className="size-icon-sm" strokeWidth={1.5} aria-hidden="true" />
+                  </Link>
+                </Button>
+              ) : null}
+            </div>
           </div>
         ) : undefined
       }
@@ -540,7 +596,17 @@ export function EntryDetailDrawer({
               label={entry.origin === "manual" ? "Manual" : "From statement"}
             />
             {entry.reversesEntryId ? (
-              <StatusBadge tone="warn" label={`Reverses #${entry.reversesEntryId}`} />
+              onInspectEntryId ? (
+                <button
+                  type="button"
+                  onClick={() => onInspectEntryId(entry.reversesEntryId!)}
+                  className="tt-transition-action inline-flex items-center rounded-sm border border-warning bg-warning-soft px-2 py-0 text-xs font-medium text-warning hover:bg-card focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/30"
+                >
+                  Reverses #{entry.reversesEntryId} →
+                </button>
+              ) : (
+                <StatusBadge tone="warn" label={`Reverses #${entry.reversesEntryId}`} />
+              )
             ) : null}
           </div>
 

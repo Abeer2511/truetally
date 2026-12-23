@@ -7,14 +7,34 @@ namespace TrueTally.Api.Endpoints;
 
 public static class EntryEndpoints
 {
+    private static readonly HashSet<string> ValidOrigins = new(StringComparer.Ordinal)
+    {
+        "any", "derived", "manual",
+    };
+
+    private static readonly HashSet<string> ValidSortFields = new(StringComparer.Ordinal)
+    {
+        "date", "amount", "description", "kind",
+    };
+
+    private static readonly HashSet<string> ValidSortDirs = new(StringComparer.Ordinal)
+    {
+        "asc", "desc",
+    };
+
     public static IEndpointRouteBuilder MapEntryEndpoints(this IEndpointRouteBuilder endpoints)
     {
         endpoints.MapGet("/api/entries", async (
             int? accountId,
             int? categoryId,
             string? kind,
+            string? origin,
             string? from,
             string? to,
+            string? search,
+            string? sortBy,
+            string? sortDir,
+            int? page,
             string? cursor,
             int? limit,
             LineLabelService service,
@@ -30,10 +50,39 @@ public static class EntryEndpoints
                 return ApiMessages.ValidationProblem("Please select a valid entry kind filter.");
             }
 
+            var effectiveOrigin = string.IsNullOrWhiteSpace(origin) ? "any" : origin.Trim();
+            if (!ValidOrigins.Contains(effectiveOrigin))
+            {
+                return ApiMessages.ValidationProblem("Please select a valid entry origin filter.");
+            }
+
             if (!LineEndpoints.TryParseOptionalDate(from, out var fromDate)
                 || !LineEndpoints.TryParseOptionalDate(to, out var toDate))
             {
                 return ApiMessages.ValidationProblem("Filter dates must be valid dates (YYYY-MM-DD).");
+            }
+
+            var effectiveSearch = string.IsNullOrWhiteSpace(search) ? null : search.Trim();
+            if (effectiveSearch is { Length: > 500 })
+            {
+                return ApiMessages.ValidationProblem("Search filter cannot exceed 500 characters.");
+            }
+
+            var effectiveSortBy = string.IsNullOrWhiteSpace(sortBy) ? "date" : sortBy.Trim();
+            if (!ValidSortFields.Contains(effectiveSortBy))
+            {
+                return ApiMessages.ValidationProblem("Please select a valid sort field.");
+            }
+
+            var effectiveSortDir = string.IsNullOrWhiteSpace(sortDir) ? "desc" : sortDir.Trim();
+            if (!ValidSortDirs.Contains(effectiveSortDir))
+            {
+                return ApiMessages.ValidationProblem("Sort direction must be ascending or descending.");
+            }
+
+            if (page is < 1)
+            {
+                return ApiMessages.ValidationProblem("Page number must be at least 1.");
             }
 
             var effectiveLimit = limit ?? 100;
@@ -45,7 +94,19 @@ public static class EntryEndpoints
             try
             {
                 var result = await service.ListEntriesAsync(
-                    new ListEntriesQuery(accountId, categoryId, kind, fromDate, toDate, cursor, effectiveLimit),
+                    new ListEntriesQuery(
+                        accountId,
+                        categoryId,
+                        kind,
+                        fromDate,
+                        toDate,
+                        cursor,
+                        effectiveLimit,
+                        effectiveOrigin == "any" ? null : effectiveOrigin,
+                        effectiveSearch,
+                        effectiveSortBy,
+                        effectiveSortDir,
+                        page),
                     cancellationToken).ConfigureAwait(false);
                 return Results.Ok(result);
             }

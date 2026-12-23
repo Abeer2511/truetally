@@ -3,10 +3,6 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AlertCircle,
   CheckCircle2,
-  ChevronLeft,
-  ChevronRight,
-  ChevronsLeft,
-  ChevronsRight,
   Link2,
   Plus,
   Scissors,
@@ -54,6 +50,7 @@ import { Button } from "@/ui/button";
 import { InrMoneyInput } from "@/ui/inr-money-input";
 import { SortableHeader, type SortDirection } from "@/ui/sortable-header";
 import { StatusBadge } from "@/ui/status-badge";
+import { TablePagination } from "@/ui/table-pagination";
 
 type LabelStateFilter = NonNullable<LinesQuery["labelState"]>;
 type LineSortField = NonNullable<LinesQuery["sortBy"]>;
@@ -70,26 +67,6 @@ interface DraftSplitRow {
 
 function lineRefId(line: Pick<LineItem, "accountId" | "lineKey">): string {
   return `${line.accountId}:${line.lineKey}`;
-}
-
-function buildVisiblePages(currentPage: number, totalPages: number): Array<number | "ellipsis-left" | "ellipsis-right"> {
-  if (totalPages <= 7) {
-    return Array.from({ length: totalPages }, (_, idx) => idx + 1);
-  }
-  const pages: Array<number | "ellipsis-left" | "ellipsis-right"> = [1];
-  const windowStart = Math.max(2, currentPage - 1);
-  const windowEnd = Math.min(totalPages - 1, currentPage + 1);
-  if (windowStart > 2) {
-    pages.push("ellipsis-left");
-  }
-  for (let p = windowStart; p <= windowEnd; p += 1) {
-    pages.push(p);
-  }
-  if (windowEnd < totalPages - 1) {
-    pages.push("ellipsis-right");
-  }
-  pages.push(totalPages);
-  return pages;
 }
 
 function compatibleCategories(
@@ -528,7 +505,6 @@ export function LinesPage({
   const rangeStart = totalCount === 0 ? 0 : (activeDataPage - 1) * pageSize + 1;
   const rangeEnd =
     totalCount === 0 ? 0 : Math.min((activeDataPage - 1) * pageSize + lines.length, totalCount);
-  const visiblePages = useMemo(() => buildVisiblePages(page, totalPages), [page, totalPages]);
 
   useEffect(() => {
     if (!isExternal && !linesQuery.isPlaceholderData && page > totalPages) {
@@ -2102,79 +2078,13 @@ export function LinesPage({
         </div>
 
         {!isExternal ? (
-          <nav
-            aria-label="Statement lines pagination"
-            className="flex flex-wrap items-center justify-between gap-2 border-t border-border bg-surface-raised px-4 py-2 text-xs"
-          >
-            <span className="text-muted-foreground tabular-nums">
-              Page {page} of {totalPages}
-            </span>
-            <div className="flex flex-wrap items-center gap-1">
-              <Button
-                type="button"
-                variant="outline"
-                size="xs"
-                aria-label="First page"
-                disabled={page <= 1 || linesQuery.isFetching}
-                onClick={() => setPage(1)}
-              >
-                <ChevronsLeft className="size-icon-sm" aria-hidden="true" />
-              </Button>
-              <Button
-                type="button"
-                variant="outline"
-                size="xs"
-                aria-label="Previous page"
-                disabled={page <= 1 || linesQuery.isFetching}
-                onClick={() => setPage((p) => Math.max(1, p - 1))}
-              >
-                <ChevronLeft className="size-icon-sm" aria-hidden="true" />
-                <span>Prev</span>
-              </Button>
-              {visiblePages.map((item) =>
-                typeof item === "number" ? (
-                  <Button
-                    key={item}
-                    type="button"
-                    variant={item === page ? "default" : "outline"}
-                    size="xs"
-                    aria-label={`Page ${item}`}
-                    aria-current={item === page ? "page" : undefined}
-                    disabled={linesQuery.isFetching}
-                    onClick={() => setPage(item)}
-                    className="tabular-nums"
-                  >
-                    {item}
-                  </Button>
-                ) : (
-                  <span key={item} className="px-1 text-muted-foreground" aria-hidden="true">
-                    ...
-                  </span>
-                ),
-              )}
-              <Button
-                type="button"
-                variant="outline"
-                size="xs"
-                aria-label="Next page"
-                disabled={page >= totalPages || linesQuery.isFetching}
-                onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-              >
-                <span>Next</span>
-                <ChevronRight className="size-icon-sm" aria-hidden="true" />
-              </Button>
-              <Button
-                type="button"
-                variant="outline"
-                size="xs"
-                aria-label="Last page"
-                disabled={page >= totalPages || linesQuery.isFetching}
-                onClick={() => setPage(totalPages)}
-              >
-                <ChevronsRight className="size-icon-sm" aria-hidden="true" />
-              </Button>
-            </div>
-          </nav>
+          <TablePagination
+            ariaLabel="Statement lines pagination"
+            page={page}
+            totalPages={totalPages}
+            isFetching={linesQuery.isFetching}
+            onPageChange={setPage}
+          />
         ) : null}
       </section>
       </div>
