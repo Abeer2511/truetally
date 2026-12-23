@@ -1,4 +1,4 @@
-import { useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router";
 import { ArrowUpRight, Plus, Search, Tag, Trash2, X } from "lucide-react";
@@ -51,6 +51,7 @@ import { MascotIllustration } from "@/ui/mascot";
 import { TT_DURATION_ACTION_S, TT_EASE } from "@/ui/motion-tokens";
 import { EmptyState, ErrorState, LoadingState } from "@/ui/state-panels";
 import { StatusBadge, type StatusTone } from "@/ui/status-badge";
+import { TablePagination } from "@/ui/table-pagination";
 import { HoldingValuationChart } from "./HoldingValuationChart";
 import {
   apportionWholePercents,
@@ -230,11 +231,94 @@ function formatNativeMoney(value: string, currency: string): string {
   return formatMoney(`${neg ? "-" : ""}${intPart}.${fracPart}`, currency);
 }
 
+export interface DynamicPageMetrics {
+  detailHeightPx: number;
+  windowHeightPx: number;
+  isSideBySide: boolean;
+  headerHeightPx: number;
+  cardHeightsPx: number[];
+  listPaddingY?: number;
+  gapPx?: number;
+  footerHeightPx?: number;
+  fallbackCardHeightPx?: number;
+  defaultPageSize?: number;
+  minCards?: number;
+}
+
+/**
+ * Computes how many complete holding cards fit inside the available vertical space
+ * beside the detail panel (or viewport height on stacked screens) without clipping
+ * any card mid-row. Falls back to defaultPageSize when DOM layout metrics are 0.
+ */
+export function computeDynamicHoldingsPerPage({
+  detailHeightPx,
+  windowHeightPx,
+  isSideBySide,
+  headerHeightPx,
+  cardHeightsPx,
+  listPaddingY = 32,
+  gapPx = 12,
+  footerHeightPx = 44,
+  fallbackCardHeightPx = 116,
+  defaultPageSize = 8,
+  minCards = 3,
+}: DynamicPageMetrics): { withoutPaginationLimit: number; withPaginationLimit: number } {
+  const measuredHeights = cardHeightsPx.filter((h) => h > 0);
+  if (headerHeightPx <= 0 && measuredHeights.length === 0) {
+    return {
+      withoutPaginationLimit: defaultPageSize,
+      withPaginationLimit: defaultPageSize,
+    };
+  }
+
+  const avgCardHeight =
+    measuredHeights.length > 0
+      ? measuredHeights.reduce((sum, h) => sum + h, 0) / measuredHeights.length
+      : fallbackCardHeightPx;
+  const stride = avgCardHeight + gapPx;
+
+  const sideBySideBudget = Math.max(detailHeightPx, Math.round(windowHeightPx * 0.7), 560);
+  const stackedBudget = Math.max(460, Math.min(720, Math.round(windowHeightPx * 0.62)));
+  const totalBudgetPx = isSideBySide ? sideBySideBudget : stackedBudget;
+
+  const effectiveHeaderPx = headerHeightPx > 0 ? headerHeightPx : 104;
+  const availableNoFooter = Math.max(
+    avgCardHeight * minCards,
+    totalBudgetPx - effectiveHeaderPx - listPaddingY,
+  );
+  const availableWithFooter = Math.max(
+    avgCardHeight * minCards,
+    availableNoFooter - footerHeightPx,
+  );
+
+  const withoutPaginationLimit = Math.max(
+    minCards,
+    Math.floor((availableNoFooter + gapPx) / stride),
+  );
+  const withPaginationLimit = Math.max(
+    minCards,
+    Math.floor((availableWithFooter + gapPx) / stride),
+  );
+
+  return { withoutPaginationLimit, withPaginationLimit };
+}
+
 export function InvestmentsPage() {
   const reducedMotion = useReducedMotion();
   const queryClient = useQueryClient();
   const [activeTab, setActiveTab] = useState<HoldingTab>("mf");
+  const [holdingPage, setHoldingPage] = useState(1);
+  const [layoutCapacity, setLayoutCapacity] = useState({
+    withoutPaginationLimit: 8,
+    withPaginationLimit: 8,
+  });
   const [selectedInstrumentId, setSelectedInstrumentId] = useState<number | null>(null);
+  const detailSectionRef = useRef<HTMLElement | null>(null);
+  const listHeaderRef = useRef<HTMLDivElement | null>(null);
+  const listCardsRef = useRef<HTMLDivElement | null>(null);
+  const measuredCardHeightsRef = useRef<Map<number, number>>(new Map());
+  const detailReadyRef = useRef(false);
+  const pendingJumpInstrumentIdRef = useRef<number | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [sortBy, setSortBy] = useState<HoldingSort>("value_desc");
   const [showAddSip, setShowAddSip] = useState(false);
@@ -409,6 +493,113 @@ export function InvestmentsPage() {
     enabled: effectiveSelectedId !== null,
   });
 
+  detailReadyRef.current = !detailQuery.isLoading && Boolean(detailQuery.data);
+
+  useEffect(() => {
+    const measureLayout = () => {
+      if (typeof window === "undefined") {
+        return;
+      }
+      const headerEl = listHeaderRef.current;
+      const cardsEl = listCardsRef.current;
+      const detailEl = detailSectionRef.current;
+      if (!headerEl && !cardsEl && !detailEl) {
+        return;
+      }
+
+      if (cardsEl) {
+        const cardNodes = cardsEl.querySelectorAll<HTMLElement>("[data-holding-card]");
+        cardNodes.forEach((node) => {
+          const idAttr = node.getAttribute("data-instrument-id");
+          const idNum = idAttr ? Number(idAttr) : NaN;
+          if (Number.isFinite(idNum) && node.offsetHeight > 0) {
+            measuredCardHeightsRef.current.set(idNum, node.offsetHeight);
+          }
+        });
+      }
+
+      const relevantHeights: number[] = [];
+      for (const item of visibleHoldings) {
+        const measured = measuredCardHeightsRef.current.get(item.instrumentId);
+        if (measured && measured > 0) {
+          relevantHeights.push(measured);
+        }
+      }
+
+      const nextDetailHeight =
+        detailEl && detailReadyRef.current && detailEl.offsetHeight > 0
+          ? detailEl.offsetHeight
+          : 0;
+      const isSideBySide =
+        typeof window.matchMedia === "function"
+          ? window.matchMedia("(min-width: 1280px)").matches
+          : window.innerWidth >= 1280;
+
+      const nextCapacity = computeDynamicHoldingsPerPage({
+        detailHeightPx: nextDetailHeight,
+        windowHeightPx: window.innerHeight || 768,
+        isSideBySide,
+        headerHeightPx: headerEl?.offsetHeight ?? 0,
+        cardHeightsPx: relevantHeights,
+      });
+
+      setLayoutCapacity((prev) =>
+        prev.withoutPaginationLimit === nextCapacity.withoutPaginationLimit &&
+        prev.withPaginationLimit === nextCapacity.withPaginationLimit
+          ? prev
+          : nextCapacity,
+      );
+    };
+
+    measureLayout();
+
+    let observer: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== "undefined") {
+      observer = new ResizeObserver(measureLayout);
+      if (detailSectionRef.current) {
+        observer.observe(detailSectionRef.current);
+      }
+      if (listHeaderRef.current) {
+        observer.observe(listHeaderRef.current);
+      }
+      if (listCardsRef.current) {
+        observer.observe(listCardsRef.current);
+      }
+    }
+
+    window.addEventListener("resize", measureLayout);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener("resize", measureLayout);
+    };
+  }, [visibleHoldings, effectiveSelectedId, detailQuery.data, showAddSip, showEditTags]);
+
+  const needsHoldingPagination = visibleHoldings.length > layoutCapacity.withoutPaginationLimit;
+  const holdingsPageSize = needsHoldingPagination
+    ? layoutCapacity.withPaginationLimit
+    : layoutCapacity.withoutPaginationLimit;
+  const totalHoldingPages = Math.max(1, Math.ceil(visibleHoldings.length / holdingsPageSize));
+  const safeHoldingPage = Math.min(holdingPage, totalHoldingPages);
+  const pageStartIdx = (safeHoldingPage - 1) * holdingsPageSize;
+  const pageEndIdx = Math.min(visibleHoldings.length, pageStartIdx + holdingsPageSize);
+  const pagedHoldings = useMemo(
+    () => visibleHoldings.slice(pageStartIdx, pageEndIdx),
+    [visibleHoldings, pageStartIdx, pageEndIdx],
+  );
+
+  useEffect(() => {
+    const targetId = pendingJumpInstrumentIdRef.current;
+    if (targetId === null) {
+      return;
+    }
+    const idx = visibleHoldings.findIndex((h) => h.instrumentId === targetId);
+    pendingJumpInstrumentIdRef.current = null;
+    if (idx >= 0) {
+      const targetPage = Math.floor(idx / holdingsPageSize) + 1;
+      setHoldingPage(targetPage);
+    }
+  }, [visibleHoldings, holdingsPageSize]);
+
   const bankAccounts = useMemo(
     () => (accountsQuery.data ?? []).filter((a) => !a.archived && a.kind === "savings"),
     [accountsQuery.data],
@@ -547,6 +738,7 @@ export function InvestmentsPage() {
         setActiveTab(matchingTab.id);
       }
     }
+    pendingJumpInstrumentIdRef.current = instrumentId;
     setSelectedInstrumentId(instrumentId);
     setShowEditTags(false);
     setShowAddSip(false);
@@ -598,6 +790,7 @@ export function InvestmentsPage() {
           totalValueInr={summary.total}
           onSelectSector={(sectorLabel) => {
             setSearchQuery(sectorLabel);
+            setHoldingPage(1);
           }}
         />
       </div>
@@ -652,6 +845,7 @@ export function InvestmentsPage() {
                 aria-selected={isSelected}
                 onClick={() => {
                   setActiveTab(tab.id);
+                  setHoldingPage(1);
                   setShowAddSip(false);
                   setShowEditTags(false);
                   setSipError(null);
@@ -710,17 +904,20 @@ export function InvestmentsPage() {
           }
         />
       ) : (
-        <div className="grid grid-cols-1 gap-6 xl:grid-cols-12">
+        <div className="grid grid-cols-1 gap-6 xl:grid-cols-12 xl:items-start">
           {/* Holdings list */}
           <aside
             className="tt-glass-card flex flex-col overflow-hidden rounded-xl border border-border xl:col-span-5"
             aria-label="Holdings list"
           >
-            <div className="flex flex-col gap-3 border-b border-border p-4">
+            <div ref={listHeaderRef} className="flex flex-col gap-3 border-b border-border p-4">
               <div className="flex items-center justify-between gap-2">
                 <h2 className="text-sm font-medium text-foreground">{activeTabMeta.label}</h2>
                 <span className="text-xs text-muted-foreground tabular-nums">
-                  {visibleHoldings.length} of {tabHoldings.length} · {formatInr(visibleValueTotal)}
+                  {needsHoldingPagination
+                    ? `${pageStartIdx + 1}–${pageEndIdx} of ${visibleHoldings.length}`
+                    : `${visibleHoldings.length} of ${tabHoldings.length}`}{" "}
+                  · {formatInr(visibleValueTotal)}
                 </span>
               </div>
 
@@ -734,7 +931,10 @@ export function InvestmentsPage() {
                   <input
                     type="text"
                     value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
+                    onChange={(e) => {
+                      setSearchQuery(e.target.value);
+                      setHoldingPage(1);
+                    }}
                     aria-label="Search holdings"
                     placeholder="Search name, ISIN, sector"
                     className="h-full min-w-0 flex-1 bg-transparent text-xs text-foreground placeholder:text-muted-foreground outline-none"
@@ -743,7 +943,10 @@ export function InvestmentsPage() {
                     <button
                       type="button"
                       aria-label="Clear search"
-                      onClick={() => setSearchQuery("")}
+                      onClick={() => {
+                        setSearchQuery("");
+                        setHoldingPage(1);
+                      }}
                       className="tt-transition-action shrink-0 text-muted-foreground hover:text-foreground"
                     >
                       <X className="size-icon-sm" strokeWidth={1.5} aria-hidden="true" />
@@ -754,7 +957,10 @@ export function InvestmentsPage() {
                 <select
                   aria-label="Sort holdings"
                   value={sortBy}
-                  onChange={(e) => setSortBy(e.target.value as HoldingSort)}
+                  onChange={(e) => {
+                    setSortBy(e.target.value as HoldingSort);
+                    setHoldingPage(1);
+                  }}
                   className="h-nav-row w-full rounded-md border border-input bg-input-bg px-3 text-xs text-foreground outline-none focus:border-primary focus:ring-2 focus:ring-primary/30"
                 >
                   <option value="value_desc">Value: high to low</option>
@@ -764,20 +970,30 @@ export function InvestmentsPage() {
               </div>
             </div>
 
-            <div className="tt-rubberband-scroll flex max-h-review-panel flex-col gap-3 overflow-y-auto p-4">
+            <div ref={listCardsRef} className="flex flex-col gap-3 p-4">
               {visibleHoldings.length === 0 ? (
                 <div className="rounded-lg border border-border bg-card p-5 text-sm text-secondary-foreground">
                   No holdings match the current search.{" "}
                   <button
                     type="button"
-                    onClick={() => setSearchQuery("")}
+                    onClick={() => {
+                      setSearchQuery("");
+                      setHoldingPage(1);
+                    }}
                     className="font-medium text-primary underline"
                   >
                     Clear search
                   </button>
                 </div>
               ) : (
-                visibleHoldings.map((item) => {
+                <motion.div
+                  key={`${activeTab}-${sortBy}-${safeHoldingPage}-${searchQuery}`}
+                  initial={reducedMotion ? false : { opacity: 0, y: 4 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ duration: reducedMotion ? 0 : TT_DURATION_ACTION_S, ease: TT_EASE }}
+                  className="flex flex-col gap-3"
+                >
+                  {pagedHoldings.map((item) => {
                   const isSelected = item.instrumentId === effectiveSelectedId;
                   const classShare = holdingShareByInstrumentId.get(item.instrumentId) ?? 0;
                   const capLabel = formatMarketCapLabel(item.marketCap);
@@ -785,6 +1001,8 @@ export function InvestmentsPage() {
                     <button
                       key={item.instrumentId}
                       type="button"
+                      data-holding-card="true"
+                      data-instrument-id={item.instrumentId}
                       aria-current={isSelected ? "true" : undefined}
                       onClick={() => {
                         setSelectedInstrumentId(item.instrumentId);
@@ -862,13 +1080,26 @@ export function InvestmentsPage() {
                       ) : null}
                     </button>
                   );
-                })
+                })}
+                </motion.div>
               )}
             </div>
+
+            {needsHoldingPagination ? (
+              <TablePagination
+                ariaLabel="Holdings list pagination"
+                page={safeHoldingPage}
+                totalPages={totalHoldingPages}
+                onPageChange={setHoldingPage}
+              />
+            ) : null}
           </aside>
 
           {/* Holding detail */}
-          <section className="tt-glass-card flex flex-col gap-5 rounded-xl border border-border p-5 xl:col-span-7">
+          <section
+            ref={detailSectionRef}
+            className="tt-glass-card flex flex-col gap-5 rounded-xl border border-border p-5 xl:col-span-7"
+          >
             {detailQuery.isLoading || !detailQuery.data ? (
               <LoadingState label="Loading holding details..." />
             ) : (

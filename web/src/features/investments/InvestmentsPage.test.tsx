@@ -13,7 +13,7 @@ import {
   type Sip,
   type StockWalletSummary,
 } from "@/api/client";
-import { InvestmentsPage } from "./InvestmentsPage";
+import { computeDynamicHoldingsPerPage, InvestmentsPage } from "./InvestmentsPage";
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -1008,5 +1008,116 @@ describe("InvestmentsPage", () => {
       );
       expect(delCall).toBeDefined();
     });
+  });
+
+  it("computes dynamic holdings page limits from available space and paginates overflowing lists cleanly", async () => {
+    const tallSideBySide = computeDynamicHoldingsPerPage({
+      detailHeightPx: 1080,
+      windowHeightPx: 900,
+      isSideBySide: true,
+      headerHeightPx: 104,
+      cardHeightsPx: [114, 114, 114],
+    });
+    expect(tallSideBySide.withoutPaginationLimit).toBe(7);
+    expect(tallSideBySide.withPaginationLimit).toBe(7);
+
+    const compactSideBySide = computeDynamicHoldingsPerPage({
+      detailHeightPx: 680,
+      windowHeightPx: 720,
+      isSideBySide: true,
+      headerHeightPx: 104,
+      cardHeightsPx: [114, 114],
+    });
+    expect(compactSideBySide.withoutPaginationLimit).toBe(4);
+    expect(compactSideBySide.withPaginationLimit).toBe(4);
+
+    const narrowStacked = computeDynamicHoldingsPerPage({
+      detailHeightPx: 1100,
+      windowHeightPx: 800,
+      isSideBySide: false,
+      headerHeightPx: 104,
+      cardHeightsPx: [116, 116],
+    });
+    expect(narrowStacked.withoutPaginationLimit).toBe(3);
+
+    const manyHoldings: InvestmentHolding[] = Array.from({ length: 11 }, (_, idx) =>
+      makeHolding({
+        instrumentId: 700 + idx,
+        kind: "stock_in",
+        symbol: `SYM${idx + 1}`,
+        name: `Sample Holding ${String(idx + 1).padStart(2, "0")}`,
+        valueInr: `${(20 - idx) * 1000}.00`,
+        sector: idx >= 9 ? "Utilities" : "Technology",
+      }),
+    );
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const { url } = await readRequest(input);
+        if (url.includes("/api/accounts")) {
+          return jsonResponse(DEFAULT_ACCOUNTS);
+        }
+        if (url.endsWith("/api/investments/overview")) {
+            const overview: InvestmentsOverview = {
+              holdings: manyHoldings,
+              performance: [],
+              allocations: [],
+              wallet: {
+              walletAccountId: null,
+              walletAccountName: null,
+              fundedInr: "0.00",
+              allocatedToStocksInr: "0.00",
+              unallocatedCashInr: "0.00",
+            },
+          };
+          return jsonResponse(overview);
+        }
+        const detailMatch = /\/api\/investments\/(\d+)/.exec(url);
+        if (detailMatch) {
+          const id = Number(detailMatch[1]);
+          const found = manyHoldings.find((h) => h.instrumentId === id) ?? manyHoldings[0];
+          const detail: InvestmentDetail = {
+            holding: found,
+            snapshots: [],
+            allocations: [],
+            sips: [],
+            matchedSipLines: [],
+          };
+          return jsonResponse(detail);
+        }
+        return jsonResponse({ code: "not_found", title: "Not Found" }, 404);
+      }),
+    );
+
+    renderInvestmentsPage();
+
+    fireEvent.click(await screen.findByRole("tab", { name: /Stocks & ETFs/i }));
+
+    const holdingsAside = await screen.findByRole("complementary", { name: "Holdings list" });
+
+    // Page 1 shows first 8 complete items with pagination controls.
+    expect(within(holdingsAside).getByText("Sample Holding 01")).toBeInTheDocument();
+    expect(within(holdingsAside).getByText("Sample Holding 08")).toBeInTheDocument();
+    expect(within(holdingsAside).queryByText("Sample Holding 09")).not.toBeInTheDocument();
+    expect(within(holdingsAside).getByText(/1–8 of 11/)).toBeInTheDocument();
+
+    const pagination = within(holdingsAside).getByRole("navigation", { name: "Holdings list pagination" });
+    expect(within(pagination).getByText("Page 1 of 2")).toBeInTheDocument();
+
+    // Navigate to Page 2 to view remaining 3 holdings.
+    fireEvent.click(within(pagination).getByRole("button", { name: "Next page" }));
+    expect(within(holdingsAside).getByText("Sample Holding 09")).toBeInTheDocument();
+    expect(within(holdingsAside).getByText("Sample Holding 11")).toBeInTheDocument();
+    expect(within(holdingsAside).queryByText("Sample Holding 01")).not.toBeInTheDocument();
+    expect(within(holdingsAside).getByText(/9–11 of 11/)).toBeInTheDocument();
+
+    // Filtering down to 2 items removes pagination automatically and jumps back to page 1.
+    fireEvent.change(within(holdingsAside).getByLabelText("Search holdings"), {
+      target: { value: "Utilities" },
+    });
+    expect(within(holdingsAside).getByText("Sample Holding 10")).toBeInTheDocument();
+    expect(within(holdingsAside).getByText("Sample Holding 11")).toBeInTheDocument();
+    expect(within(holdingsAside).queryByRole("navigation", { name: "Holdings list pagination" })).not.toBeInTheDocument();
   });
 });
