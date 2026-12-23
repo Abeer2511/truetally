@@ -46,7 +46,7 @@ describe("PdfUnlockHelper", () => {
     await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1));
     const copied = writeText.mock.calls[0][0] as string;
     expect(copied).toContain("--decrypt 'D:\\Scratch\\tt\\cdsl-oct.pdf' 'D:\\Scratch\\tt\\cdsl-oct-unblocked.pdf'");
-    expect(await screen.findByText(/Command copied! Browsers cannot launch PowerShell directly/i)).toBeInTheDocument();
+    expect(await screen.findByText(/Command copied\. Browsers cannot launch PowerShell directly/i)).toBeInTheDocument();
 
     // Pasting a quoted full Windows path (Copy as path) splits folder + filename automatically.
     const fullPathInput = screen.getByLabelText("Locked PDF filename or full path");

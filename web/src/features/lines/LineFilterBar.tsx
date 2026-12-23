@@ -201,7 +201,7 @@ export function LineFilterBar({
               {filteredFilterAccounts.visible.length === 0 ? (
                 <p className="text-xs text-muted-foreground">No accounts available.</p>
               ) : (
-                <div className="flex max-h-56 flex-col gap-1 overflow-y-auto">
+                <div className="tt-rubberband-scroll flex max-h-scroll-sm flex-col gap-1 overflow-y-auto">
                   {filteredFilterAccounts.visible.map((acc) => {
                     const checked = accountIds.includes(acc.id);
                     return (

@@ -48,9 +48,9 @@ function renderInlineMarkdown(text: string): ReactNode[] {
 
     if (part.startsWith("*") && part.endsWith("*") && part.length >= 2) {
       return (
-        <em key={idx} className="italic">
+        <span key={idx} className="font-medium text-foreground">
           {part.slice(1, -1)}
-        </em>
+        </span>
       );
     }
 
@@ -270,11 +270,11 @@ export function KbChatDrawer({
         }}
       />
 
-      <aside className="tt-transition-disclosure relative z-10 flex h-full w-full max-w-md flex-col border-l border-border bg-card">
+      <aside className="tt-transition-disclosure relative z-10 flex h-full w-full max-w-drawer flex-col border-l border-border bg-card">
         <header className="flex min-h-topbar items-center justify-between gap-2 border-b border-border px-4 py-2">
           <div className="flex items-center gap-2 min-w-0">
             <MessageSquareText className="size-icon-sm shrink-0 text-primary" strokeWidth={1.5} aria-hidden="true" />
-            <h2 className="truncate text-base font-semibold text-foreground">Ask KB</h2>
+            <h2 className="truncate text-base font-medium text-foreground">Ask KB</h2>
           </div>
 
           <div className="flex items-center gap-1">
@@ -311,7 +311,7 @@ export function KbChatDrawer({
           </p>
         </div>
 
-        <div className="flex-1 space-y-4 overflow-y-auto p-4">
+        <div className="tt-rubberband-scroll flex-1 space-y-4 overflow-y-auto p-4">
           {settingsQuery.isSuccess && !isConfigured ? (
             <div className="space-y-2 rounded-md border border-border bg-warning-soft p-3 text-sm text-warning">
               <p className="font-medium">Vector Store ID not set yet</p>

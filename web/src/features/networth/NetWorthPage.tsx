@@ -365,10 +365,10 @@ export function NetWorthPage() {
   }
 
   return (
-    <div className="flex flex-col gap-6">
+    <div className="tt-reveal flex flex-col gap-6">
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-semibold text-foreground">Net worth</h1>
+          <h1 className="text-title font-medium text-foreground">Net worth</h1>
           <p className="mt-1 text-sm text-secondary-foreground">
             Consolidated assets and liabilities from ledger balances and latest dated valuation snapshots.
           </p>
@@ -412,9 +412,9 @@ export function NetWorthPage() {
       ) : summary ? (
         <>
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-            <div className="rounded-xl border border-border bg-card p-4">
+            <div className="rounded-lg border border-border bg-card p-5">
               <p className="text-xs font-medium text-muted-foreground">Net worth</p>
-              <p className="mt-1 text-2xl font-semibold tabular-nums text-foreground">
+              <p className="mt-1 text-figure font-medium tabular-nums text-foreground">
                 {formatInr(summary.netWorthInr)}
               </p>
               <p className="mt-1 text-xs text-muted-foreground">
@@ -422,9 +422,9 @@ export function NetWorthPage() {
               </p>
             </div>
 
-            <div className="rounded-xl border border-border bg-card p-4">
+            <div className="rounded-lg border border-border bg-card p-5">
               <p className="text-xs font-medium text-muted-foreground">Total assets</p>
-              <p className="mt-1 text-2xl font-semibold tabular-nums text-positive">
+              <p className="mt-1 text-figure font-medium tabular-nums text-positive">
                 {formatInr(summary.totalAssetsInr)}
               </p>
               <p className="mt-1 text-xs text-muted-foreground">
@@ -432,9 +432,9 @@ export function NetWorthPage() {
               </p>
             </div>
 
-            <div className="rounded-xl border border-border bg-card p-4">
+            <div className="rounded-lg border border-border bg-card p-5">
               <p className="text-xs font-medium text-muted-foreground">Total liabilities</p>
-              <p className="mt-1 text-2xl font-semibold tabular-nums text-destructive">
+              <p className="mt-1 text-figure font-medium tabular-nums text-destructive">
                 {formatInr(summary.totalLiabilitiesInr)}
               </p>
               <p className="mt-1 text-xs text-muted-foreground">
@@ -442,9 +442,9 @@ export function NetWorthPage() {
               </p>
             </div>
 
-            <div className="rounded-xl border border-border bg-card p-4">
+            <div className="rounded-lg border border-border bg-card p-5">
               <p className="text-xs font-medium text-muted-foreground">Unrealised gain</p>
-              <p className={`mt-1 text-2xl font-semibold tabular-nums ${gainClass(summary.unrealisedGainInr)}`}>
+              <p className={`mt-1 text-figure font-medium tabular-nums ${gainClass(summary.unrealisedGainInr)}`}>
                 {formatGain(summary.unrealisedGainInr)}
               </p>
               <p className="mt-1 text-xs text-muted-foreground">

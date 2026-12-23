@@ -439,7 +439,7 @@ export function TransfersPanel({ embedded = false }: { embedded?: boolean }) {
           </div>
           <div className="text-right">
             <span className="text-xs text-muted-foreground">Total owed to you</span>
-            <p className="text-lg font-medium text-foreground tabular-nums">
+            <p className="text-figure font-medium text-foreground tabular-nums">
               {formatInr(totalLoansOwed)}
             </p>
             <Link

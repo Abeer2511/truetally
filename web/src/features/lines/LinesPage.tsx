@@ -179,6 +179,27 @@ function buildFallbackBulkUpdatedLines(
   }));
 }
 
+const CHANNEL_LABELS: Record<string, string> = {
+  upi: "UPI",
+  neft: "NEFT",
+  imps: "IMPS",
+  rtgs: "RTGS",
+  nach: "NACH",
+  ach: "ACH",
+  atm: "ATM",
+  ecs: "ECS",
+  rd: "RD",
+  card: "Card",
+  interest: "Interest",
+  charges: "Charges",
+  fee: "Fee",
+  other: "Other",
+};
+
+function formatChannelLabel(channel: string): string {
+  return CHANNEL_LABELS[channel.toLowerCase()] ?? channel.replace(/_/g, " ");
+}
+
 export function LinesPage({
   initialLabelState = "any",
   embedded = false,
@@ -1831,7 +1852,7 @@ export function LinesPage({
                           <td className="py-2.5 pr-4">
                             <div className="font-medium text-foreground">{line.description}</div>
                             <div className="text-xs text-muted-foreground">
-                              {line.channel.toUpperCase()}
+                              {formatChannelLabel(line.channel)}
                               {line.upiKind ? ` · ${line.upiKind}` : ""}
                               {line.counterpartyVpa ? ` · ${line.counterpartyVpa}` : ""}
                               {line.note ? ` · Note: ${line.note}` : ""}

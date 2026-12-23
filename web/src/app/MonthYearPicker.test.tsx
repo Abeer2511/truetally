@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { MonthYearPicker } from "./MonthYearPicker";
 
@@ -37,7 +37,7 @@ describe("MonthYearPicker", () => {
     expect(screen.getByTestId("selected-value")).toHaveTextContent("2026-12");
   });
 
-  it("opens bounded 12-month grid and selects any year and month", () => {
+  it("opens bounded 12-month grid and selects any year and month", async () => {
     render(<Harness initial="2026-12" />);
 
     fireEvent.click(screen.getByRole("button", { name: "Selected month" }));
@@ -49,17 +49,21 @@ describe("MonthYearPicker", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Mar 2025" }));
     expect(screen.getByTestId("selected-value")).toHaveTextContent("2025-03");
-    expect(screen.queryByRole("dialog", { name: "Choose month and year" })).not.toBeInTheDocument();
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog", { name: "Choose month and year" })).not.toBeInTheDocument();
+    });
   });
 
-  it("closes the popover on Escape", () => {
+  it("closes the popover on Escape", async () => {
     render(<Harness initial="2026-12" />);
 
     fireEvent.click(screen.getByRole("button", { name: "Selected month" }));
     expect(screen.getByRole("dialog", { name: "Choose month and year" })).toBeInTheDocument();
 
     fireEvent.keyDown(window, { key: "Escape" });
-    expect(screen.queryByRole("dialog", { name: "Choose month and year" })).not.toBeInTheDocument();
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog", { name: "Choose month and year" })).not.toBeInTheDocument();
+    });
   });
 
   it("supports multi-select month toggles and quick presets", () => {

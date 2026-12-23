@@ -207,7 +207,7 @@ export function ExtractionReviewPanel({
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
             <div className="flex flex-col gap-1.5">
               <h3 className="text-xs font-medium text-secondary-foreground">Source document pages</h3>
-              <div className="max-h-72 overflow-y-auto rounded-md border border-border bg-background p-3 text-xs text-foreground">
+              <div className="tt-rubberband-scroll max-h-scroll-md overflow-y-auto rounded-md border border-border bg-background p-3 text-xs text-foreground">
                 {activeReview.sourcePages.length === 0 ? (
                   <p className="text-muted-foreground">No extracted text pages stored for this file.</p>
                 ) : (

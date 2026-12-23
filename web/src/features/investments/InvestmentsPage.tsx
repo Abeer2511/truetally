@@ -32,6 +32,19 @@ const TABS: Array<{ id: HoldingTab; label: string }> = [
   { id: "other", label: "NPS / Other" },
 ];
 
+const HOLDING_KIND_LABELS: Record<string, string> = {
+  mf: "Mutual fund",
+  stock_in: "Indian stock",
+  etf: "ETF",
+  stock_us: "US stock",
+  bond: "Bond",
+  other: "Other",
+};
+
+function formatHoldingKind(kind: string): string {
+  return HOLDING_KIND_LABELS[kind] ?? kind;
+}
+
 function matchesTab(holding: InvestmentHolding, tab: HoldingTab): boolean {
   if (tab === "stock_in") {
     return holding.kind === "stock_in" || holding.kind === "etf";
@@ -241,13 +254,13 @@ export function InvestmentsPage() {
       </header>
 
       <section className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4" aria-label="Portfolio summary">
-        <div className="rounded-lg border border-border bg-card p-4">
+        <div className="rounded-lg border border-border bg-card p-5">
           <p className="text-xs text-muted-foreground">Total holdings</p>
-          <p className="mt-1 text-xl font-medium tabular-nums text-foreground">{formatInr(summary.total)}</p>
+          <p className="mt-1 text-figure font-medium tabular-nums text-foreground">{formatInr(summary.total)}</p>
         </div>
-        <div className="rounded-lg border border-border bg-card p-4">
+        <div className="rounded-lg border border-border bg-card p-5">
           <p className="text-xs text-muted-foreground">Mutual funds</p>
-          <p className="mt-1 text-xl font-medium tabular-nums text-foreground">{formatInr(summary.mfTotal)}</p>
+          <p className="mt-1 text-figure font-medium tabular-nums text-foreground">{formatInr(summary.mfTotal)}</p>
           {summary.mfGain !== null ? (
             <p
               className={cn(
@@ -259,13 +272,13 @@ export function InvestmentsPage() {
             </p>
           ) : null}
         </div>
-        <div className="rounded-lg border border-border bg-card p-4">
+        <div className="rounded-lg border border-border bg-card p-5">
           <p className="text-xs text-muted-foreground">Stocks &amp; ETFs</p>
-          <p className="mt-1 text-xl font-medium tabular-nums text-foreground">{formatInr(summary.stockTotal)}</p>
+          <p className="mt-1 text-figure font-medium tabular-nums text-foreground">{formatInr(summary.stockTotal)}</p>
         </div>
-        <div className="rounded-lg border border-border bg-card p-4">
+        <div className="rounded-lg border border-border bg-card p-5">
           <p className="text-xs text-muted-foreground">Active SIPs</p>
-          <p className="mt-1 text-xl font-medium tabular-nums text-foreground">{formatInr(summary.monthlySip)}/mo</p>
+          <p className="mt-1 text-figure font-medium tabular-nums text-foreground">{formatInr(summary.monthlySip)}/mo</p>
         </div>
       </section>
 
@@ -382,21 +395,21 @@ export function InvestmentsPage() {
                 <div className="flex flex-wrap items-start justify-between gap-3 border-b border-border pb-4">
                   <div>
                     <div className="flex flex-wrap items-center gap-2">
-                      <StatusBadge tone="neutral" label={detailQuery.data.holding.kind.toUpperCase()} />
+                      <StatusBadge tone="neutral" label={formatHoldingKind(detailQuery.data.holding.kind)} />
                       {detailQuery.data.holding.isin ? (
                         <span className="font-mono text-xs text-muted-foreground">
                           {detailQuery.data.holding.isin}
                         </span>
                       ) : null}
                     </div>
-                    <h2 className="mt-2 text-lg font-medium text-foreground">{detailQuery.data.holding.name}</h2>
+                    <h2 className="mt-2 text-base font-medium text-foreground">{detailQuery.data.holding.name}</h2>
                     <p className="mt-0.5 text-xs text-muted-foreground">
                       {detailQuery.data.holding.accountName} · As of {formatDateOnly(detailQuery.data.holding.asOf)}
                     </p>
                   </div>
                   <div className="text-right">
                     <p className="text-xs text-muted-foreground">Current value</p>
-                    <p className="text-xl font-medium tabular-nums text-foreground">
+                    <p className="text-figure font-medium tabular-nums text-foreground">
                       {formatInr(detailQuery.data.holding.valueInr)}
                     </p>
                     {detailQuery.data.holding.unrealisedGainInr !== null ? (

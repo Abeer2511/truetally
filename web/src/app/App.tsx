@@ -1,8 +1,10 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { MotionConfig } from "motion/react";
 import { BrowserRouter, Navigate, Route, Routes } from "react-router";
 import { AccountsPage } from "@/features/accounts/AccountsPage";
 import { UnlockScreen } from "@/features/auth/UnlockScreen";
 import { useSessionQuery } from "@/features/auth/useSession";
+import { DashboardPage } from "@/features/dashboard/DashboardPage";
 import { HealthPage } from "@/features/health/HealthPage";
 import { ImportPage } from "@/features/import/ImportPage";
 import { InvestmentsPage } from "@/features/investments/InvestmentsPage";
@@ -74,7 +76,7 @@ function SessionGate() {
       <LedgerFilterProvider>
         <Routes>
           <Route element={<AppShell />}>
-            <Route path="/" element={<SpendingPage />} />
+            <Route path="/" element={<DashboardPage />} />
             <Route path="/spending" element={<SpendingPage />} />
             <Route path="/import" element={<ImportPage />} />
             <Route path="/review" element={<ReviewPage />} />
@@ -105,10 +107,12 @@ export function App({
   const client = queryClient ?? createAppQueryClient();
 
   return (
-    <QueryClientProvider client={client}>
-      <BrowserRouter>
-        <SessionGate />
-      </BrowserRouter>
-    </QueryClientProvider>
+    <MotionConfig reducedMotion="user">
+      <QueryClientProvider client={client}>
+        <BrowserRouter>
+          <SessionGate />
+        </BrowserRouter>
+      </QueryClientProvider>
+    </MotionConfig>
   );
 }

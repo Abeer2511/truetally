@@ -4,6 +4,7 @@ import { fetchSettings, updateSettings, type Settings } from "@/api/client";
 import { toDisplayErrorMessage } from "@/lib/errors";
 import { normalizeMoneyInput } from "@/lib/money";
 import { Button } from "@/ui/button";
+import { ConfirmPulse, useConfirmPulse } from "@/ui/confirm-pulse";
 
 interface FormState {
   llmModel: string;
@@ -52,6 +53,7 @@ export function SettingsPage() {
   const [form, setForm] = useState<FormState | null>(null);
   const [validationError, setValidationError] = useState<string | null>(null);
   const [saveNotice, setSaveNotice] = useState<string | null>(null);
+  const savePulse = useConfirmPulse(160);
 
   const settingsQuery = useQuery({
     queryKey: ["settings"],
@@ -71,6 +73,7 @@ export function SettingsPage() {
       setForm(toFormState(updated));
       setValidationError(null);
       setSaveNotice("Settings saved.");
+      savePulse.trigger();
       void queryClient.invalidateQueries({ queryKey: ["settings"] });
       void queryClient.invalidateQueries({ queryKey: ["llm-usage"] });
       void queryClient.invalidateQueries({ queryKey: ["health"] });
@@ -170,9 +173,9 @@ export function SettingsPage() {
   }
 
   return (
-    <div className="space-y-6">
+    <div className="tt-reveal space-y-6">
       <header>
-        <h1 className="text-xl font-semibold text-foreground">Settings</h1>
+        <h1 className="text-title font-medium text-foreground">Settings</h1>
         <p className="mt-1 text-sm text-muted-foreground">
           Configure AI statement extraction, CAS Python fallback, budget targets, session auto-lock,
           and secondary backup mirror location.
@@ -412,9 +415,11 @@ export function SettingsPage() {
           ) : null}
 
           <div className="flex justify-end">
-            <Button type="submit" disabled={saveMutation.isPending}>
-              {saveMutation.isPending ? "Saving..." : "Save settings"}
-            </Button>
+            <ConfirmPulse active={savePulse.active} pulseKey={savePulse.pulseKey}>
+              <Button type="submit" disabled={saveMutation.isPending}>
+                {saveMutation.isPending ? "Saving..." : "Save settings"}
+              </Button>
+            </ConfirmPulse>
           </div>
         </form>
       )}

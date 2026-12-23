@@ -3,6 +3,8 @@ import { AlertCircle, AlertTriangle, Eye, EyeOff, LockKeyhole } from "lucide-rea
 import { ApiError, type SessionState } from "@/api/client";
 import { formatTimestamp } from "@/lib/dates";
 import { Button } from "@/ui/button";
+import { IconCrossfade } from "@/ui/icon-crossfade";
+import { MaskReveal } from "@/ui/mask-reveal";
 import { useUnlockMutation } from "./useSession";
 
 interface UnlockScreenProps {
@@ -65,10 +67,11 @@ export function UnlockScreen({ session }: UnlockScreenProps) {
 
   return (
     <main className="flex min-h-screen items-center justify-center bg-background p-6">
-      <section
-        aria-labelledby="unlock-heading"
-        className="tt-reveal w-full max-w-unlock rounded-xl border border-border bg-card p-6"
-      >
+      <MaskReveal className="w-full max-w-unlock">
+        <section
+          aria-labelledby="unlock-heading"
+          className="rounded-xl border border-border bg-card p-6"
+        >
         <div className="flex items-center gap-3">
           <div className="flex size-10 shrink-0 items-center justify-center rounded-md bg-primary-soft text-primary">
             <LockKeyhole className="size-icon-md" strokeWidth={1.5} aria-hidden="true" />
@@ -82,7 +85,7 @@ export function UnlockScreen({ session }: UnlockScreenProps) {
         </div>
 
         <p className="mt-4 text-sm text-secondary-foreground">
-          Your personal ledger stays locked until you enter your passphrase.
+          Enter your passphrase to open this ledger. No figures load while locked.
         </p>
 
         {isLockedOut ? (
@@ -142,9 +145,15 @@ export function UnlockScreen({ session }: UnlockScreenProps) {
                 className="tt-transition-action absolute right-1 flex size-8 items-center justify-center rounded-sm text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/30"
               >
                 {showPassphrase ? (
-                  <EyeOff className="size-icon-sm" strokeWidth={1.5} aria-hidden="true" />
+                  <IconCrossfade
+                    activeKey="hide"
+                    icon={<EyeOff className="size-icon-sm" strokeWidth={1.5} aria-hidden="true" />}
+                  />
                 ) : (
-                  <Eye className="size-icon-sm" strokeWidth={1.5} aria-hidden="true" />
+                  <IconCrossfade
+                    activeKey="show"
+                    icon={<Eye className="size-icon-sm" strokeWidth={1.5} aria-hidden="true" />}
+                  />
                 )}
               </button>
             </div>
@@ -156,10 +165,11 @@ export function UnlockScreen({ session }: UnlockScreenProps) {
             disabled={unlockMutation.isPending || isLockedOut}
             className="w-full"
           >
-            {unlockMutation.isPending ? "Unlocking..." : "Unlock"}
+            {unlockMutation.isPending ? "Opening..." : "Unlock"}
           </Button>
         </form>
       </section>
+      </MaskReveal>
     </main>
   );
 }

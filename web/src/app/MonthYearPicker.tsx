@@ -7,6 +7,7 @@ import {
 } from "@/lib/dates";
 import { cn } from "@/lib/utils";
 import { Button } from "@/ui/button";
+import { DisclosurePanel } from "@/ui/disclosure-panel";
 import { buildTrailingMonths } from "./MonthContext";
 
 const MONTH_LABELS = [
@@ -31,6 +32,7 @@ type MonthYearPickerProps =
       onChange: (yearMonth: string) => void;
       values?: never;
       onChangeMany?: never;
+      ariaLabel?: string;
     }
   | {
       mode: "multi";
@@ -38,6 +40,7 @@ type MonthYearPickerProps =
       onChangeMany: (yearMonths: string[]) => void;
       value?: never;
       onChange?: never;
+      ariaLabel?: string;
     };
 
 function parseYearMonth(value: string): { year: number; month: number } {
@@ -181,7 +184,7 @@ export function MonthYearPicker(props: MonthYearPickerProps) {
         ref={triggerRef}
         type="button"
         variant="outline"
-        aria-label="Selected month"
+        aria-label={props.ariaLabel ?? "Selected month"}
         aria-expanded={open}
         aria-haspopup="dialog"
         onClick={() => {
@@ -205,12 +208,11 @@ export function MonthYearPicker(props: MonthYearPickerProps) {
         <ChevronRight className="size-icon-sm" strokeWidth={1.5} aria-hidden="true" />
       </Button>
 
-      {open ? (
-        <div
-          role="dialog"
-          aria-label="Choose month and year"
-          className="tt-transition-disclosure absolute top-full right-0 z-30 mt-2 w-sidebar rounded-lg border border-border bg-card p-4 sm:right-auto sm:left-0"
-        >
+      <DisclosurePanel
+        open={open}
+        className="absolute top-full right-0 z-30 mt-2 w-sidebar rounded-lg border border-border bg-card p-4 sm:right-auto sm:left-0"
+      >
+        <div role="dialog" aria-label="Choose month and year">
           {isMulti ? (
             <div className="mb-3 flex flex-col gap-1.5 border-b border-border pb-3">
               <span className="text-xs font-medium text-secondary-foreground">Quick ranges</span>
@@ -317,7 +319,7 @@ export function MonthYearPicker(props: MonthYearPickerProps) {
             </div>
           ) : null}
         </div>
-      ) : null}
+      </DisclosurePanel>
     </div>
   );
 }

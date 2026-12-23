@@ -64,6 +64,20 @@ describe("Unlock flow and app shell", () => {
         });
       }
 
+      if (
+        (url.includes("/api/accounts")
+          || url.includes("/api/transfers")
+          || url.includes("/api/extraction-reviews")
+          || url.endsWith("/api/months"))
+        && method === "GET"
+      ) {
+        return jsonResponse([]);
+      }
+
+      if (url.includes("/api/entries") && method === "GET") {
+        return jsonResponse({ items: [], nextCursor: null });
+      }
+
       if (url.includes("/api/analytics/spending/trend") && method === "GET") {
         return jsonResponse([]);
       }
@@ -102,8 +116,11 @@ describe("Unlock flow and app shell", () => {
       expect(screen.getByRole("link", { name: label })).toBeInTheDocument();
     }
     expect(screen.getByLabelText("Selected month")).toBeInTheDocument();
-    expect(screen.queryByText("Last import:")).not.toBeInTheDocument();
-    expect(screen.queryByText("Last backup:")).not.toBeInTheDocument();
+    expect(await screen.findByText("Last import:")).toBeInTheDocument();
+    expect(screen.getByText("Last backup:")).toBeInTheDocument();
+    expect(screen.getByText("Everyday")).toBeInTheDocument();
+    expect(screen.getByText("Portfolio")).toBeInTheDocument();
+    expect(screen.getByText("System")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Lock" }));
     expect(await screen.findByRole("heading", { name: "Unlock ledger" })).toBeInTheDocument();

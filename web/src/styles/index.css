@@ -64,10 +64,16 @@
   --spacing-icon-sm: var(--icon-sm);
   --spacing-icon-md: var(--icon-md);
   --spacing-icon-box: var(--icon-box);
+  --spacing-mascot-sm: var(--mascot-size-sm);
+  --spacing-mascot-md: var(--mascot-size-md);
+  --spacing-scroll-sm: var(--scroll-panel-sm);
+  --spacing-scroll-md: var(--scroll-panel-md);
 
   --container-*: initial;
   --container-page: var(--content-max-width);
   --container-unlock: var(--unlock-panel-width);
+  --container-dialog: var(--dialog-max-width);
+  --container-drawer: var(--drawer-width);
 
   /* Typography */
   --font-*: initial;
@@ -140,12 +146,50 @@
   }
 }
 
+@keyframes tt-mask-reveal {
+  from {
+    opacity: 0;
+    clip-path: inset(0 0 100% 0);
+  }
+  to {
+    opacity: 1;
+    clip-path: inset(0 0 0 0);
+  }
+}
+
+@keyframes tt-confirm-pulse {
+  0% {
+    transform: scale(1);
+    opacity: 1;
+  }
+  45% {
+    transform: scale(var(--scale-confirm));
+    opacity: 0.92;
+  }
+  100% {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+
 .tt-reveal {
   animation: tt-reveal var(--duration-reveal) var(--ease-standard) both;
 }
 
+.tt-mask-reveal {
+  animation: tt-mask-reveal var(--duration-reveal) var(--ease-standard) both;
+}
+
+.tt-confirm-pulse {
+  animation: tt-confirm-pulse var(--duration-pulse) var(--ease-standard) 1;
+}
+
+.tt-press:active:not(:disabled) {
+  transform: scale(var(--scale-press));
+}
+
 .tt-transition-action {
-  transition-property: color, background-color, border-color, opacity;
+  transition-property: color, background-color, border-color, opacity, transform;
   transition-duration: var(--duration-action);
   transition-timing-function: var(--ease-standard);
 }
@@ -156,9 +200,23 @@
   transition-timing-function: var(--ease-standard);
 }
 
+.tt-focus-dim {
+  opacity: var(--surface-dim-opacity);
+}
+
+.tt-rubberband-scroll {
+  overscroll-behavior: contain;
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .tt-reveal {
+  .tt-reveal,
+  .tt-mask-reveal,
+  .tt-confirm-pulse {
     animation: none;
+  }
+
+  .tt-press:active:not(:disabled) {
+    transform: none;
   }
 
   .tt-transition-action,

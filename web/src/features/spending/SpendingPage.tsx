@@ -226,7 +226,7 @@ export function SpendingPage() {
                       : "Full month covered"
                 }
               />
-              <span className="rounded-full border border-border bg-card px-3 py-1 text-xs text-secondary-foreground tabular-nums">
+              <span className="rounded-md border border-border bg-card px-3 py-1 text-xs text-secondary-foreground tabular-nums">
                 As of{" "}
                 {spending.asOf
                   ? formatDateOnly(spending.asOf)
@@ -235,7 +235,7 @@ export function SpendingPage() {
               <Link
                 to={reviewLinesHref}
                 onClick={handleOpenUnlabelledLines}
-                className="tt-transition-action rounded-full border border-warning bg-warning-soft px-3 py-1 text-xs font-medium text-warning tabular-nums hover:bg-card"
+                className="tt-transition-action rounded-md border border-warning bg-warning-soft px-3 py-1 text-xs font-medium text-warning tabular-nums hover:bg-card focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/30"
               >
                 Unlabelled {formatInr(spending.unlabelled.amount)} (
                 {formatSharePercent(spending.unlabelled.share)})
@@ -298,7 +298,7 @@ export function SpendingPage() {
 
             <article className="rounded-lg border border-warning bg-warning-soft p-4">
               <p className="text-xs font-medium text-warning">Unlabelled</p>
-              <p className="mt-1 text-base font-semibold text-warning tabular-nums">
+              <p className="mt-1 text-base font-medium text-warning tabular-nums">
                 Unlabelled {formatInr(spending.unlabelled.amount)} (
                 {formatSharePercent(spending.unlabelled.share)})
               </p>

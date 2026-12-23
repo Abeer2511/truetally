@@ -632,7 +632,7 @@ export function ImportPage() {
           </p>
         </div>
 
-        <div className="grid w-full max-w-xl grid-cols-1 gap-3 text-left sm:grid-cols-2">
+        <div className="grid w-full max-w-dialog grid-cols-1 gap-3 text-left sm:grid-cols-2">
           <div className="flex flex-col gap-1">
             <label htmlFor="upload-doc-type" className="text-xs font-medium text-secondary-foreground">
               This is a… (optional)
@@ -926,24 +926,24 @@ export function ImportPage() {
                 ) : null}
                 <dl className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
                   <div>
-                    <dt className="text-xs font-medium uppercase">Check</dt>
+                    <dt className="text-xs font-medium text-muted-foreground">Check</dt>
                     <dd className="mt-0.5 font-medium">{parsedRejection.check}</dd>
                   </div>
                   {parsedRejection.location ? (
                     <div>
-                      <dt className="text-xs font-medium uppercase">Location</dt>
+                      <dt className="text-xs font-medium text-muted-foreground">Location</dt>
                       <dd className="mt-0.5 font-medium tabular-nums">{parsedRejection.location}</dd>
                     </div>
                   ) : null}
                   {parsedRejection.expected ? (
                     <div>
-                      <dt className="text-xs font-medium uppercase">Expected</dt>
+                      <dt className="text-xs font-medium text-muted-foreground">Expected</dt>
                       <dd className="mt-0.5 font-medium tabular-nums">{parsedRejection.expected}</dd>
                     </div>
                   ) : null}
                   {parsedRejection.found ? (
                     <div>
-                      <dt className="text-xs font-medium uppercase">Found</dt>
+                      <dt className="text-xs font-medium text-muted-foreground">Found</dt>
                       <dd className="mt-0.5 font-medium tabular-nums">{parsedRejection.found}</dd>
                     </div>
                   ) : null}

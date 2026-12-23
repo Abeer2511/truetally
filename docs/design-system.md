@@ -1,6 +1,6 @@
 # TrueTally design system
 
-**Status:** Draft for owner review. The visual direction was approved on 2026-12-08; the token and component specification below still needs owner approval.
+**Status:** Approved by owner (2026-12-23) for Stage 6 implementation (`S6-01`–`S6-09`), including the Stage 6 motion and UX refinements below and pinned `motion` `15.0.3` (`D-013`, `D-113`).
 
 ## Direction
 
@@ -110,12 +110,18 @@ The choice follows the current visx README: v4 is the stable line, supports Reac
 
 ## Motion
 
-Use Motion only (D-013). Motion should acknowledge an action or explain a state change, not decorate the screen (D-113).
+Use Motion only (`D-013`, pinned `motion` `15.0.3`). Motion should acknowledge an action or explain a state change, not decorate the screen (`D-113`).
 
-- On app or page load, reveal the main content once with a short opacity-and-vertical-offset transition. Stagger only a small number of primary widgets; keep the total entrance brief.
+- On app or page load, reveal the main content once with a short opacity-and-vertical-offset transition or a `clip-path` mask wipe (`<= 240ms`). Stagger only a small number of primary widgets; keep the total entrance brief.
 - For widget subactions, animate selection, filter, and disclosure feedback with short color, opacity, or transform changes. Do not animate layout dimensions or move neighboring amounts.
-- Use one easing curve, `cubic-bezier(0.22, 1, 0.36, 1)`: 120–160ms for action feedback, 160–200ms for menus and disclosures, and at most 240ms for the initial content reveal. Keep any stagger at or below 40ms.
-- Respect `prefers-reduced-motion`: remove nonessential entrance and transform effects and make state changes immediate. Never use looping motion, pulse, parallax, or a glowing status.
+- **One-shot confirm pulse:** Save, confirm, and copy actions may trigger a single brief confirmation pulse (subtle scale `1 -> 1.03 -> 1` and soft surface shift, `<= 160ms`). Never use looping `animate-pulse` or `animate-ping`.
+- **Same-element expansion:** Disclosures, dialogs, and drawers expand/reveal from their anchor so the user's eye never loses the clicked element, without shifting neighboring currency figures.
+- **Blur-crossfade icons:** State-changing icons (e.g., Copy -> Check, Lock <-> Unlock) may crossfade with a subtle `2px` blur morph over `140ms`.
+- **Edge rubberbanding:** Gentle elastic resistance applies only at scroll or drawer boundaries, never as bouncy springs on buttons or cards.
+- **Staged focus:** Active dialogs, drawers, inline editors, and inspected chart bars softly dim surrounding chrome/rows (`--backdrop` or quieted opacity) so the focal element stays loud and clear.
+- **Fitts' law, Hick's law, and Doherty threshold:** Keep frequent targets generous with minimal or zero animation on rapid repeated actions (e.g., bulk line labelling); reduce visible choice overload via grouped nav and quiet secondary menus; give instant tactile press/selection feedback with no blank loading flashes during refetches.
+- Use one easing curve, `cubic-bezier(0.22, 1, 0.36, 1)`: `120–160ms` for action feedback and confirmation pulses, `160–200ms` for menus, icon morphs, and disclosures, and at most `240ms` for the initial content or mask reveal. Keep any stagger at or below `40ms`.
+- Respect `prefers-reduced-motion`: wrap the app in `<MotionConfig reducedMotion="user">`, remove nonessential entrance, blur, mask, and transform effects, and make state changes immediate. Never use looping motion, pulse, parallax, or a glowing status.
 
 ## Implementation boundary
 

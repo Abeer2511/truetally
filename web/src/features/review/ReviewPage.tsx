@@ -36,6 +36,7 @@ import { formatDateOnly } from "@/lib/dates";
 import { toDisplayErrorMessage } from "@/lib/errors";
 import { formatInr, parsePaise } from "@/lib/money";
 import { Button } from "@/ui/button";
+import { MascotIllustration } from "@/ui/mascot";
 import { SortableHeader, type SortDirection } from "@/ui/sortable-header";
 import { StatusBadge } from "@/ui/status-badge";
 
@@ -720,7 +721,7 @@ export function ReviewPage({ initialTab = "unknown" }: { initialTab?: ReviewTab 
       <div className="mt-4 flex flex-col gap-4 rounded-xl border border-border bg-background p-4">
         <section className="flex flex-col gap-3 rounded-lg border border-border bg-card p-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <h3 className="text-xs font-semibold tracking-wide text-secondary-foreground uppercase">
+            <h3 className="text-sm font-medium text-foreground">
               1. Counterparty &amp; default classification
             </h3>
             <div className="flex flex-wrap items-center gap-4">
@@ -889,7 +890,7 @@ export function ReviewPage({ initialTab = "unknown" }: { initialTab?: ReviewTab 
         </section>
 
         <section className="flex flex-col gap-3 rounded-lg border border-border bg-card p-4">
-          <h3 className="text-xs font-semibold tracking-wide text-secondary-foreground uppercase">
+          <h3 className="text-sm font-medium text-foreground">
             2. Match condition
           </h3>
           <div className="grid gap-3 md:grid-cols-4">
@@ -1298,7 +1299,7 @@ export function ReviewPage({ initialTab = "unknown" }: { initialTab?: ReviewTab 
         {previewResult ? (
           <section className="flex flex-col gap-3 rounded-lg border border-border bg-surface-raised p-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h3 className="text-xs font-semibold tracking-wide text-secondary-foreground uppercase">
+              <h3 className="text-sm font-medium text-foreground">
                 3. Matching lines preview
               </h3>
               <p className="text-xs font-medium text-foreground tabular-nums">
@@ -1461,9 +1462,12 @@ export function ReviewPage({ initialTab = "unknown" }: { initialTab?: ReviewTab 
               {unknownGroups.length === 0 ? (
                 <div className="flex flex-col gap-4 rounded-xl border border-border bg-card p-6 text-sm text-secondary-foreground">
                   <div className="flex flex-wrap items-center justify-between gap-4">
-                    <span>
-                      No unknown payee groups right now. Everything imported is either labelled, matched by a rule, or marked Decide later.
-                    </span>
+                    <div className="flex items-center gap-4">
+                      <MascotIllustration size="sm" />
+                      <span>
+                        No unknown payee groups right now. Everything imported is either labelled, matched by a rule, or marked Decide later.
+                      </span>
+                    </div>
                     {renderRuleToggleButton(
                       editingGroupKey === STANDALONE_RULE_KEY,
                       openStandaloneRuleBuilder,

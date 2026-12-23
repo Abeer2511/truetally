@@ -472,22 +472,78 @@ Goal: bring credit cards, payslips/tax, retirement (EPF/PPF), mutual funds/stock
 
 ## Stage 5: Checkpoint (him)
 
-Two consecutive months closed through the monthly session, judged by the D-091 criteria. Only fixes are allowed in this stage; the agent takes only tasks he files as `S5-FIX-nn`. A failed month restarts the count.
+[x] Completed by owner (recorded 2026-12-23). Remaining earlier items (`S4-12`, `S4-13`, `S4-16`, `S4-19`, and Stage 5B) will be revisited after Stage 6.
 
 ## Stage 5B: Bank-agnostic PDF onboarding & layout-diff diagnosis (outline)
 
-Scheduled right after the Stage 5 checkpoint before Stage 6 polish (`D-070`, `D-090`, detailed in `concepts_brief.md`).
+Scheduled to follow Stage 6 (originally right after the Stage 5 checkpoint, reordered by owner 2026-12-23; `D-070`, `D-090`, detailed in `concepts_brief.md`).
 
 - Keep SBI (`S2-05`) and Axis (`S3-03`) as custom hand-written C# parsers.
 - Add a bounded deterministic layout-recipe interpreter + in-app wizard for additional text-layer bank PDFs (allowing custom bank names and sharing generic C# UPI/NEFT/IMPS narration splitters).
 - Try local math/geometry first, then fall back to `LlmGateway` (private OpenAI org API) both when onboarding a new layout and when an existing bank layout breaks slightly—proposing a recipe fix in the UI or giving a safe structural diff summary for the coding agent.
 - Start new bank recipes as `provisional` (transactions usable immediately to label and close Month 1) and promote to `confirmed` once a second continuous statement reconciles cleanly.
 
-## Stage 6: Design system on real data (outline)
+## Stage 6: Design system on real data
 
-Apply `docs/design-system.md` across every screen, using real data. This is the only stage where visual polish is the goal. It includes the mascot as a static image. He reviews each screen.
+Apply `docs/design-system.md` (`D-110`–`D-114`) across every screen using real data, guided by `/unslop` (audit → 5-line direction → 9-pass polish) and the owner's 10 UX principles (one-shot confirm pulse, same-element expand/disclosure without moving neighboring amounts, subtle blur-crossfade icon transitions, gentle edge rubberbanding on scroll/drawer surfaces only, mask-reveal entrances, staged focus dimming, Fitts' law — bigger targets & less motion on frequent actions, Hick's law — reduced choice overload, Doherty threshold — instant optimistic feedback, and `/unslop` craft). All motion obeys `prefers-reduced-motion`, one easing curve `cubic-bezier(0.22, 1, 0.36, 1)`, and zero looping animations.
 
-> **Carry-over note from `dev` branch (dashboard widgets & chart polish):** When planning Stage 6, inspect `git show dev:Readme.md` and `git show dev:apps/web/src/components/dashboard/` + `pages/TransactionsPage.tsx` (`HeroNetPosition`, `CashFlowChart`, `OpenLoansCard`, `RecentTransactions`, sorting/filtering UX). Adapt that executive widget diversity, card hierarchy, and richer `@visx` chart styling onto the light-only palette and tokens of `docs/design-system.md` (`D-110`, `D-111`, `D-113`, `D-114`).
+> **Carry-over note from `dev` branch (dashboard widgets & chart polish):** Adapted into `S6-03` from `git show dev:Readme.md`, `apps/web/src/components/dashboard/`, and `pages/TransactionsPage.tsx` (`HeroNetPosition`, `CashFlowChart`, `OpenLoansCard`, `RecentTransactions`, sorting/filtering UX) on the light-only palette and tokens of `docs/design-system.md` (`D-110`, `D-111`, `D-113`, `D-114`). No dark theme, no serif swap, no JS `number` money math or count-up animations on exact money (`D-093`).
+
+- [x] **S6-01 Design system sign-off, Motion package, and shared UI primitives.** Owner: agent. Depends: owner direction & `motion` pin approval.
+  - Mark `docs/design-system.md` approved (with the Stage 6 motion/UX nuances recorded cleanly) and confirm `web/src/styles/tokens.css` / `index.css` carry every needed token (add mask-reveal and quiet-focus utilities without raw hex/px in components).
+  - Add pinned `motion` (`15.0.3`, or owner-specified version) in `web/package.json` (`D-013`, `D-113`).
+  - Build shared primitives in `web/src/ui/`: `WidgetCard`, `Dialog`/`Drawer` (with staged-focus backdrop), `ConfirmPulse` (one-shot confirmation feedback), `IconCrossfade` (subtle blur+opacity morph), `EmptyState` / `ErrorState` / `PartialState`, and `DisclosurePanel` (same-element smooth reveal without shifting neighboring amounts), plus keyboard focus & reduced-motion defaults.
+
+  Done when `docs/design-system.md` is updated, `motion` is pinned cleanly, shared primitives have Vitest coverage, and `typecheck`/`test`/`build` pass.
+
+- [x] **S6-02 App shell, top bar, and Unlock screen.** Owner: agent. Depends: S6-01.
+  - Reorganise `AppShell.tsx` sidebar into quiet Hick's-law groups (e.g. Everyday, Portfolio, System) with aligned icons and 36px rows.
+  - Add **month picker**, **last import status**, and **last backup status** to the top bar (`architecture.md` §8, `design-system.md`), keeping **Ask KB** and **Lock** quiet and reachable.
+  - Apply `/unslop` 9-pass polish, mask reveal, and instant feedback to `UnlockScreen.tsx` and the narrow-viewport navigation drawer (including gentle edge rubberbanding where appropriate).
+
+  Done when Vitest covers the top bar statuses, grouped navigation, drawer Escape/focus return, and unlock screen states.
+
+- [x] **S6-03 Executive Dashboard (`/`) and Spending breakdown (`/spending`).** Owner: agent. Depends: S6-02.
+  - Build a dedicated `DashboardPage` at `/` (keeping `/spending` as the full breakdown page):
+    - one headline cashflow summary (`Income − Spend`, excluding transfers and loans) with period, as-of date, and `Unlabelled ₹X (Y%)` always visible;
+    - one primary interactive `@visx` chart (~2/3 width) with mask-reveal entrance, keyboard-navigable tooltip/focus inspection, muted grid/axes, and a compact table alternative (zero JS `number` money math per `D-093`);
+    - a narrower side rail (~1/3 width) with an Action/Review queue (unlabelled outflows, pending transfers, open extraction reviews, coverage nudge), an **Open loans** summary card, and **Recent ledger entries**.
+  - Polish `/spending` with the same chart/table craft and `/unslop` passes (remove `rounded-full` pills where controls/badges belong, drop redundant card walls).
+
+  Done when Dashboard and Spending Vitest tests verify exact `BigInt` formatting, partial/empty/error states, keyboard chart inspection, and link targets.
+
+- [x] **S6-04 Static TrueTally mascot (`D-104`).** Owner: agent. Depends: S6-01.
+  - Generate an original, calm, light-palette static mascot image (`image-generator`) matched to `--background` / `--card` with zero text baked in and zero glossy/AI-slop tropes.
+  - Save in `web/public/` (or `web/src/assets/`) and place subtly in calm moments only (e.g. all-caught-up Review empty state, Unlock/KB empty state), never as the sole severity indicator (`D-104`).
+
+  Done when the owner approves the mascot artwork and its placement passes CSP (`img-src 'self' data:`) and Vitest checks.
+
+- [x] **S6-05 Import, Review, Lines, and Transfers polish.** Owner: agent. Depends: S6-01, S6-02.
+  - Run `/unslop` across `ImportPage.tsx`, `ExtractionReviewPanel.tsx`, `ImportPreviewDialog.tsx`, `ReviewPage.tsx`, `LinesPage.tsx`, `LineFilterBar.tsx`, `SplitCalculatorBar.tsx`, and `TransfersPanel.tsx`.
+  - Fix audit hits (`uppercase`/`tracking-wide` labels, `channel.toUpperCase()`, dense bars), apply Fitts' law (generous hit areas, zero draggy animation on repeated line-labelling clicks), Hick's law (clear primary action, quiet secondary/destructive actions), same-element inline row/preview expansion, one-shot pulse on save/confirm, and instant optimistic feedback (Doherty threshold).
+
+  Done when all Import/Review/Lines/Transfers Vitest tests pass and no audit hits remain in those files.
+
+- [x] **S6-06 Ledger, Accounts, and Loan parties polish.** Owner: agent. Depends: S6-01, S6-02.
+  - Run `/unslop` across `LedgerPage.tsx`, `AccountsPage.tsx`, `PortfolioSections.tsx`, and `LoanPartiesPage.tsx`.
+  - Standardise table headers, right-aligned tabular amounts, row states (default/hover/selected/focus), inline expandable posting/passbook panels, quiet overflow menus (`⋮`), and consistent empty/loading/error states.
+
+  Done when all Ledger/Accounts/LoanParties Vitest tests pass and no audit hits remain in those files.
+
+- [x] **S6-07 Investments, Net worth, and Months polish.** Owner: agent. Depends: S6-01, S6-02.
+  - Run `/unslop` across `InvestmentsPage.tsx`, `NetWorthPage.tsx`, and `MonthsPage.tsx`.
+  - Fix `kind.toUpperCase()` badge, refine MF detail drawer/panel transitions (same-element expand + blur-crossfade icons), hierarchy of summary vs. tables, staleness/coverage badges, and narrow-width table simplification.
+
+  Done when all Investments/NetWorth/Months Vitest tests pass and no audit hits remain in those files.
+
+- [x] **S6-08 Health, Settings, Knowledge base, and Ask KB drawer polish.** Owner: agent. Depends: S6-01, S6-02.
+  - Run `/unslop` across `HealthPage.tsx`, `SettingsPage.tsx`, `KnowledgeBasePage.tsx`, `PdfUnlockHelper.tsx`, and `KbChatDrawer.tsx`.
+  - Fix `italic` emphasis in KB/Ask KB rendering and `uppercase tracking-wide` heading in `KnowledgeBasePage.tsx`; polish copy/button confirmation pulses (e.g. copy `qpdf` command with blur-crossfade Copy → Check icon), staged-focus drawer backdrop, and responsive layout.
+
+  Done when all Health/Settings/KB/AskKB Vitest tests pass and no audit hits remain in those files.
+
+- [ ] **S6-09 Stage 6 real-data visual walkthrough & sign-off.** Owner: him. Depends: S6-03, S6-04, S6-05, S6-06, S6-07, S6-08.
+  - Redeploy via `.\scripts\deploy.ps1` and inspect every screen on real data across desktop and narrow window widths, checking contrast, keyboard focus, reduced motion, partial/empty/error states, and overall polish (`D-094`). Record sign-off or follow-up tweak tickets in `progress.md`.
 
 ## Stage 7: Monitors (outline)
 

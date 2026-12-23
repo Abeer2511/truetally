@@ -1,6 +1,8 @@
 import { useMemo, useRef, useState } from "react";
 import { Check, Copy, FolderOpen, Terminal } from "lucide-react";
 import { Button } from "@/ui/button";
+import { ConfirmPulse, useConfirmPulse } from "@/ui/confirm-pulse";
+import { IconCrossfade } from "@/ui/icon-crossfade";
 
 const STORAGE_KEY = "tt.kb.unlockFolder";
 const INSTALL_COMMAND = "winget install --id QPDF.QPDF -e";
@@ -109,6 +111,8 @@ export function PdfUnlockHelper() {
   const [fileName, setFileName] = useState<string>("");
   const [copiedKey, setCopiedKey] = useState<"unlock" | "install" | null>(null);
   const [copyError, setCopyError] = useState<string | null>(null);
+  const installPulse = useConfirmPulse(160);
+  const unlockPulse = useConfirmPulse(160);
 
   const lockedPath = useMemo(() => {
     if (!fileName) {
@@ -163,6 +167,11 @@ export function PdfUnlockHelper() {
       if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
         await navigator.clipboard.writeText(text);
         setCopiedKey(key);
+        if (key === "install") {
+          installPulse.trigger();
+        } else {
+          unlockPulse.trigger();
+        }
         return;
       }
       setCopyError("Clipboard access is unavailable. Select the command above and press Ctrl+C.");
@@ -250,32 +259,46 @@ export function PdfUnlockHelper() {
         <div className="flex flex-wrap items-center justify-between gap-2">
           <span className="text-xs font-medium text-foreground">PowerShell unlock command</span>
           <div className="flex flex-wrap gap-2">
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={() => void copyText(INSTALL_COMMAND, "install")}
-            >
-              {copiedKey === "install" ? (
-                <Check className="size-icon-sm text-positive" aria-hidden="true" />
-              ) : (
-                <Copy className="size-icon-sm" aria-hidden="true" />
-              )}
-              {copiedKey === "install" ? "Copied install" : "Copy qpdf install"}
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              onClick={() => void copyText(unlockCommand, "unlock")}
-              disabled={!fileName}
-            >
-              {copiedKey === "unlock" ? (
-                <Check className="size-icon-sm" aria-hidden="true" />
-              ) : (
-                <Terminal className="size-icon-sm" aria-hidden="true" />
-              )}
-              {copiedKey === "unlock" ? "Copied command" : "Copy command for PowerShell"}
-            </Button>
+            <ConfirmPulse active={installPulse.active} pulseKey={installPulse.pulseKey}>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => void copyText(INSTALL_COMMAND, "install")}
+              >
+                <IconCrossfade
+                  activeKey={copiedKey === "install" ? "check" : "copy"}
+                  icon={
+                    copiedKey === "install" ? (
+                      <Check className="size-icon-sm text-positive" strokeWidth={1.5} aria-hidden="true" />
+                    ) : (
+                      <Copy className="size-icon-sm" strokeWidth={1.5} aria-hidden="true" />
+                    )
+                  }
+                />
+                {copiedKey === "install" ? "Copied install" : "Copy qpdf install"}
+              </Button>
+            </ConfirmPulse>
+            <ConfirmPulse active={unlockPulse.active} pulseKey={unlockPulse.pulseKey}>
+              <Button
+                type="button"
+                size="sm"
+                onClick={() => void copyText(unlockCommand, "unlock")}
+                disabled={!fileName}
+              >
+                <IconCrossfade
+                  activeKey={copiedKey === "unlock" ? "check" : "terminal"}
+                  icon={
+                    copiedKey === "unlock" ? (
+                      <Check className="size-icon-sm" strokeWidth={1.5} aria-hidden="true" />
+                    ) : (
+                      <Terminal className="size-icon-sm" strokeWidth={1.5} aria-hidden="true" />
+                    )
+                  }
+                />
+                {copiedKey === "unlock" ? "Copied command" : "Copy command for PowerShell"}
+              </Button>
+            </ConfirmPulse>
           </div>
         </div>
 
@@ -303,7 +326,7 @@ export function PdfUnlockHelper() {
             role="status"
             className="rounded-md border border-positive/30 bg-positive-soft px-3 py-2 text-xs text-foreground"
           >
-            Command copied! Browsers cannot launch PowerShell directly for security — press{" "}
+            Command copied. Browsers cannot launch PowerShell directly for security — press{" "}
             <strong className="font-semibold">Win+R</strong>, type{" "}
             <code className="rounded-sm bg-background px-1 font-mono">powershell</code>, press{" "}
             <strong className="font-semibold">Enter</strong>, then paste (

@@ -77,6 +77,17 @@
   /* Motion */
   --ease-standard: cubic-bezier(0.22, 1, 0.36, 1);
   --duration-action: 140ms;
+  --duration-pulse: 160ms;
   --duration-disclosure: 180ms;
   --duration-reveal: 240ms;
+  --scale-press: 0.98;
+  --scale-confirm: 1.03;
+  --blur-icon-crossfade: 2px;
+  --surface-dim-opacity: 0.45;
+  --dialog-max-width: 560px;
+  --drawer-width: 440px;
+  --mascot-size-sm: 72px;
+  --mascot-size-md: 112px;
+  --scroll-panel-sm: 224px;
+  --scroll-panel-md: 288px;
 }

@@ -31,9 +31,9 @@ function renderInlineMarkdown(text: string): ReactNode[] {
 
     if (part.startsWith("*") && part.endsWith("*") && part.length >= 2) {
       return (
-        <em key={idx} className="italic">
+        <span key={idx} className="font-medium text-foreground">
           {part.slice(1, -1)}
-        </em>
+        </span>
       );
     }
 
@@ -61,7 +61,7 @@ function renderBlock(block: KbBlock, idx: number) {
         );
       }
       return (
-        <h5 key={idx} className="mt-1 text-xs font-semibold uppercase tracking-wide text-secondary-foreground">
+        <h5 key={idx} className="mt-1 text-xs font-medium text-foreground">
           {renderInlineMarkdown(block.text)}
         </h5>
       );
@@ -229,7 +229,7 @@ export function KnowledgeBasePage({
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-4">
                 <div>
                   <StatusBadge tone="info" label={activeArticle.category} />
-                  <h2 className="mt-2 text-lg font-medium text-foreground">{activeArticle.title}</h2>
+                  <h2 className="mt-2 text-base font-medium text-foreground">{activeArticle.title}</h2>
                 </div>
               </div>
 
