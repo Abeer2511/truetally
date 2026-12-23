@@ -701,9 +701,11 @@ describe("AccountsPage create and edit", () => {
     fireEvent.click(screen.getByRole("menuitem", { name: "Roll over" }));
     expect((screen.getByLabelText("Account name") as HTMLInputElement).value).toBe("HDFC FD (renewed)");
     expect((screen.getByLabelText("Opening date") as HTMLInputElement).value).toBe("2027-04-01");
-    expect((screen.getByLabelText(/Opening balance/) as HTMLInputElement).value).toBe("0.00");
+    expect((screen.getByLabelText(/Opening balance/) as HTMLInputElement).value).toBe("0");
+    expect((document.getElementById("acc-opening-balance-paisa") as HTMLInputElement).value).toBe("00");
     expect((screen.getByLabelText(/Annual interest rate/) as HTMLInputElement).value).toBe("7.2500");
-    expect((screen.getByLabelText(/Principal/) as HTMLInputElement).value).toBe("107449.00");
+    expect((screen.getByLabelText(/Principal/) as HTMLInputElement).value).toBe("1,07,449");
+    expect((document.getElementById("acc-principal-paisa") as HTMLInputElement).value).toBe("00");
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
 
     // Card-first add form computes negative openingBalance from You owe and openingDate = firstStatementStartsOn - 1 day.

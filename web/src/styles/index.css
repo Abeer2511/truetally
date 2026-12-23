@@ -242,6 +242,42 @@
   background-size: var(--dot-grid-size) var(--dot-grid-size);
 }
 
+.tt-range-input {
+  -webkit-appearance: none;
+  appearance: none;
+  background: transparent;
+  pointer-events: none;
+}
+
+.tt-range-input::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  pointer-events: auto;
+  height: var(--space-4);
+  width: var(--space-4);
+  border-radius: 9999px;
+  background-color: var(--card);
+  border: 2px solid var(--primary);
+  box-shadow: var(--shadow-glass-sm);
+  cursor: pointer;
+}
+
+.tt-range-input::-moz-range-thumb {
+  pointer-events: auto;
+  height: var(--space-4);
+  width: var(--space-4);
+  border-radius: 9999px;
+  background-color: var(--card);
+  border: 2px solid var(--primary);
+  box-shadow: var(--shadow-glass-sm);
+  cursor: pointer;
+}
+
+.tt-range-input:focus-visible::-webkit-slider-thumb {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .tt-reveal,
   .tt-confirm-pulse {

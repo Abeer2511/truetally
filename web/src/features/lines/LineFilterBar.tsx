@@ -1,12 +1,17 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ChevronDown, Plus, RotateCcw, X } from "lucide-react";
-import type { Account, Category } from "@/api/client";
-import type { PolarityFilter, SearchClauseItem } from "@/app/LedgerFilterContext";
+import type { Account } from "@/api/client";
+import { normalizeQueryMoney, type PolarityFilter, type SearchClauseItem } from "@/app/LedgerFilterContext";
 import { filterAccountOptions } from "@/lib/accountPickers";
+import { formatInr, parsePaise } from "@/lib/money";
 import { cn } from "@/lib/utils";
 import { Button } from "@/ui/button";
+import { InrMoneyInput } from "@/ui/inr-money-input";
 
 export type LabelStateFilter = "any" | "unlabelled" | "ruled" | "manual" | "decide_later";
+
+const SLIDER_MAX_RUPEES = 100000;
+const SLIDER_STEP_RUPEES = 500;
 
 const ENTRY_KIND_FILTER_OPTIONS = [
   { value: "", label: "All types" },
@@ -18,20 +23,6 @@ const ENTRY_KIND_FILTER_OPTIONS = [
   { value: "investment", label: "Investment" },
   { value: "refund", label: "Refund" },
 ] as const;
-
-const BUCKET_FILTER_OPTIONS = [
-  { value: "", label: "All buckets" },
-  { value: "need", label: "Need" },
-  { value: "want", label: "Want" },
-  { value: "none", label: "None" },
-] as const;
-
-const CATEGORY_GROUP_ORDER: ReadonlyArray<{ kind: Category["kind"]; label: string }> = [
-  { kind: "expense", label: "Expenses" },
-  { kind: "income", label: "Income" },
-  { kind: "tax", label: "Taxes" },
-  { kind: "equity", label: "Equity & savings" },
-];
 
 interface LineFilterBarProps {
   accounts: Account[];
@@ -54,15 +45,30 @@ interface LineFilterBarProps {
   labelState?: LabelStateFilter;
   onLabelStateChange?: (value: LabelStateFilter) => void;
   showClassification?: boolean;
-  categories?: Category[];
   entryKind?: string;
   onEntryKindChange?: (value: string) => void;
-  categoryId?: number | "";
-  onCategoryIdChange?: (value: number | "") => void;
-  bucket?: string;
-  onBucketChange?: (value: string) => void;
   layout?: "horizontal" | "sidebar";
   ariaLabel?: string;
+}
+
+function toSliderRupees(rawMoney: string, fallback: number): number {
+  const normalized = normalizeQueryMoney(rawMoney);
+  if (!normalized) {
+    return fallback;
+  }
+  const whole = Number(parsePaise(normalized) / 100n);
+  return Math.max(0, Math.min(SLIDER_MAX_RUPEES, whole));
+}
+
+function formatSliderBadge(minAmount: string, maxAmount: string): string {
+  const minNorm = normalizeQueryMoney(minAmount);
+  const maxNorm = normalizeQueryMoney(maxAmount);
+  if (!minNorm && !maxNorm) {
+    return "Any";
+  }
+  const minText = minNorm ? formatInr(minNorm, { decimals: false }) : "₹0";
+  const maxText = maxNorm ? formatInr(maxNorm, { decimals: false }) : "Any";
+  return `${minText} – ${maxText}`;
 }
 
 function formatBooleanPreview(clauses: SearchClauseItem[]): string | null {
@@ -109,13 +115,8 @@ export function LineFilterBar({
   labelState = "any",
   onLabelStateChange,
   showClassification = false,
-  categories = [],
   entryKind = "",
   onEntryKindChange,
-  categoryId = "",
-  onCategoryIdChange,
-  bucket = "",
-  onBucketChange,
   layout = "horizontal",
   ariaLabel = "Filter statement lines",
 }: LineFilterBarProps) {
@@ -179,13 +180,12 @@ export function LineFilterBar({
     }
   }
 
-  const groupedCategories = useMemo(() => {
-    const active = categories.filter((c) => !c.archived);
-    return CATEGORY_GROUP_ORDER.map((group) => ({
-      ...group,
-      items: active.filter((c) => c.kind === group.kind),
-    })).filter((group) => group.items.length > 0);
-  }, [categories]);
+  const sliderMin = toSliderRupees(minAmount, 0);
+  const rawSliderMax = toSliderRupees(maxAmount, SLIDER_MAX_RUPEES);
+  const sliderMax = Math.max(sliderMin, rawSliderMax);
+  const minPct = (sliderMin / SLIDER_MAX_RUPEES) * 100;
+  const maxPct = (sliderMax / SLIDER_MAX_RUPEES) * 100;
+  const amountRangeSummary = formatSliderBadge(minAmount, maxAmount);
 
   function addSearchClause() {
     onSearchClausesChange([
@@ -366,35 +366,99 @@ export function LineFilterBar({
           />
         </div>
 
-        <div className={cn("grid gap-2", isSidebar ? "grid-cols-2" : "contents")}>
-          <div className="flex min-w-0 flex-col gap-1">
-            <label htmlFor={`${ariaLabel}-min-amount`} className="text-xs font-medium text-secondary-foreground">
-              Min amount
-            </label>
-            <input
-              id={`${ariaLabel}-min-amount`}
-              type="text"
-              inputMode="decimal"
-              placeholder="0.00"
-              value={minAmount}
-              onChange={(event) => onMinAmountChange(event.target.value)}
-              className="h-nav-row w-full rounded-md border border-input bg-input-bg px-3 text-sm text-foreground tabular-nums"
-            />
+        <div
+          className={cn(
+            "flex flex-col gap-2 border-t border-border pt-3",
+            isSidebar ? "" : "sm:col-span-2 lg:col-span-2",
+          )}
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-medium text-secondary-foreground">Amount range</span>
+            <span className="text-xs font-medium text-foreground tabular-nums">
+              {amountRangeSummary}
+            </span>
           </div>
 
-          <div className="flex min-w-0 flex-col gap-1">
-            <label htmlFor={`${ariaLabel}-max-amount`} className="text-xs font-medium text-secondary-foreground">
-              Max amount
-            </label>
-            <input
-              id={`${ariaLabel}-max-amount`}
-              type="text"
-              inputMode="decimal"
-              placeholder="Any"
-              value={maxAmount}
-              onChange={(event) => onMaxAmountChange(event.target.value)}
-              className="h-nav-row w-full rounded-md border border-input bg-input-bg px-3 text-sm text-foreground tabular-nums"
-            />
+          <div className="flex flex-col gap-1">
+            <div className="relative flex h-6 items-center">
+              <div className="h-2 w-full rounded-full border border-border bg-surface-raised" />
+              <div
+                className="absolute h-2 rounded-full bg-primary"
+                style={{
+                  left: `${minPct}%`,
+                  width: `${Math.max(0, maxPct - minPct)}%`,
+                }}
+              />
+              <input
+                type="range"
+                min={0}
+                max={SLIDER_MAX_RUPEES}
+                step={SLIDER_STEP_RUPEES}
+                value={sliderMin}
+                aria-label="Minimum amount slider"
+                onChange={(event) => {
+                  const raw = Number(event.target.value);
+                  const clamped = Math.min(raw, sliderMax);
+                  onMinAmountChange(clamped === 0 ? "" : `${clamped}.00`);
+                }}
+                className="tt-range-input absolute inset-0 z-10 w-full"
+              />
+              <input
+                type="range"
+                min={0}
+                max={SLIDER_MAX_RUPEES}
+                step={SLIDER_STEP_RUPEES}
+                value={sliderMax}
+                aria-label="Maximum amount slider"
+                onChange={(event) => {
+                  const raw = Number(event.target.value);
+                  const clamped = Math.max(raw, sliderMin);
+                  onMaxAmountChange(clamped >= SLIDER_MAX_RUPEES ? "" : `${clamped}.00`);
+                }}
+                className="tt-range-input absolute inset-0 z-20 w-full"
+              />
+            </div>
+            <div className="flex justify-between text-xs text-muted-foreground tabular-nums">
+              <span>₹0</span>
+              <span>₹50k</span>
+              <span>₹1L+</span>
+            </div>
+          </div>
+
+          <div className={cn("grid gap-2", isSidebar ? "grid-cols-1" : "grid-cols-2")}>
+            <div className="flex min-w-0 flex-col gap-1">
+              <label
+                htmlFor={`${ariaLabel}-min-amount`}
+                className="text-xs font-medium text-muted-foreground"
+              >
+                Min amount
+              </label>
+              <InrMoneyInput
+                id={`${ariaLabel}-min-amount`}
+                size="sm"
+                ariaLabel="Min amount"
+                placeholder="0"
+                value={minAmount}
+                onChange={onMinAmountChange}
+              />
+            </div>
+
+            <div className="flex min-w-0 flex-col gap-1">
+              <label
+                htmlFor={`${ariaLabel}-max-amount`}
+                className="text-xs font-medium text-muted-foreground"
+              >
+                Max amount
+              </label>
+              <InrMoneyInput
+                id={`${ariaLabel}-max-amount`}
+                size="sm"
+                ariaLabel="Max amount"
+                placeholder="Any"
+                value={maxAmount}
+                onChange={onMaxAmountChange}
+              />
+            </div>
           </div>
         </div>
       </div>
@@ -402,72 +466,22 @@ export function LineFilterBar({
       {showClassification ? (
         <div className="flex flex-col gap-2 border-t border-border pt-3">
           <span className="text-xs font-medium text-secondary-foreground">Classification</span>
-          <div
-            className={cn(
-              "grid gap-2",
-              isSidebar ? "grid-cols-1 sm:grid-cols-3 xl:grid-cols-1" : "grid-cols-1 sm:grid-cols-3",
-            )}
-          >
-            <div className="flex min-w-0 flex-col gap-1">
-              <label htmlFor={`${ariaLabel}-kind`} className="text-xs font-medium text-muted-foreground">
-                Classification type
-              </label>
-              <select
-                id={`${ariaLabel}-kind`}
-                value={entryKind}
-                onChange={(event) => onEntryKindChange?.(event.target.value)}
-                className="h-nav-row w-full rounded-md border border-input bg-input-bg px-3 text-sm text-foreground"
-              >
-                {ENTRY_KIND_FILTER_OPTIONS.map((opt) => (
-                  <option key={opt.value || "all"} value={opt.value}>
-                    {opt.label}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div className="flex min-w-0 flex-col gap-1">
-              <label htmlFor={`${ariaLabel}-category`} className="text-xs font-medium text-muted-foreground">
-                Category filter
-              </label>
-              <select
-                id={`${ariaLabel}-category`}
-                value={categoryId}
-                onChange={(event) =>
-                  onCategoryIdChange?.(event.target.value ? Number(event.target.value) : "")
-                }
-                className="h-nav-row w-full rounded-md border border-input bg-input-bg px-3 text-sm text-foreground"
-              >
-                <option value="">All categories</option>
-                {groupedCategories.map((group) => (
-                  <optgroup key={group.kind} label={group.label}>
-                    {group.items.map((cat) => (
-                      <option key={cat.id} value={cat.id}>
-                        {cat.name}
-                      </option>
-                    ))}
-                  </optgroup>
-                ))}
-              </select>
-            </div>
-
-            <div className="flex min-w-0 flex-col gap-1">
-              <label htmlFor={`${ariaLabel}-bucket`} className="text-xs font-medium text-muted-foreground">
-                Bucket filter
-              </label>
-              <select
-                id={`${ariaLabel}-bucket`}
-                value={bucket}
-                onChange={(event) => onBucketChange?.(event.target.value)}
-                className="h-nav-row w-full rounded-md border border-input bg-input-bg px-3 text-sm text-foreground"
-              >
-                {BUCKET_FILTER_OPTIONS.map((opt) => (
-                  <option key={opt.value || "all"} value={opt.value}>
-                    {opt.label}
-                  </option>
-                ))}
-              </select>
-            </div>
+          <div className="flex min-w-0 flex-col gap-1">
+            <label htmlFor={`${ariaLabel}-kind`} className="text-xs font-medium text-muted-foreground">
+              Classification type
+            </label>
+            <select
+              id={`${ariaLabel}-kind`}
+              value={entryKind}
+              onChange={(event) => onEntryKindChange?.(event.target.value)}
+              className="h-nav-row w-full rounded-md border border-input bg-input-bg px-3 text-sm text-foreground"
+            >
+              {ENTRY_KIND_FILTER_OPTIONS.map((opt) => (
+                <option key={opt.value || "all"} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
           </div>
         </div>
       ) : null}

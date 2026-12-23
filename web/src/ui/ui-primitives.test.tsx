@@ -16,6 +16,7 @@ import {
 import { Dialog, Drawer } from "./dialog";
 import { DisclosurePanel } from "./disclosure-panel";
 import { IconCrossfade } from "./icon-crossfade";
+import { InrMoneyInput } from "./inr-money-input";
 import { MaskReveal } from "./mask-reveal";
 import { EmptyState, ErrorState, LoadingState, PartialState } from "./state-panels";
 import { WidgetCard } from "./widget-card";
@@ -252,5 +253,56 @@ describe("DataTable", () => {
     expect(screen.getByText("Coffee").closest("tr")).toHaveClass("tt-focus-dim");
     expect(screen.getByText("₹25,000.00")).toHaveClass("text-right", "tabular-nums");
     expect(screen.getByText("No more rows")).toBeInTheDocument();
+  });
+});
+
+describe("InrMoneyInput", () => {
+  it("splits Rupee and Paisa parts, formats Indian commas, supports dot jump, paste, and negative toggle", () => {
+    const onChange = vi.fn();
+
+    function Harness() {
+      const [val, setVal] = useState("");
+      return (
+        <div>
+          <label htmlFor="amt">Opening balance</label>
+          <InrMoneyInput
+            id="amt"
+            allowNegative
+            value={val}
+            onChange={(next) => {
+              setVal(next);
+              onChange(next);
+            }}
+          />
+        </div>
+      );
+    }
+
+    render(<Harness />);
+
+    const rupeeInput = screen.getByLabelText("Opening balance") as HTMLInputElement;
+    const paisaInput = screen.getByLabelText("Paisa") as HTMLInputElement;
+
+    // Live Indian comma formatting on Rupee part while emitting canonical string.
+    fireEvent.change(rupeeInput, { target: { value: "123456" } });
+    expect(rupeeInput.value).toBe("1,23,456");
+    expect(paisaInput.value).toBe("");
+    expect(onChange).toHaveBeenLastCalledWith("123456.00");
+
+    // Independent Paisa box update + blur padding for single digit.
+    fireEvent.change(paisaInput, { target: { value: "5" } });
+    expect(onChange).toHaveBeenLastCalledWith("123456.50");
+    fireEvent.blur(paisaInput);
+    expect(paisaInput.value).toBe("50");
+
+    // Pasting formatted INR splits both Rupee and Paisa cleanly.
+    fireEvent.change(rupeeInput, { target: { value: "₹ 9,87,654.32" } });
+    expect(rupeeInput.value).toBe("9,87,654");
+    expect(paisaInput.value).toBe("32");
+    expect(onChange).toHaveBeenLastCalledWith("987654.32");
+
+    // Negative sign toggle emits signed canonical string without commas.
+    fireEvent.click(screen.getByRole("button", { name: /Toggle negative sign/i }));
+    expect(onChange).toHaveBeenLastCalledWith("-987654.32");
   });
 });

@@ -192,6 +192,19 @@ describe("TransfersPanel", () => {
     expect(await screen.findByText("Rahul (Loans)")).toBeInTheDocument();
     expect(await screen.findByText(/NEFT SELF MOVE/)).toBeInTheDocument();
 
+    // Unsettled loan advances can be collapsed and expanded cleanly.
+    const advancesToggle = screen.getByRole("button", { name: /Unsettled loan advances \(1\)/i });
+    expect(advancesToggle).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByText(/DINNER SPLIT/)).toBeInTheDocument();
+    fireEvent.click(advancesToggle);
+    expect(advancesToggle).toHaveAttribute("aria-expanded", "false");
+    await waitFor(() => {
+      expect(screen.queryByText(/DINNER SPLIT/)).not.toBeInTheDocument();
+    });
+    fireEvent.click(advancesToggle);
+    expect(advancesToggle).toHaveAttribute("aria-expanded", "true");
+    expect(await screen.findByText(/DINNER SPLIT/)).toBeInTheDocument();
+
     fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
     expect(await screen.findByText(/Transfer confirmed/)).toBeInTheDocument();
 

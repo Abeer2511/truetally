@@ -33,7 +33,7 @@ function parseMoneyParts(value: string): ParsedMoneyParts {
   };
 }
 
-function groupIndianDigits(intPart: string): string {
+export function groupIndianDigits(intPart: string): string {
   if (intPart.length <= 3) {
     return intPart;
   }
@@ -44,8 +44,18 @@ function groupIndianDigits(intPart: string): string {
   return `${groupedLeading},${lastThree}`;
 }
 
-function groupInternationalDigits(intPart: string): string {
+export function groupInternationalDigits(intPart: string): string {
   return intPart.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+}
+
+export function formatGroupedIntegerDigits(rawDigits: string, currency = "INR"): string {
+  if (!rawDigits) {
+    return "";
+  }
+  const normalized = rawDigits.replace(/^0+(?=\d)/, "");
+  return currency === "INR"
+    ? groupIndianDigits(normalized)
+    : groupInternationalDigits(normalized);
 }
 
 export function isValidMoneyString(value: string): boolean {

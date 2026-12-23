@@ -20,6 +20,7 @@ import { toDisplayErrorMessage } from "@/lib/errors";
 import { formatInr, isNegativeMoney, isValidMoneyString, sumMoneyStrings } from "@/lib/money";
 import { cn } from "@/lib/utils";
 import { Button } from "@/ui/button";
+import { InrMoneyInput } from "@/ui/inr-money-input";
 import { StatusBadge } from "@/ui/status-badge";
 
 type HoldingTab = "mf" | "stock_in" | "bond" | "stock_us" | "other";
@@ -513,16 +514,21 @@ export function InvestmentsPage() {
                               className="h-nav-row rounded-md border border-input bg-background px-3 text-xs font-normal text-foreground"
                             />
                           </label>
-                          <label className="flex flex-col gap-1 text-xs font-medium text-foreground">
-                            SIP amount (₹)
-                            <input
-                              type="text"
+                          <div className="flex flex-col gap-1">
+                            <label
+                              htmlFor="sip-amount-input"
+                              className="text-xs font-medium text-foreground"
+                            >
+                              SIP amount (₹)
+                            </label>
+                            <InrMoneyInput
+                              id="sip-amount-input"
+                              size="sm"
+                              placeholder="5,000"
                               value={sipAmount}
-                              onChange={(e) => setSipAmount(e.target.value)}
-                              placeholder="e.g. 5000.00"
-                              className="h-nav-row rounded-md border border-input bg-background px-3 text-xs font-normal tabular-nums text-foreground"
+                              onChange={setSipAmount}
                             />
-                          </label>
+                          </div>
                           <label className="flex flex-col gap-1 text-xs font-medium text-foreground">
                             Frequency
                             <select

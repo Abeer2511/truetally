@@ -1582,27 +1582,36 @@ describe("LinesPage", () => {
     expect(screen.getByText("Page 2 of 2")).toBeInTheDocument();
     expect(seenUrls[seenUrls.length - 1]).toContain("page=2");
 
-    // Selecting Spend automatically switches Label state from unlabelled -> any, resets page=1, and passes classification filters.
+    // Verify category and bucket filters are removed while Classification type remains.
+    expect(screen.queryByLabelText("Category filter")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Bucket filter")).not.toBeInTheDocument();
+
+    // Dragging Min/Max sliders updates Indian-formatted amount range and synchronized inputs.
+    fireEvent.change(screen.getByLabelText("Minimum amount slider"), { target: { value: "5000" } });
+    fireEvent.change(screen.getByLabelText("Maximum amount slider"), { target: { value: "25000" } });
+    expect((screen.getByLabelText("Min amount") as HTMLInputElement).value).toBe("5,000");
+    expect((screen.getByLabelText("Max amount") as HTMLInputElement).value).toBe("25,000");
+    expect(screen.getByText("₹5,000 – ₹25,000")).toBeInTheDocument();
+
+    // Selecting Spend automatically switches Label state from unlabelled -> any, resets page=1, and passes entryKind filter.
     fireEvent.change(screen.getByLabelText("Classification type"), { target: { value: "spend" } });
-    fireEvent.change(screen.getByLabelText("Category filter"), { target: { value: "22" } });
-    fireEvent.change(screen.getByLabelText("Bucket filter"), { target: { value: "want" } });
 
     expect(await screen.findByText("CAFE ITEM 99")).toBeInTheDocument();
     expect((screen.getByLabelText("Label state") as HTMLSelectElement).value).toBe("any");
     const lastUrl = seenUrls[seenUrls.length - 1];
     expect(lastUrl).toContain("entryKind=spend");
-    expect(lastUrl).toContain("categoryId=22");
-    expect(lastUrl).toContain("bucket=want");
+    expect(lastUrl).toContain("minAmount=5000.00");
+    expect(lastUrl).toContain("maxAmount=25000.00");
     expect(lastUrl).toContain("labelState=any");
     expect(lastUrl).toContain("page=1");
 
-    // Reset clears classification filters and restores initial unlabelled state.
+    // Reset clears filters, sliders, and restores initial unlabelled state.
     fireEvent.click(screen.getByRole("button", { name: "Reset" }));
     await waitFor(() => {
       expect((screen.getByLabelText("Label state") as HTMLSelectElement).value).toBe("unlabelled");
       expect((screen.getByLabelText("Classification type") as HTMLSelectElement).value).toBe("");
-      expect((screen.getByLabelText("Category filter") as HTMLSelectElement).value).toBe("");
-      expect((screen.getByLabelText("Bucket filter") as HTMLSelectElement).value).toBe("");
+      expect((screen.getByLabelText("Min amount") as HTMLInputElement).value).toBe("");
+      expect((screen.getByLabelText("Max amount") as HTMLInputElement).value).toBe("");
     });
   });
 });

@@ -37,6 +37,7 @@ import { toDisplayErrorMessage } from "@/lib/errors";
 import { formatInr, parsePaise } from "@/lib/money";
 import { cn } from "@/lib/utils";
 import { Button } from "@/ui/button";
+import { InrMoneyInput } from "@/ui/inr-money-input";
 import { MascotIllustration } from "@/ui/mascot";
 import { SortableHeader, type SortDirection } from "@/ui/sortable-header";
 import { StatusBadge } from "@/ui/status-badge";
@@ -993,21 +994,18 @@ export function ReviewPage({ initialTab = "unknown" }: { initialTab?: ReviewTab 
               <label htmlFor="rule-amount" className="block text-xs font-medium text-secondary-foreground">
                 Exact amount (optional)
               </label>
-              <input
+              <InrMoneyInput
                 id="rule-amount"
-                type="text"
-                inputMode="decimal"
-                placeholder="Any amount"
+                placeholder="Any"
                 value={ruleAmount}
-                onChange={(e) => {
-                  const next = e.target.value;
+                onChange={(next) => {
                   setRuleAmount(next);
                   // Without an amount lock, force percentage mode when split lines are enabled.
                   if (!next.trim() && ruleSplitMode === "fixed") {
                     setRuleSplitMode("percent");
                   }
                 }}
-                className="mt-1 h-nav-row w-full rounded-md border border-border bg-card px-3 text-sm text-foreground tabular-nums"
+                className="mt-1"
               />
             </div>
             <div>
@@ -1222,38 +1220,40 @@ export function ReviewPage({ initialTab = "unknown" }: { initialTab?: ReviewTab 
                       </select>
                     )}
 
-                    <div className="flex h-nav-row items-center rounded-md border border-border bg-background px-2">
-                      {ruleSplitMode === "fixed" ? (
-                        <span className="mr-1 text-xs text-muted-foreground">₹</span>
-                      ) : null}
-                      <input
-                        type="text"
-                        inputMode="decimal"
-                        aria-label={
-                          ruleSplitMode === "fixed"
-                            ? `Rule split ${idx + 1} amount`
-                            : `Rule split ${idx + 1} percent`
-                        }
-                        placeholder={ruleSplitMode === "fixed" ? "0.00" : "25.00"}
-                        value={ruleSplitMode === "fixed" ? row.amount : row.percent}
-                        onChange={(e) => {
-                          const val = e.target.value;
+                    {ruleSplitMode === "fixed" ? (
+                      <InrMoneyInput
+                        size="sm"
+                        ariaLabel={`Rule split ${idx + 1} amount`}
+                        value={row.amount}
+                        onChange={(val) => {
                           setRuleSplitRows((prev) =>
                             prev.map((r) =>
-                              r.key === row.key
-                                ? ruleSplitMode === "fixed"
-                                  ? { ...r, amount: val }
-                                  : { ...r, percent: val }
-                                : r,
+                              r.key === row.key ? { ...r, amount: val } : r,
                             ),
                           );
                         }}
-                        className="w-full bg-transparent text-xs tabular-nums text-foreground outline-none"
                       />
-                      {ruleSplitMode === "percent" ? (
+                    ) : (
+                      <div className="flex h-nav-row items-center rounded-md border border-border bg-input-bg px-2">
+                        <input
+                          type="text"
+                          inputMode="decimal"
+                          aria-label={`Rule split ${idx + 1} percent`}
+                          placeholder="25.00"
+                          value={row.percent}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setRuleSplitRows((prev) =>
+                              prev.map((r) =>
+                                r.key === row.key ? { ...r, percent: val } : r,
+                              ),
+                            );
+                          }}
+                          className="w-full bg-transparent text-xs tabular-nums text-foreground outline-none"
+                        />
                         <span className="ml-1 text-xs text-muted-foreground">%</span>
-                      ) : null}
-                    </div>
+                      </div>
+                    )}
 
                     <div className="flex items-center justify-end gap-1">
                       {row.targetType === "category" ? (

@@ -12,6 +12,7 @@ import { formatDateOnly } from "@/lib/dates";
 import { toDisplayErrorMessage } from "@/lib/errors";
 import { formatInr, formatPaise, parsePaise, sumMoneyStrings } from "@/lib/money";
 import { Button } from "@/ui/button";
+import { InrMoneyInput } from "@/ui/inr-money-input";
 
 const LINK_KIND_OPTIONS: Array<{ value: TransferKind; label: string }> = [
   { value: "own_account", label: "Own account" },
@@ -358,19 +359,18 @@ export function TransferPairingTray({
                   >
                     Matched amount
                   </label>
-                  <input
+                  <InrMoneyInput
                     id={`tray-matched-${idx}`}
-                    type="text"
-                    inputMode="decimal"
-                    placeholder="Full match"
+                    size="sm"
+                    placeholder="Full"
                     value={pair.value}
-                    onChange={(e) =>
+                    onChange={(next) =>
                       setMatchedOverrides((prev) => ({
                         ...prev,
-                        [pair.pairKey]: e.target.value,
+                        [pair.pairKey]: next,
                       }))
                     }
-                    className="h-8 w-28 rounded-md border border-input bg-background px-2 text-xs text-foreground tabular-nums"
+                    className="w-44"
                   />
                 </div>
               </div>

@@ -28,6 +28,7 @@ import {
 } from "@/lib/money";
 import { cn } from "@/lib/utils";
 import { Button } from "@/ui/button";
+import { InrMoneyInput } from "@/ui/inr-money-input";
 import { StatusBadge } from "@/ui/status-badge";
 import { PortfolioSections } from "./PortfolioSections";
 
@@ -814,13 +815,10 @@ export function AccountsPage() {
                     <label htmlFor="acc-card-owed" className="text-xs font-medium text-secondary-foreground">
                       {newCardOverpaid ? "Credit balance (₹)" : "You owe (₹)"}
                     </label>
-                    <input
+                    <InrMoneyInput
                       id="acc-card-owed"
-                      type="text"
-                      inputMode="decimal"
                       value={newCardOwed}
-                      onChange={(event) => setNewCardOwed(event.target.value)}
-                      className="h-nav-row rounded-md border border-input bg-card px-3 text-sm text-foreground tabular-nums"
+                      onChange={setNewCardOwed}
                     />
                     <label className="mt-1 inline-flex cursor-pointer items-center gap-1.5 text-xs text-secondary-foreground">
                       <input
@@ -915,15 +913,14 @@ export function AccountsPage() {
 
                   <div className="flex flex-col gap-1">
                     <label htmlFor="acc-opening-balance" className="text-xs font-medium text-secondary-foreground">
-                      Opening balance ({newKind === "loan" ? "negative if owed" : "INR"})
+                      Opening balance ({newKind === "loan" ? "negative if owed" : newKind === "us_broker" ? "USD" : "INR"})
                     </label>
-                    <input
+                    <InrMoneyInput
                       id="acc-opening-balance"
-                      type="text"
-                      inputMode="decimal"
+                      allowNegative
+                      currency={newKind === "us_broker" ? "USD" : "INR"}
                       value={newOpeningBalance}
-                      onChange={(event) => setNewOpeningBalance(event.target.value)}
-                      className="h-nav-row rounded-md border border-input bg-card px-3 text-sm text-foreground tabular-nums"
+                      onChange={setNewOpeningBalance}
                     />
                   </div>
                 </>
@@ -976,28 +973,22 @@ export function AccountsPage() {
                   <label htmlFor="acc-principal" className="text-xs font-medium text-secondary-foreground">
                     {newKind === "rd" ? "Monthly instalment (₹, optional)" : "Principal (₹, optional)"}
                   </label>
-                  <input
+                  <InrMoneyInput
                     id="acc-principal"
-                    type="text"
-                    inputMode="decimal"
-                    placeholder="e.g. 50000.00"
+                    placeholder="50,000"
                     value={newPrincipalOrInstalment}
-                    onChange={(event) => setNewPrincipalOrInstalment(event.target.value)}
-                    className="h-nav-row rounded-md border border-input bg-card px-3 text-sm text-foreground tabular-nums"
+                    onChange={setNewPrincipalOrInstalment}
                   />
                 </div>
                 <div className="flex flex-col gap-1">
                   <label htmlFor="acc-maturity-amount" className="text-xs font-medium text-secondary-foreground">
                     Expected maturity amount (₹, optional)
                   </label>
-                  <input
+                  <InrMoneyInput
                     id="acc-maturity-amount"
-                    type="text"
-                    inputMode="decimal"
-                    placeholder="e.g. 53645.00"
+                    placeholder="53,645"
                     value={newMaturityAmount}
-                    onChange={(event) => setNewMaturityAmount(event.target.value)}
-                    className="h-nav-row rounded-md border border-input bg-card px-3 text-sm text-foreground tabular-nums"
+                    onChange={setNewMaturityAmount}
                   />
                 </div>
               </div>
@@ -1167,13 +1158,10 @@ export function AccountsPage() {
                     <label htmlFor="edit-acc-card-owed" className="text-xs font-medium text-secondary-foreground">
                       {editCardOverpaid ? "Opening credit balance (₹)" : "Amount owed before first statement (₹)"}
                     </label>
-                    <input
+                    <InrMoneyInput
                       id="edit-acc-card-owed"
-                      type="text"
-                      inputMode="decimal"
                       value={editCardOwed}
-                      onChange={(event) => setEditCardOwed(event.target.value)}
-                      className="h-nav-row rounded-md border border-input bg-card px-3 text-sm text-foreground tabular-nums"
+                      onChange={setEditCardOwed}
                     />
                     <label className="mt-1 inline-flex cursor-pointer items-center gap-1.5 text-xs text-secondary-foreground">
                       <input
@@ -1225,13 +1213,12 @@ export function AccountsPage() {
                     <label htmlFor="edit-acc-opening" className="text-xs font-medium text-secondary-foreground">
                       Opening balance
                     </label>
-                    <input
+                    <InrMoneyInput
                       id="edit-acc-opening"
-                      type="text"
-                      inputMode="decimal"
+                      allowNegative
+                      currency={editCurrency}
                       value={editOpeningBalance}
-                      onChange={(event) => setEditOpeningBalance(event.target.value)}
-                      className="h-nav-row rounded-md border border-input bg-card px-3 text-sm text-foreground tabular-nums"
+                      onChange={setEditOpeningBalance}
                     />
                   </div>
 
@@ -1311,26 +1298,20 @@ export function AccountsPage() {
                   <label htmlFor="edit-acc-principal" className="text-xs font-medium text-secondary-foreground">
                     {editKind === "rd" ? "Monthly instalment (₹, optional)" : "Principal (₹, optional)"}
                   </label>
-                  <input
+                  <InrMoneyInput
                     id="edit-acc-principal"
-                    type="text"
-                    inputMode="decimal"
                     value={editPrincipalOrInstalment}
-                    onChange={(event) => setEditPrincipalOrInstalment(event.target.value)}
-                    className="h-nav-row rounded-md border border-input bg-card px-3 text-sm text-foreground tabular-nums"
+                    onChange={setEditPrincipalOrInstalment}
                   />
                 </div>
                 <div className="flex flex-col gap-1">
                   <label htmlFor="edit-acc-maturity-amount" className="text-xs font-medium text-secondary-foreground">
                     Expected maturity amount (₹, optional)
                   </label>
-                  <input
+                  <InrMoneyInput
                     id="edit-acc-maturity-amount"
-                    type="text"
-                    inputMode="decimal"
                     value={editMaturityAmount}
-                    onChange={(event) => setEditMaturityAmount(event.target.value)}
-                    className="h-nav-row rounded-md border border-input bg-card px-3 text-sm text-foreground tabular-nums"
+                    onChange={setEditMaturityAmount}
                   />
                 </div>
               </div>

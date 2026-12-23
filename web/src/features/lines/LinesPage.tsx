@@ -51,6 +51,7 @@ import {
 } from "@/lib/money";
 import { cn } from "@/lib/utils";
 import { Button } from "@/ui/button";
+import { InrMoneyInput } from "@/ui/inr-money-input";
 import { SortableHeader, type SortDirection } from "@/ui/sortable-header";
 import { StatusBadge } from "@/ui/status-badge";
 
@@ -271,8 +272,6 @@ export function LinesPage({
 
   const [labelStateFilter, setLabelStateFilter] = useState<LabelStateFilter>(initialLabelState);
   const [filterEntryKind, setFilterEntryKind] = useState<string>("");
-  const [filterCategoryId, setFilterCategoryId] = useState<number | "">("");
-  const [filterBucket, setFilterBucket] = useState<string>("");
   const [sortBy, setSortBy] = useState<LineSortField>("date");
   const [sortDir, setSortDir] = useState<SortDirection>("desc");
   const [page, setPage] = useState<number>(1);
@@ -344,8 +343,6 @@ export function LinesPage({
       direction: filters.direction !== "any" ? filters.direction : undefined,
       labelState: labelStateFilter,
       entryKind: (filterEntryKind || undefined) as LinesQuery["entryKind"],
-      categoryId: typeof filterCategoryId === "number" ? filterCategoryId : undefined,
-      bucket: (filterBucket || undefined) as LinesQuery["bucket"],
       searchClauses: serializedSearchClauses,
       sortBy: sortBy !== "date" || sortDir !== "desc" ? sortBy : undefined,
       sortDir: sortBy !== "date" || sortDir !== "desc" ? sortDir : undefined,
@@ -361,8 +358,6 @@ export function LinesPage({
       filters.direction,
       labelStateFilter,
       filterEntryKind,
-      filterCategoryId,
-      filterBucket,
       serializedSearchClauses,
       sortBy,
       sortDir,
@@ -781,8 +776,6 @@ export function LinesPage({
     resetSharedFilters();
     setLabelStateFilter(initialLabelState);
     setFilterEntryKind("");
-    setFilterCategoryId("");
-    setFilterBucket("");
     clearPagingAndSelection();
   }
 
@@ -1323,18 +1316,15 @@ export function LinesPage({
                   </select>
                 )}
 
-                <input
-                  aria-label={`Split ${idx + 1} amount`}
-                  type="text"
-                  inputMode="decimal"
+                <InrMoneyInput
+                  size="sm"
+                  ariaLabel={`Split ${idx + 1} amount`}
                   value={row.amount}
-                  onChange={(event) => {
-                    const amount = event.target.value;
+                  onChange={(amount) => {
                     setSplitRows((prev) =>
                       prev.map((r) => (r.key === row.key ? { ...r, amount } : r)),
                     );
                   }}
-                  className="h-8 rounded-md border border-input bg-card px-2 text-xs text-foreground tabular-nums"
                 />
 
                 <div className="flex items-center justify-between gap-1">
@@ -1523,27 +1513,10 @@ export function LinesPage({
               clearPagingAndSelection();
             }}
             showClassification
-            categories={categories}
             entryKind={filterEntryKind}
             onEntryKindChange={(value) => {
               setFilterEntryKind(value);
               if (value !== "" && value !== "unclassified" && labelStateFilter === "unlabelled") {
-                setLabelStateFilter("any");
-              }
-              clearPagingAndSelection();
-            }}
-            categoryId={filterCategoryId}
-            onCategoryIdChange={(value) => {
-              setFilterCategoryId(value);
-              if (value !== "" && labelStateFilter === "unlabelled") {
-                setLabelStateFilter("any");
-              }
-              clearPagingAndSelection();
-            }}
-            bucket={filterBucket}
-            onBucketChange={(value) => {
-              setFilterBucket(value);
-              if (value !== "" && labelStateFilter === "unlabelled") {
                 setLabelStateFilter("any");
               }
               clearPagingAndSelection();

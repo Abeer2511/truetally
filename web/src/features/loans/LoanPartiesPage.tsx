@@ -40,6 +40,7 @@ import {
 } from "@/lib/money";
 import { cn } from "@/lib/utils";
 import { Button } from "@/ui/button";
+import { InrMoneyInput } from "@/ui/inr-money-input";
 import { StatusBadge } from "@/ui/status-badge";
 
 const NEW_GROUP_SENTINEL = "__new_group__";
@@ -922,13 +923,11 @@ export function LoanPartiesPage() {
                 <label htmlFor="person-opening-balance" className="text-xs font-medium text-secondary-foreground">
                   Already owed to you (₹)
                 </label>
-                <input
+                <InrMoneyInput
                   id="person-opening-balance"
-                  type="text"
-                  inputMode="decimal"
+                  allowNegative
                   value={personOpeningBalance}
-                  onChange={(event) => setPersonOpeningBalance(event.target.value)}
-                  className="h-nav-row rounded-md border border-input bg-card px-3 text-sm text-foreground tabular-nums"
+                  onChange={setPersonOpeningBalance}
                 />
               </div>
             </div>
@@ -1022,13 +1021,11 @@ export function LoanPartiesPage() {
                 <label htmlFor="edit-person-opening-balance" className="text-xs font-medium text-secondary-foreground">
                   Opening balance (₹)
                 </label>
-                <input
+                <InrMoneyInput
                   id="edit-person-opening-balance"
-                  type="text"
-                  inputMode="decimal"
+                  allowNegative
                   value={editOpeningBalance}
-                  onChange={(event) => setEditOpeningBalance(event.target.value)}
-                  className="h-nav-row rounded-md border border-input bg-card px-3 text-sm text-foreground tabular-nums"
+                  onChange={setEditOpeningBalance}
                 />
               </div>
             </div>
@@ -1511,14 +1508,11 @@ export function LoanPartiesPage() {
                 <label htmlFor="quick-amount" className="text-xs font-medium text-secondary-foreground">
                   Amount (₹)
                 </label>
-                <input
+                <InrMoneyInput
                   id="quick-amount"
-                  type="text"
-                  inputMode="decimal"
-                  placeholder="0.00"
+                  size="sm"
                   value={quickAmount}
-                  onChange={(event) => setQuickAmount(event.target.value)}
-                  className="h-nav-row rounded-md border border-input bg-card px-2 text-xs text-foreground tabular-nums"
+                  onChange={setQuickAmount}
                 />
               </div>
 

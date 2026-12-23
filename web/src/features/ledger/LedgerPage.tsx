@@ -25,6 +25,7 @@ import {
   sumMoneyStrings,
 } from "@/lib/money";
 import { Button } from "@/ui/button";
+import { InrMoneyInput } from "@/ui/inr-money-input";
 import { StatusBadge } from "@/ui/status-badge";
 
 type ManualKind = ManualEntryInput["kind"];
@@ -545,17 +546,17 @@ export function LedgerPage() {
                   <label className="block text-xs font-medium text-secondary-foreground">
                     Signed amount
                   </label>
-                  <input
-                    type="text"
-                    aria-label={`Posting ${idx + 1} amount`}
+                  <InrMoneyInput
+                    size="sm"
+                    allowNegative
+                    ariaLabel={`Posting ${idx + 1} amount`}
                     value={row.amount}
-                    onChange={(e) =>
+                    onChange={(next) =>
                       setPostingRows((prev) =>
-                        prev.map((r) => (r.key === row.key ? { ...r, amount: e.target.value } : r)),
+                        prev.map((r) => (r.key === row.key ? { ...r, amount: next } : r)),
                       )
                     }
-                    placeholder="-100.00 or 100.00"
-                    className="mt-1 w-full rounded-md border border-border bg-card px-2 py-1.5 text-sm text-foreground tabular-nums"
+                    className="mt-1"
                   />
                 </div>
 

@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { Link } from "react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertCircle, CheckCircle2, Link2, X } from "lucide-react";
+import { AlertCircle, CheckCircle2, ChevronDown, ChevronRight, Link2, X } from "lucide-react";
 import {
   confirmTransfer,
   createTransferLink,
@@ -26,6 +26,8 @@ import {
   sumMoneyStrings,
 } from "@/lib/money";
 import { Button } from "@/ui/button";
+import { DisclosurePanel } from "@/ui/disclosure-panel";
+import { InrMoneyInput } from "@/ui/inr-money-input";
 import { StatusBadge, type StatusTone } from "@/ui/status-badge";
 
 const TRANSFER_STATE_FILTERS: Array<{ value: "" | TransferState; label: string }> = [
@@ -80,6 +82,7 @@ export function TransfersPanel({ embedded = false }: { embedded?: boolean }) {
   const queryClient = useQueryClient();
 
   const [stateFilter, setStateFilter] = useState<"" | TransferState>("");
+  const [showOpenAdvances, setShowOpenAdvances] = useState(true);
   const [showManualPair, setShowManualPair] = useState(false);
   const [pairKind, setPairKind] = useState<TransferKind>("own_account");
   const [fromRef, setFromRef] = useState("");
@@ -489,41 +492,59 @@ export function TransfersPanel({ embedded = false }: { embedded?: boolean }) {
 
         {openLoanAdvances.length > 0 ? (
           <div className="mt-4 border-t border-border pt-4">
-            <h3 className="text-xs font-medium text-secondary-foreground">
-              Unsettled loan advances ({openLoanAdvances.length})
-            </h3>
-            <div className="mt-2 flex flex-col gap-2">
-              {openLoanAdvances.map(({ line, lentAmount, remaining }) => (
-                <div
-                  key={lineKeyId(line.accountId, line.lineKey)}
-                  className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border px-3 py-2 text-xs"
-                >
-                  <div>
-                    <span className="font-medium text-foreground">
-                      {accountMap.get(line.accountId)?.name ?? `Account #${line.accountId}`}
-                    </span>
-                    {" · "}
-                    <span className="text-muted-foreground">{formatDateOnly(line.postingDate)}</span>
-                    {" · "}
-                    <span className="text-secondary-foreground">{line.description}</span>
+            <button
+              type="button"
+              aria-expanded={showOpenAdvances}
+              onClick={() => setShowOpenAdvances((prev) => !prev)}
+              className="flex w-full items-center justify-between gap-2 rounded-sm text-left text-xs font-medium text-secondary-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/30"
+            >
+              <span className="inline-flex items-center gap-2">
+                {showOpenAdvances ? (
+                  <ChevronDown className="size-icon-sm text-muted-foreground" aria-hidden="true" />
+                ) : (
+                  <ChevronRight className="size-icon-sm text-muted-foreground" aria-hidden="true" />
+                )}
+                <span>Unsettled loan advances ({openLoanAdvances.length})</span>
+              </span>
+              <span className="text-muted-foreground">
+                {showOpenAdvances ? "Collapse" : "Expand"}
+              </span>
+            </button>
+
+            <DisclosurePanel open={showOpenAdvances}>
+              <div className="mt-2 flex flex-col gap-2">
+                {openLoanAdvances.map(({ line, lentAmount, remaining }) => (
+                  <div
+                    key={lineKeyId(line.accountId, line.lineKey)}
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border px-3 py-2 text-xs"
+                  >
+                    <div>
+                      <span className="font-medium text-foreground">
+                        {accountMap.get(line.accountId)?.name ?? `Account #${line.accountId}`}
+                      </span>
+                      {" · "}
+                      <span className="text-muted-foreground">{formatDateOnly(line.postingDate)}</span>
+                      {" · "}
+                      <span className="text-secondary-foreground">{line.description}</span>
+                    </div>
+                    <div className="flex items-center gap-3">
+                      <span className="tabular-nums text-foreground">
+                        Remaining {formatInr(remaining)} of {formatInr(lentAmount)}
+                      </span>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={() => openLoanSettlement(line, remaining)}
+                      >
+                        <Link2 className="size-icon-sm" aria-hidden="true" />
+                        Settle
+                      </Button>
+                    </div>
                   </div>
-                  <div className="flex items-center gap-3">
-                    <span className="tabular-nums text-foreground">
-                      Remaining {formatInr(remaining)} of {formatInr(lentAmount)}
-                    </span>
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      onClick={() => openLoanSettlement(line, remaining)}
-                    >
-                      <Link2 className="size-icon-sm" aria-hidden="true" />
-                      Settle
-                    </Button>
-                  </div>
-                </div>
-              ))}
-            </div>
+                ))}
+              </div>
+            </DisclosurePanel>
           </div>
         ) : null}
       </section>
@@ -592,13 +613,12 @@ export function TransfersPanel({ embedded = false }: { embedded?: boolean }) {
               <label htmlFor="pair-matched-amount" className="block text-xs font-medium text-secondary-foreground">
                 Matched amount (optional partial settlement)
               </label>
-              <input
+              <InrMoneyInput
                 id="pair-matched-amount"
-                type="text"
+                placeholder="Full match"
                 value={matchedAmountInput}
-                onChange={(e) => setMatchedAmountInput(e.target.value)}
-                placeholder="Leave blank for full line match"
-                className="mt-1 w-full rounded-md border border-border bg-card px-3 py-2 text-sm text-foreground tabular-nums"
+                onChange={setMatchedAmountInput}
+                className="mt-1"
               />
             </div>
 

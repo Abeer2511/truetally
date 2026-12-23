@@ -80,7 +80,7 @@ export function createInitialLedgerEntryFilters(): LedgerEntryFilterState {
 }
 
 export function normalizeQueryMoney(raw: string): string | undefined {
-  const trimmed = raw.trim();
+  const trimmed = raw.trim().replace(/[₹$,\s]/g, "");
   if (!trimmed) {
     return undefined;
   }

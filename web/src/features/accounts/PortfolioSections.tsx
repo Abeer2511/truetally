@@ -18,9 +18,10 @@ import { formatDateOnly } from "@/lib/dates";
 import { toDisplayErrorMessage } from "@/lib/errors";
 import { formatMoney, isNegativeMoney, isValidMoneyString } from "@/lib/money";
 import { Button } from "@/ui/button";
+import { InrMoneyInput } from "@/ui/inr-money-input";
 
 function normalizeMoney(raw: string): string | null {
-  const trimmed = raw.trim();
+  const trimmed = raw.trim().replace(/[₹,\s]/g, "");
   if (!trimmed) {
     return null;
   }
@@ -189,11 +190,11 @@ export function PortfolioSections({ accounts }: { accounts: Account[] }) {
             </div>
             <div className="flex flex-col gap-1">
               <label htmlFor="pol-sum" className="text-xs font-medium text-secondary-foreground">Sum assured</label>
-              <input id="pol-sum" type="text" value={polSumAssured} onChange={(e) => setPolSumAssured(e.target.value)} className="h-nav-row rounded-md border border-input bg-card px-2 text-sm text-foreground tabular-nums" />
+              <InrMoneyInput id="pol-sum" value={polSumAssured} onChange={setPolSumAssured} />
             </div>
             <div className="flex flex-col gap-1">
               <label htmlFor="pol-prem" className="text-xs font-medium text-secondary-foreground">Premium</label>
-              <input id="pol-prem" type="text" value={polPremium} onChange={(e) => setPolPremium(e.target.value)} className="h-nav-row rounded-md border border-input bg-card px-2 text-sm text-foreground tabular-nums" />
+              <InrMoneyInput id="pol-prem" value={polPremium} onChange={setPolPremium} />
             </div>
             <div className="flex flex-col gap-1">
               <label htmlFor="pol-freq" className="text-xs font-medium text-secondary-foreground">Frequency</label>
@@ -302,7 +303,7 @@ export function PortfolioSections({ accounts }: { accounts: Account[] }) {
             </div>
             <div className="flex flex-col gap-1">
               <label htmlFor="loan-principal" className="text-xs font-medium text-secondary-foreground">Principal</label>
-              <input id="loan-principal" type="text" value={loanPrincipal} onChange={(e) => setLoanPrincipal(e.target.value)} className="h-nav-row rounded-md border border-input bg-card px-2 text-sm text-foreground tabular-nums" />
+              <InrMoneyInput id="loan-principal" value={loanPrincipal} onChange={setLoanPrincipal} />
             </div>
             <div className="flex flex-col gap-1">
               <label htmlFor="loan-rate" className="text-xs font-medium text-secondary-foreground">Rate (% p.a.)</label>
@@ -314,7 +315,7 @@ export function PortfolioSections({ accounts }: { accounts: Account[] }) {
             </div>
             <div className="flex flex-col gap-1">
               <label htmlFor="loan-emi" className="text-xs font-medium text-secondary-foreground">EMI (optional)</label>
-              <input id="loan-emi" type="text" value={loanEmi} onChange={(e) => setLoanEmi(e.target.value)} className="h-nav-row rounded-md border border-input bg-card px-2 text-sm text-foreground tabular-nums" />
+              <InrMoneyInput id="loan-emi" value={loanEmi} onChange={setLoanEmi} />
             </div>
             <div className="flex flex-col gap-1">
               <label htmlFor="loan-tenure" className="text-xs font-medium text-secondary-foreground">Tenure (months)</label>
@@ -419,11 +420,11 @@ export function PortfolioSections({ accounts }: { accounts: Account[] }) {
             </div>
             <div className="flex flex-col gap-1">
               <label htmlFor="val-amount" className="text-xs font-medium text-secondary-foreground">Current value (INR)</label>
-              <input id="val-amount" type="text" value={valAmount} onChange={(e) => setValAmount(e.target.value)} className="h-nav-row rounded-md border border-input bg-card px-2 text-sm text-foreground tabular-nums" />
+              <InrMoneyInput id="val-amount" value={valAmount} onChange={setValAmount} />
             </div>
             <div className="flex flex-col gap-1">
               <label htmlFor="val-cost" className="text-xs font-medium text-secondary-foreground">Cost basis (optional)</label>
-              <input id="val-cost" type="text" value={valCost} onChange={(e) => setValCost(e.target.value)} className="h-nav-row rounded-md border border-input bg-card px-2 text-sm text-foreground tabular-nums" />
+              <InrMoneyInput id="val-cost" value={valCost} onChange={setValCost} />
             </div>
             <div className="flex flex-col gap-1 sm:col-span-2">
               <label htmlFor="val-inst" className="text-xs font-medium text-secondary-foreground">Instrument name (optional)</label>
