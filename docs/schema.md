@@ -495,7 +495,22 @@ The manual review queue for LLM extraction (D-073).
 | symbol | varchar(20) null | ticker or scheme code |
 | isin | char(12) null | unique when set |
 | name | nvarchar(150) | |
+| sector | nvarchar(60) null | optional offline sector tag (e.g. `Banking & Finance`, `IT`, `Consumer`); `null` displays as `Untagged` |
+| market_cap | varchar(20) null | optional market-cap tier (`large_cap`, `mid_cap`, `small_cap`, `multi_cap`, `international`, `debt`, `other`) |
 | currency | char(3) | |
+
+### `instrument_cost_allocations`
+Records manual cost-basis allocations, purchases, and sales per instrument (primarily Indian equities whose CDSL CAS omits `cost_inr`), optionally linked to a broker cash wallet account (`portfolio.stock_wallet_account_id` in `settings`). Cumulative `SUM(amount_inr)` gives an instrument's allocated cost basis and carries forward across future CAS snapshot imports (`D-083`).
+
+| Column | Type | Notes |
+|---|---|---|
+| id | int identity PK | |
+| instrument_id | int not null FK instruments | |
+| source_account_id | int null FK accounts | linked broker cash wallet when allocating/returning wallet cash |
+| allocation_date | date not null | |
+| amount_inr | decimal(18,2) not null | signed INR cost delta (`CHECK <> 0`); positive adds cost, negative removes cost |
+| kind | varchar(16) not null | `initial`, `buy`, `sell`, `adjustment` |
+| note | nvarchar(200) null | optional user note |
 
 ### `valuation_snapshots`
 (RFC Major C, D-083)

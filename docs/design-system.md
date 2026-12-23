@@ -28,6 +28,12 @@ Use a light-only frosted-glass theme (`D-110`, `D-111`). Surfaces combine a cool
 | `--glass-sidebar` | `rgb(255 255 255 / 0.74)` | Frosted-glass navigation rail & top bar |
 | `--surface-raised` | `#EDF2F0` | Inputs, secondary controls, subtle tracks |
 | `--foreground` | `#121C18` | High-contrast primary text |
+| `--ink-card` | `#111B17` | High-contrast deep pine-ink focal hero & chart card surface |
+| `--ink-card-raised` | `#1B2A24` | Raised surface / chips inside deep pine-ink focal cards |
+| `--ink-card-border` | `#2B3E36` | Crisp hairline borders inside deep pine-ink focal cards |
+| `--ink-card-foreground` | `#F4F7F5` | Primary figures & headings on deep pine-ink focal cards |
+| `--ink-card-muted` | `#9DB0A8` | Secondary captions & axis labels on deep pine-ink focal cards |
+| `--ink-accent` | `#2DD4BF` | Bright teal highlight series on deep pine-ink charts |
 | `--secondary-foreground` | `#3D4C46` | Body text and secondary labels |
 | `--muted-foreground` | `#55645E` | Metadata and captions |
 | `--border` | `#BAC7C1` | Crisp card dividers and control outlines |
@@ -102,7 +108,7 @@ Use modular `@visx` packages as low-level React/SVG primitives and build TrueTal
 
 The choice follows the current visx README: v4 is the stable line, supports React 18 and 19, and is intentionally low-level and modular. That allows the app to own its widget grammar and use Motion separately. Recharts is a credible MIT-licensed declarative React/SVG alternative, but its higher-level chart composition is less suited to this custom component system. Sources: [visx README](https://github.com/airbnb/visx) and [Recharts README](https://github.com/recharts/recharts), reviewed 2026-12-08.
 
-- Choose chart form by the question: trend for change over time, bars for category comparison, and a short labeled list or a single stacked bar for shares.
+- Choose chart form by the question: trend or portfolio trajectory for change over time (`AreaClosed` / `LinePath` with vertical inspection crosshair and value callout), bars for category comparison, and segmented arc/donut rings (`Pie` / `Arc` with centered total and dot legend) or stacked bars for shares.
 - Use one accent to lead a chart; comparison series use neutral steps unless series color has a clear meaning. No rainbow series, decorative sparklines, or chart marks without a data meaning.
 - Use a dot-matrix treatment only when each dot represents a defined observation or quantity. It is not a background texture.
 - Keep exact money values outside chart-library arithmetic. Use exact fixed-point/domain arithmetic to derive bounded, dimensionless plot coordinates; format tooltips, axes, and totals from exact money strings. Never sum, compare, round, or label financial amounts using JavaScript `number`.

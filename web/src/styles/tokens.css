@@ -22,8 +22,15 @@
   --secondary-foreground: #374640;
   --muted-foreground: #52635D;
   --border: #B8C6C0;
+  --ink-card: #111B17;
+  --ink-card-raised: #1B2A24;
+  --ink-card-border: #2B3E36;
+  --ink-card-foreground: #F4F7F5;
+  --ink-card-muted: #9DB0A8;
+  --ink-accent: #2DD4BF;
   --shadow-glass: 0 8px 24px rgb(17 27 23 / 0.06), inset 0 1px 0 var(--glass-highlight);
   --shadow-glass-sm: 0 2px 8px rgb(17 27 23 / 0.04), inset 0 1px 0 var(--glass-highlight);
+  --shadow-ink-card: 0 10px 28px rgb(17 27 23 / 0.14), inset 0 1px 0 rgb(255 255 255 / 0.08);
 
   /* Primary accent */
   --primary: #0F6E5D;

@@ -1053,6 +1053,16 @@ public static partial class AccountEndpoints
                 secRef.MatchedAccountId = null;
             }
 
+            var walletSetting = await db.Settings
+                .FirstOrDefaultAsync(static s => s.Key == PortfolioAnalyticsService.StockWalletAccountSettingKey, cancellationToken)
+                .ConfigureAwait(false);
+            if (walletSetting is not null
+                && int.TryParse(walletSetting.ValueJson, out var walletAccountId)
+                && walletAccountId == account.Id)
+            {
+                db.Settings.Remove(walletSetting);
+            }
+
             db.Accounts.Remove(account);
             db.AuditLog.Add(new AuditLogEntity
             {
@@ -1219,6 +1229,14 @@ public static partial class AccountEndpoints
             .AsNoTracking()
             .Where(l => accountIds.Contains(l.AccountId))
             .Select(static l => l.AccountId)
+            .Distinct()
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false));
+
+        AddRange(await db.InstrumentCostAllocations
+            .AsNoTracking()
+            .Where(a => a.SourceAccountId != null && accountIds.Contains(a.SourceAccountId.Value))
+            .Select(static a => a.SourceAccountId!.Value)
             .Distinct()
             .ToListAsync(cancellationToken)
             .ConfigureAwait(false));

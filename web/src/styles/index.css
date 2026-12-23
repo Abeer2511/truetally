@@ -19,6 +19,12 @@
   --color-secondary-foreground: var(--secondary-foreground);
   --color-muted-foreground: var(--muted-foreground);
   --color-border: var(--border);
+  --color-ink-card: var(--ink-card);
+  --color-ink-card-raised: var(--ink-card-raised);
+  --color-ink-card-border: var(--ink-card-border);
+  --color-ink-card-foreground: var(--ink-card-foreground);
+  --color-ink-card-muted: var(--ink-card-muted);
+  --color-ink-accent: var(--ink-accent);
   --color-primary: var(--primary);
   --color-primary-hover: var(--primary-hover);
   --color-primary-foreground: var(--primary-foreground);
@@ -178,6 +184,12 @@
   background-color: var(--glass-card-strong);
   backdrop-filter: blur(20px) saturate(1.2);
   box-shadow: var(--shadow-glass);
+}
+
+.tt-ink-card {
+  background-color: var(--ink-card);
+  color: var(--ink-card-foreground);
+  box-shadow: var(--shadow-ink-card);
 }
 
 @keyframes tt-reveal {

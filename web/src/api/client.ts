@@ -70,6 +70,17 @@ export type NetWorthAccountRow = components["schemas"]["NetWorthAccountRow"];
 export type NetWorthSummary = components["schemas"]["NetWorthSummary"];
 export type InvestmentHolding = components["schemas"]["InvestmentHolding"];
 export type InvestmentSnapshotPoint = components["schemas"]["InvestmentSnapshotPoint"];
+export type InvestmentCostAllocation = components["schemas"]["InstrumentCostAllocation"];
+export type CostAllocationInput = components["schemas"]["CostAllocationInput"];
+export type BulkCostAllocationItemInput = components["schemas"]["BulkCostAllocationItemInput"];
+export type BulkCostAllocationInput = components["schemas"]["BulkCostAllocationInput"];
+export type CostAllocationKind = components["schemas"]["CostAllocationKind"];
+export type HoldingCostSource = components["schemas"]["HoldingCostSource"];
+export type MarketCapTier = components["schemas"]["MarketCapTier"];
+export type PortfolioPerformancePoint = components["schemas"]["PortfolioPerformancePoint"];
+export type StockWalletSummary = components["schemas"]["StockWalletSummary"];
+export type InvestmentsOverview = components["schemas"]["InvestmentsOverview"];
+export type InstrumentTagsInput = components["schemas"]["InstrumentTagsInput"];
 export type InvestmentDetail = components["schemas"]["InvestmentDetail"];
 export type Sip = components["schemas"]["Sip"];
 export type SipInput = components["schemas"]["SipInput"];
@@ -739,6 +750,46 @@ export async function fetchNetWorth(asOf?: string): Promise<NetWorthSummary> {
 
 export async function fetchInvestments(): Promise<InvestmentHolding[]> {
   const result = await api.GET("/api/investments");
+  return unwrap(result);
+}
+
+export async function fetchInvestmentsOverview(): Promise<InvestmentsOverview> {
+  const result = await api.GET("/api/investments/overview");
+  return unwrap(result);
+}
+
+export async function setStockWalletAccount(accountId: number | null): Promise<StockWalletSummary> {
+  const result = await api.PUT("/api/investments/wallet", {
+    body: { accountId },
+  });
+  return unwrap(result);
+}
+
+export async function createCostAllocation(body: CostAllocationInput): Promise<InvestmentCostAllocation> {
+  const result = await api.POST("/api/investments/cost-allocations", { body });
+  return unwrap(result);
+}
+
+export async function bulkAllocateStockCost(body: BulkCostAllocationInput): Promise<InvestmentsOverview> {
+  const result = await api.POST("/api/investments/cost-allocations/bulk", { body });
+  return unwrap(result);
+}
+
+export async function deleteCostAllocation(allocationId: number): Promise<void> {
+  const result = await api.DELETE("/api/investments/cost-allocations/{allocationId}", {
+    params: { path: { allocationId } },
+  });
+  unwrapEmpty(result);
+}
+
+export async function updateInstrumentTags(
+  instrumentId: number,
+  body: InstrumentTagsInput,
+): Promise<InvestmentHolding> {
+  const result = await api.PATCH("/api/investments/{instrumentId}/tags", {
+    params: { path: { instrumentId } },
+    body,
+  });
   return unwrap(result);
 }
 

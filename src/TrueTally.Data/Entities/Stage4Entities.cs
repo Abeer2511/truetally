@@ -38,6 +38,8 @@ public sealed class InstrumentEntity
     public string? Symbol { get; set; }
     public string? Isin { get; set; }
     public string Name { get; set; } = string.Empty;
+    public string? Sector { get; set; }
+    public string? MarketCap { get; set; }
     public string Currency { get; set; } = "INR";
     public DateTimeOffset CreatedAt { get; set; }
     public DateTimeOffset UpdatedAt { get; set; }
@@ -121,6 +123,19 @@ public sealed class SipEntity
     public bool Active { get; set; } = true;
     public DateOnly? StartDate { get; set; }
     public DateOnly? EndDate { get; set; }
+    public DateTimeOffset CreatedAt { get; set; }
+    public DateTimeOffset UpdatedAt { get; set; }
+}
+
+public sealed class InstrumentCostAllocationEntity
+{
+    public int Id { get; set; }
+    public int InstrumentId { get; set; }
+    public int? SourceAccountId { get; set; }
+    public DateOnly AllocationDate { get; set; }
+    public decimal AmountInr { get; set; }
+    public string Kind { get; set; } = string.Empty;
+    public string? Note { get; set; }
     public DateTimeOffset CreatedAt { get; set; }
     public DateTimeOffset UpdatedAt { get; set; }
 }

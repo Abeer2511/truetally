@@ -1250,6 +1250,68 @@ namespace TrueTally.Data.Migrations
                         });
                 });
 
+            modelBuilder.Entity("TrueTally.Data.Entities.InstrumentCostAllocationEntity", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int")
+                        .HasColumnName("id");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<DateOnly>("AllocationDate")
+                        .HasColumnType("date")
+                        .HasColumnName("allocation_date");
+
+                    b.Property<decimal>("AmountInr")
+                        .HasColumnType("decimal(18,2)")
+                        .HasColumnName("amount_inr");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("datetimeoffset(3)")
+                        .HasColumnName("created_at")
+                        .HasDefaultValueSql("sysutcdatetime()");
+
+                    b.Property<int>("InstrumentId")
+                        .HasColumnType("int")
+                        .HasColumnName("instrument_id");
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasColumnType("varchar(16)")
+                        .HasColumnName("kind");
+
+                    b.Property<string>("Note")
+                        .HasColumnType("nvarchar(200)")
+                        .HasColumnName("note");
+
+                    b.Property<int?>("SourceAccountId")
+                        .HasColumnType("int")
+                        .HasColumnName("source_account_id");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("datetimeoffset(3)")
+                        .HasColumnName("updated_at")
+                        .HasDefaultValueSql("sysutcdatetime()");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("AllocationDate");
+
+                    b.HasIndex("InstrumentId");
+
+                    b.HasIndex("SourceAccountId");
+
+                    b.ToTable("instrument_cost_allocations", "tt", t =>
+                        {
+                            t.HasCheckConstraint("CK_instrument_cost_allocations_amount", "[amount_inr] <> 0");
+
+                            t.HasCheckConstraint("CK_instrument_cost_allocations_kind", "[kind] IN ('initial', 'buy', 'sell', 'adjustment')");
+                        });
+                });
+
             modelBuilder.Entity("TrueTally.Data.Entities.InstrumentEntity", b =>
                 {
                     b.Property<int>("Id")
@@ -1280,10 +1342,18 @@ namespace TrueTally.Data.Migrations
                         .HasColumnType("varchar(10)")
                         .HasColumnName("kind");
 
+                    b.Property<string>("MarketCap")
+                        .HasColumnType("varchar(20)")
+                        .HasColumnName("market_cap");
+
                     b.Property<string>("Name")
                         .IsRequired()
                         .HasColumnType("nvarchar(150)")
                         .HasColumnName("name");
+
+                    b.Property<string>("Sector")
+                        .HasColumnType("nvarchar(60)")
+                        .HasColumnName("sector");
 
                     b.Property<string>("Symbol")
                         .HasColumnType("varchar(20)")
@@ -1310,6 +1380,8 @@ namespace TrueTally.Data.Migrations
                             t.HasCheckConstraint("CK_instruments_isin", "[isin] IS NULL OR LEN([isin]) = 12");
 
                             t.HasCheckConstraint("CK_instruments_kind", "[kind] IN ('stock_in', 'mf', 'etf', 'stock_us', 'bond', 'other')");
+
+                            t.HasCheckConstraint("CK_instruments_market_cap", "[market_cap] IS NULL OR [market_cap] IN ('large_cap', 'mid_cap', 'small_cap', 'multi_cap', 'international', 'debt', 'other')");
                         });
                 });
 
@@ -2859,6 +2931,20 @@ namespace TrueTally.Data.Migrations
                         .HasForeignKey("AccountId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
+                });
+
+            modelBuilder.Entity("TrueTally.Data.Entities.InstrumentCostAllocationEntity", b =>
+                {
+                    b.HasOne("TrueTally.Data.Entities.InstrumentEntity", null)
+                        .WithMany()
+                        .HasForeignKey("InstrumentId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("TrueTally.Data.Entities.AccountEntity", null)
+                        .WithMany()
+                        .HasForeignKey("SourceAccountId")
+                        .OnDelete(DeleteBehavior.Restrict);
                 });
 
             modelBuilder.Entity("TrueTally.Data.Entities.LabelEntity", b =>

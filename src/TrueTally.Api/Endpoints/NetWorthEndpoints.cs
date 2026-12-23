@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text.Json.Serialization;
 using Microsoft.EntityFrameworkCore;
 using TrueTally.Api.Http;
+using TrueTally.Api.Ledger;
 using TrueTally.Core;
 using TrueTally.Data;
 using TrueTally.Data.Entities;
@@ -74,6 +75,26 @@ public static class NetWorthEndpoints
             .ConfigureAwait(false);
 
         var accountIds = accounts.Select(static a => a.Id).ToList();
+        var walletAccountId = await PortfolioAnalyticsService.ReadStockWalletAccountIdAsync(db, cancellationToken).ConfigureAwait(false);
+
+        var allocationsUpToAsOf = await db.InstrumentCostAllocations
+            .AsNoTracking()
+            .Where(a => a.AllocationDate <= asOf)
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false);
+
+        var allocatedByInstrument = allocationsUpToAsOf
+            .GroupBy(static a => a.InstrumentId)
+            .ToDictionary(
+                static g => g.Key,
+                static g => decimal.Round(g.Sum(static a => a.AmountInr), 2, MidpointRounding.AwayFromZero));
+
+        decimal walletAllocatedUpToAsOf = walletAccountId is int wid
+            ? decimal.Round(
+                allocationsUpToAsOf.Where(a => a.SourceAccountId == wid).Sum(static a => a.AmountInr),
+                2,
+                MidpointRounding.AwayFromZero)
+            : 0m;
 
         var snapshots = accountIds.Count == 0
             ? []
@@ -149,14 +170,27 @@ public static class NetWorthEndpoints
 
                 valueInr = decimal.Round(chosenSnapshots.Sum(static v => v.ValueInr), 2, MidpointRounding.AwayFromZero);
 
-                // Only count unrealised gain across snapshots that actually carry a cost basis.
-                var withCost = chosenSnapshots.Where(static v => v.CostInr != null).ToList();
+                // Count statement cost first; fall back to manual allocated cost per instrument (D-083).
+                var effectiveCosts = chosenSnapshots
+                    .Select(v =>
+                    {
+                        decimal? resolved = v.CostInr;
+                        if (resolved is null && v.InstrumentId is int iid && allocatedByInstrument.TryGetValue(iid, out var allocCost))
+                        {
+                            resolved = allocCost;
+                        }
+
+                        return new { Snapshot = v, CostInr = resolved };
+                    })
+                    .Where(static x => x.CostInr != null)
+                    .ToList();
+
                 decimal? acctCost = null;
                 decimal? acctGain = null;
-                if (withCost.Count > 0)
+                if (effectiveCosts.Count > 0)
                 {
-                    acctCost = decimal.Round(withCost.Sum(static v => v.CostInr!.Value), 2, MidpointRounding.AwayFromZero);
-                    acctGain = decimal.Round(withCost.Sum(static v => v.ValueInr - v.CostInr!.Value), 2, MidpointRounding.AwayFromZero);
+                    acctCost = decimal.Round(effectiveCosts.Sum(static x => x.CostInr!.Value), 2, MidpointRounding.AwayFromZero);
+                    acctGain = decimal.Round(effectiveCosts.Sum(static x => x.Snapshot.ValueInr - x.CostInr!.Value), 2, MidpointRounding.AwayFromZero);
                     totalCost += acctCost.Value;
                     totalUnrealisedGain += acctGain.Value;
                 }
@@ -180,7 +214,17 @@ public static class NetWorthEndpoints
             else
             {
                 var hasLedger = ledgerAggs.TryGetValue(account.Id, out var agg);
-                valueInr = hasLedger ? agg.BalanceInr : 0m;
+                var rawLedgerBalance = hasLedger ? agg.BalanceInr : 0m;
+                if (walletAccountId is int linkedWalletId && account.Id == linkedWalletId)
+                {
+                    // Avoid double-counting money already allocated to stock cost basis (D-083).
+                    valueInr = Math.Max(0m, decimal.Round(rawLedgerBalance - walletAllocatedUpToAsOf, 2, MidpointRounding.AwayFromZero));
+                }
+                else
+                {
+                    valueInr = rawLedgerBalance;
+                }
+
                 string? rowAsOf = hasLedger ? agg.MaxDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) : null;
                 int? ageDays = hasLedger ? Math.Max(0, asOf.DayNumber - agg.MaxDate.DayNumber) : null;
 
@@ -233,29 +277,38 @@ public static class NetWorthEndpoints
             .OrderByDescending(static v => v.ValueInr)
             .ThenByDescending(static v => v.AsOf)
             .ThenByDescending(static v => v.Id)
-            .Select(v => new ValuationSnapshotDto(
-                Id: v.Id,
-                AccountId: v.AccountId,
-                InstrumentId: v.InstrumentId,
-                InstrumentName: v.InstrumentId is int iid && instrumentsById.TryGetValue(iid, out var inst)
-                    ? (InstrumentNameCleaner.CleanDisplayName(inst.Name) is { Length: > 0 } cleaned ? cleaned : inst.Name)
-                    : null,
-                InstrumentKind: v.InstrumentId is int iid2 ? instrumentsById.GetValueOrDefault(iid2)?.Kind : null,
-                Isin: v.InstrumentId is int iid3 ? instrumentsById.GetValueOrDefault(iid3)?.Isin : null,
-                Symbol: v.InstrumentId is int iid4 ? instrumentsById.GetValueOrDefault(iid4)?.Symbol : null,
-                AsOf: v.AsOf.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
-                Units: v.Units?.ToString("0.########", CultureInfo.InvariantCulture),
-                Price: v.Price?.ToString("0.######", CultureInfo.InvariantCulture),
-                Value: v.Value.ToString("0.######", CultureInfo.InvariantCulture),
-                Currency: v.Currency,
-                ValueInr: Money.FromDecimal(v.ValueInr).ToApiString(),
-                FxRate: v.FxRate?.ToString("0.######", CultureInfo.InvariantCulture),
-                FxSource: v.FxSource,
-                CostInr: v.CostInr is decimal c ? Money.FromDecimal(c).ToApiString() : null,
-                UnrealisedGainInr: v.CostInr is decimal cost ? Money.FromDecimal(v.ValueInr - cost).ToApiString() : null,
-                Origin: v.Origin,
-                DocumentId: v.DocumentId,
-                AgeDays: Math.Max(0, asOf.DayNumber - v.AsOf.DayNumber)))
+            .Select(v =>
+            {
+                decimal? resolvedCost = v.CostInr;
+                if (resolvedCost is null && v.InstrumentId is int cid && allocatedByInstrument.TryGetValue(cid, out var allocC))
+                {
+                    resolvedCost = allocC;
+                }
+
+                return new ValuationSnapshotDto(
+                    Id: v.Id,
+                    AccountId: v.AccountId,
+                    InstrumentId: v.InstrumentId,
+                    InstrumentName: v.InstrumentId is int iid && instrumentsById.TryGetValue(iid, out var inst)
+                        ? (InstrumentNameCleaner.CleanDisplayName(inst.Name) is { Length: > 0 } cleaned ? cleaned : inst.Name)
+                        : null,
+                    InstrumentKind: v.InstrumentId is int iid2 ? instrumentsById.GetValueOrDefault(iid2)?.Kind : null,
+                    Isin: v.InstrumentId is int iid3 ? instrumentsById.GetValueOrDefault(iid3)?.Isin : null,
+                    Symbol: v.InstrumentId is int iid4 ? instrumentsById.GetValueOrDefault(iid4)?.Symbol : null,
+                    AsOf: v.AsOf.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+                    Units: v.Units?.ToString("0.########", CultureInfo.InvariantCulture),
+                    Price: v.Price?.ToString("0.######", CultureInfo.InvariantCulture),
+                    Value: v.Value.ToString("0.######", CultureInfo.InvariantCulture),
+                    Currency: v.Currency,
+                    ValueInr: Money.FromDecimal(v.ValueInr).ToApiString(),
+                    FxRate: v.FxRate?.ToString("0.######", CultureInfo.InvariantCulture),
+                    FxSource: v.FxSource,
+                    CostInr: resolvedCost is decimal c ? Money.FromDecimal(c).ToApiString() : null,
+                    UnrealisedGainInr: resolvedCost is decimal cost ? Money.FromDecimal(v.ValueInr - cost).ToApiString() : null,
+                    Origin: v.Origin,
+                    DocumentId: v.DocumentId,
+                    AgeDays: Math.Max(0, asOf.DayNumber - v.AsOf.DayNumber));
+            })
             .ToList();
 
         var fixedDepositsCount = accounts.Count(static a => a.Kind is AccountKinds.Fd or AccountKinds.Rd);

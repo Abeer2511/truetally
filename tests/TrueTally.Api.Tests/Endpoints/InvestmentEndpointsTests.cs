@@ -326,4 +326,265 @@ public sealed class InvestmentEndpointsTests
 
         LogScan.AssertClean(harness.LogSink);
     }
+
+    [Fact]
+    public async Task Tracks_broker_wallet_allocations_performance_curve_tags_and_net_worth_without_double_counting()
+    {
+        await using var dbOwner = new TemporaryLocalDbDatabase();
+        await dbOwner.InitializeAsync();
+
+        var clock = new FakeTimeProvider(new DateTimeOffset(2026, 12, 10, 10, 0, 0, TimeSpan.Zero));
+        await using var harness = await ApiTestHostHarness.StartAsync(
+            connectionString: dbOwner.ConnectionString,
+            timeProvider: clock);
+        await harness.UnlockAsync();
+
+        // Create holdings account, bank savings, and separate broker wallet funded with opening 150000 + transfer 20000.
+        var dematResp = await harness.Client.PostAsJsonAsync("/api/accounts", new
+        {
+            kind = AccountKinds.Investment,
+            name = "CAS Holdings",
+            institution = Institutions.Cdsl,
+            currency = "INR",
+            openingDate = "2026-04-01",
+            openingBalance = "0.00",
+            isSpendingAccount = false,
+        });
+        dematResp.StatusCode.ShouldBe(HttpStatusCode.Created);
+        var dematId = (await dematResp.Content.ReadFromJsonAsync<AccountDto>())!.Id;
+
+        var walletResp = await harness.Client.PostAsJsonAsync("/api/accounts", new
+        {
+            kind = AccountKinds.Investment,
+            name = "Broker Wallet",
+            institution = Institutions.Self,
+            currency = "INR",
+            openingDate = "2026-04-01",
+            openingBalance = "150000.00",
+            isSpendingAccount = false,
+        });
+        walletResp.StatusCode.ShouldBe(HttpStatusCode.Created);
+        var walletId = (await walletResp.Content.ReadFromJsonAsync<AccountDto>())!.Id;
+
+        var bankResp = await harness.Client.PostAsJsonAsync("/api/accounts", new
+        {
+            kind = AccountKinds.Savings,
+            name = "Main Savings",
+            institution = Institutions.Sbi,
+            maskedIdentifier = "4411",
+            currency = "INR",
+            openingDate = "2026-04-01",
+            openingBalance = "100000.00",
+            isSpendingAccount = true,
+        });
+        bankResp.StatusCode.ShouldBe(HttpStatusCode.Created);
+        var bankId = (await bankResp.Content.ReadFromJsonAsync<AccountDto>())!.Id;
+
+        // Transfer 20,000 from Main Savings -> Broker Wallet.
+        var transferResp = await harness.Client.PostAsJsonAsync("/api/entries", new
+        {
+            entryDate = "2026-11-25",
+            kind = EntryKinds.Transfer,
+            description = "Broker wallet top-up",
+            postings = new object[]
+            {
+                new { accountId = bankId, amount = "-20000.00" },
+                new { accountId = walletId, amount = "20000.00" },
+            },
+        });
+        transferResp.StatusCode.ShouldBe(HttpStatusCode.Created);
+
+        var dbFactory = harness.Services.GetRequiredService<IDbContextFactory<TrueTallyDbContext>>();
+        int stockAId;
+        int stockBId;
+        int mfId;
+        await using (var db = await dbFactory.CreateDbContextAsync())
+        {
+            var mf = new InstrumentEntity { Kind = InstrumentKinds.Mf, Isin = "INF000M00001", Name = "Core Index Fund", Currency = "INR" };
+            var stockA = new InstrumentEntity { Kind = InstrumentKinds.StockIn, Isin = "INE000S00001", Symbol = "ALPHACORP", Name = "Alpha Corp Ltd", Currency = "INR" };
+            var stockB = new InstrumentEntity { Kind = InstrumentKinds.StockIn, Isin = "INE000S00002", Symbol = "BETACORP", Name = "Beta Motors Ltd", Currency = "INR" };
+            db.Instruments.AddRange(mf, stockA, stockB);
+            await db.SaveChangesAsync();
+            mfId = mf.Id;
+            stockAId = stockA.Id;
+            stockBId = stockB.Id;
+
+            db.ValuationSnapshots.AddRange(
+                new ValuationSnapshotEntity
+                {
+                    AccountId = dematId,
+                    InstrumentId = mfId,
+                    AsOf = new DateOnly(2026, 10, 31),
+                    Units = 100m,
+                    Price = 500m,
+                    Value = 50000m,
+                    Currency = "INR",
+                    ValueInr = 50000m,
+                    CostInr = 40000m,
+                    Origin = ValuationOrigins.Statement,
+                },
+                new ValuationSnapshotEntity
+                {
+                    AccountId = dematId,
+                    InstrumentId = mfId,
+                    AsOf = new DateOnly(2026, 11, 30),
+                    Units = 100m,
+                    Price = 550m,
+                    Value = 55000m,
+                    Currency = "INR",
+                    ValueInr = 55000m,
+                    CostInr = 40000m,
+                    Origin = ValuationOrigins.Statement,
+                },
+                new ValuationSnapshotEntity
+                {
+                    AccountId = dematId,
+                    InstrumentId = stockAId,
+                    AsOf = new DateOnly(2026, 10, 31),
+                    Units = 10m,
+                    Price = 11000m,
+                    Value = 110000m,
+                    Currency = "INR",
+                    ValueInr = 110000m,
+                    CostInr = null,
+                    Origin = ValuationOrigins.Statement,
+                },
+                new ValuationSnapshotEntity
+                {
+                    AccountId = dematId,
+                    InstrumentId = stockAId,
+                    AsOf = new DateOnly(2026, 11, 30),
+                    Units = 10m,
+                    Price = 12000m,
+                    Value = 120000m,
+                    Currency = "INR",
+                    ValueInr = 120000m,
+                    CostInr = null,
+                    Origin = ValuationOrigins.Statement,
+                },
+                new ValuationSnapshotEntity
+                {
+                    AccountId = dematId,
+                    InstrumentId = stockBId,
+                    AsOf = new DateOnly(2026, 11, 30),
+                    Units = 20m,
+                    Price = 3000m,
+                    Value = 60000m,
+                    Currency = "INR",
+                    ValueInr = 60000m,
+                    CostInr = null,
+                    Origin = ValuationOrigins.Statement,
+                });
+            await db.SaveChangesAsync();
+        }
+
+        // Reject linking non-investment account as broker wallet.
+        (await harness.Client.PutAsJsonAsync("/api/investments/wallet", new { accountId = bankId }))
+            .StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+
+        var setWallet = await harness.Client.PutAsJsonAsync("/api/investments/wallet", new { accountId = walletId });
+        setWallet.StatusCode.ShouldBe(HttpStatusCode.OK);
+        var walletSummary = await setWallet.Content.ReadFromJsonAsync<StockWalletSummaryDto>();
+        walletSummary!.WalletAccountId.ShouldBe(walletId);
+        walletSummary.FundedInr.ShouldBe("170000.00");
+        walletSummary.AllocatedToStocksInr.ShouldBe("0.00");
+        walletSummary.UnallocatedCashInr.ShouldBe("170000.00");
+
+        // Bulk distribute initial lump sum 150,000 (100k + 50k) + set Sector and MarketCap tags cleanly.
+        var bulkResp = await harness.Client.PostAsJsonAsync("/api/investments/cost-allocations/bulk", new
+        {
+            sourceAccountId = walletId,
+            allocationDate = "2026-10-15",
+            replaceInitialAllocations = true,
+            items = new object[]
+            {
+                new { instrumentId = stockAId, amountInr = "100000.00", kind = "initial", sector = "Financials", marketCap = "large_cap", note = "Historical split" },
+                new { instrumentId = stockBId, amountInr = "50000.00", kind = "initial", sector = "Auto", marketCap = "mid_cap" },
+            },
+        });
+        bulkResp.StatusCode.ShouldBe(HttpStatusCode.OK);
+        var overviewAfterBulk = await bulkResp.Content.ReadFromJsonAsync<InvestmentsOverviewDto>();
+        overviewAfterBulk.ShouldNotBeNull();
+        overviewAfterBulk.Wallet.FundedInr.ShouldBe("170000.00");
+        overviewAfterBulk.Wallet.AllocatedToStocksInr.ShouldBe("150000.00");
+        overviewAfterBulk.Wallet.UnallocatedCashInr.ShouldBe("20000.00");
+
+        var alphaHolding = overviewAfterBulk.Holdings.Single(h => h.InstrumentId == stockAId);
+        alphaHolding.CostInr.ShouldBe("100000.00");
+        alphaHolding.CostSource.ShouldBe(HoldingCostSources.Allocated);
+        alphaHolding.UnrealisedGainInr.ShouldBe("20000.00");
+        alphaHolding.Sector.ShouldBe("Financials");
+        alphaHolding.MarketCap.ShouldBe(MarketCapTiers.LargeCap);
+
+        // Incremental buy (+12,000) & sell (-2,000) deploy 10,000 from Broker Wallet cash.
+        var buyResp = await harness.Client.PostAsJsonAsync("/api/investments/cost-allocations", new
+        {
+            instrumentId = stockAId,
+            sourceAccountId = walletId,
+            allocationDate = "2026-11-28",
+            amountInr = "12000.00",
+            kind = "buy",
+            note = "Added shares",
+        });
+        buyResp.StatusCode.ShouldBe(HttpStatusCode.Created);
+        var buyDto = (await buyResp.Content.ReadFromJsonAsync<InstrumentCostAllocationDto>())!;
+
+        var sellBad = await harness.Client.PostAsJsonAsync("/api/investments/cost-allocations", new
+        {
+            instrumentId = stockBId,
+            sourceAccountId = walletId,
+            allocationDate = "2026-12-01",
+            amountInr = "2000.00",
+            kind = "sell",
+        });
+        sellBad.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+
+        var sellResp = await harness.Client.PostAsJsonAsync("/api/investments/cost-allocations", new
+        {
+            instrumentId = stockBId,
+            sourceAccountId = walletId,
+            allocationDate = "2026-12-01",
+            amountInr = "-5000.00",
+            kind = "sell",
+        });
+        sellResp.StatusCode.ShouldBe(HttpStatusCode.Created);
+
+        // Update tag via PATCH /tags cleanly.
+        var tagResp = await harness.Client.PatchAsJsonAsync($"/api/investments/{stockBId}/tags", new
+        {
+            sector = "Consumer Auto",
+            marketCap = "large_cap",
+        });
+        tagResp.StatusCode.ShouldBe(HttpStatusCode.OK);
+        (await tagResp.Content.ReadFromJsonAsync<InvestmentHoldingDto>())!.Sector.ShouldBe("Consumer Auto");
+
+        // Verify Performance Curve reconstructs multi-date values and allocated cost across dates.
+        var overview = await harness.Client.GetFromJsonAsync<InvestmentsOverviewDto>("/api/investments/overview");
+        overview!.Performance.Count.ShouldBe(2);
+        overview.Performance[0].AsOf.ShouldBe("2026-10-31");
+        overview.Performance[0].TotalValueInr.ShouldBe("160000.00"); // 50k MF + 110k StockA
+        overview.Performance[0].TotalCostInr.ShouldBe("140000.00"); // 40k MF + 100k StockA initial
+        overview.Performance[1].AsOf.ShouldBe("2026-11-30");
+        overview.Performance[1].TotalValueInr.ShouldBe("235000.00"); // 55k + 120k + 60k
+        overview.Performance[1].TotalCostInr.ShouldBe("202000.00"); // 40k + 112k + 50k (Dec 1 sell not yet included!)
+
+        // Net Worth counts CAS holdings (235,000) + Main Savings (80,000) + idle Broker Wallet cash (170,000 - 157,000 = 13,000) = 328,000!
+        var netWorth = await harness.Client.GetFromJsonAsync<NetWorthSummaryDto>("/api/net-worth?asOf=2026-12-05");
+        netWorth!.Accounts.Single(a => a.AccountId == walletId).ValueInr.ShouldBe("13000.00");
+        netWorth.Accounts.Single(a => a.AccountId == dematId).ValueInr.ShouldBe("235000.00");
+        netWorth.Accounts.Single(a => a.AccountId == bankId).ValueInr.ShouldBe("80000.00");
+        netWorth.NetWorthInr.ShouldBe("328000.00");
+        netWorth.TotalCostInr.ShouldBe("197000.00"); // 40k + 112k + (50k - 5k)
+        netWorth.UnrealisedGainInr.ShouldBe("38000.00"); // 235k - 197k
+
+        // Verify DELETE cost allocation reverts allocation cleanly.
+        (await harness.Client.DeleteAsync($"/api/investments/cost-allocations/{buyDto.Id}"))
+            .StatusCode.ShouldBe(HttpStatusCode.NoContent);
+
+        var detailA = await harness.Client.GetFromJsonAsync<InvestmentDetailDto>($"/api/investments/{stockAId}");
+        detailA!.Holding.CostInr.ShouldBe("100000.00");
+        detailA.Allocations.Count.ShouldBe(1);
+
+        LogScan.AssertClean(harness.LogSink, ["Alpha Corp", "Beta Motors", "Historical split", "Added shares"]);
+    }
 }

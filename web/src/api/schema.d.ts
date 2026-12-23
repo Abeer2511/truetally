@@ -1067,6 +1067,86 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/investments/overview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["getInvestmentsOverview"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/investments/wallet": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["setStockWalletAccount"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/investments/cost-allocations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["createCostAllocation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/investments/cost-allocations/bulk": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["bulkAllocateStockCost"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/investments/cost-allocations/{allocationId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete: operations["deleteCostAllocation"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/investments/{instrumentId}": {
         parameters: {
             query?: never;
@@ -1081,6 +1161,22 @@ export interface paths {
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/api/investments/{instrumentId}/tags": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch: operations["updateInstrumentTags"];
         trace?: never;
     };
     "/api/sips": {
@@ -2123,12 +2219,20 @@ export interface components {
         };
         /** @enum {string} */
         SipFrequency: "weekly" | "monthly" | "quarterly";
+        /** @enum {string} */
+        CostAllocationKind: "initial" | "buy" | "sell" | "adjustment";
+        /** @enum {string} */
+        HoldingCostSource: "statement" | "allocated" | "none";
+        /** @enum {string} */
+        MarketCapTier: "large_cap" | "mid_cap" | "small_cap" | "multi_cap" | "international" | "debt" | "other";
         InvestmentHolding: {
             instrumentId: number;
             kind: components["schemas"]["InstrumentKind"];
             symbol: string | null;
             isin: string | null;
             name: string;
+            sector: string | null;
+            marketCap: components["schemas"]["MarketCapTier"] | null;
             currency: components["schemas"]["Currency"];
             accountId: number;
             accountName: string;
@@ -2138,6 +2242,8 @@ export interface components {
             price: string | null;
             valueInr: components["schemas"]["Money"];
             costInr: components["schemas"]["NullableMoney"];
+            costSource: components["schemas"]["HoldingCostSource"];
+            allocatedCostInr: components["schemas"]["NullableMoney"];
             unrealisedGainInr: components["schemas"]["NullableMoney"];
             unrealisedGainPercent: number | null;
             origin: components["schemas"]["ValuationOrigin"];
@@ -2150,6 +2256,74 @@ export interface components {
             activeSipCount: number;
             monthlySipTotal: components["schemas"]["Money"];
             historyCount: number;
+        };
+        InstrumentCostAllocation: {
+            id: number;
+            instrumentId: number;
+            instrumentName: string;
+            sourceAccountId: number | null;
+            sourceAccountName: string | null;
+            /** Format: date */
+            allocationDate: string;
+            amountInr: components["schemas"]["Money"];
+            kind: components["schemas"]["CostAllocationKind"];
+            note: string | null;
+        };
+        CostAllocationInput: {
+            instrumentId: number;
+            sourceAccountId?: number | null;
+            /** Format: date */
+            allocationDate: string;
+            amountInr: components["schemas"]["Money"];
+            kind: components["schemas"]["CostAllocationKind"];
+            note?: string | null;
+        };
+        BulkCostAllocationItemInput: {
+            instrumentId: number;
+            amountInr: components["schemas"]["Money"];
+            kind?: components["schemas"]["CostAllocationKind"];
+            note?: string | null;
+            sector?: string | null;
+            marketCap?: components["schemas"]["MarketCapTier"] | null;
+        };
+        BulkCostAllocationInput: {
+            sourceAccountId?: number | null;
+            /** Format: date */
+            allocationDate: string;
+            replaceInitialAllocations?: boolean;
+            items: components["schemas"]["BulkCostAllocationItemInput"][];
+        };
+        PortfolioPerformancePoint: {
+            /** Format: date */
+            asOf: string;
+            totalValueInr: components["schemas"]["Money"];
+            mfValueInr: components["schemas"]["Money"];
+            stockValueInr: components["schemas"]["Money"];
+            usStockValueInr: components["schemas"]["Money"];
+            otherValueInr: components["schemas"]["Money"];
+            totalCostInr: components["schemas"]["Money"];
+            costCoveredCount: number;
+            holdingsCount: number;
+        };
+        StockWalletSummary: {
+            walletAccountId: number | null;
+            walletAccountName: string | null;
+            fundedInr: components["schemas"]["Money"];
+            allocatedToStocksInr: components["schemas"]["Money"];
+            unallocatedCashInr: components["schemas"]["Money"];
+        };
+        StockWalletInput: {
+            accountId: number | null;
+        };
+        InstrumentTagsInput: {
+            sector?: string | null;
+            marketCap?: components["schemas"]["MarketCapTier"] | null;
+        };
+        InvestmentsOverview: {
+            holdings: components["schemas"]["InvestmentHolding"][];
+            performance: components["schemas"]["PortfolioPerformancePoint"][];
+            wallet: components["schemas"]["StockWalletSummary"];
+            allocations: components["schemas"]["InstrumentCostAllocation"][];
         };
         InvestmentSnapshotPoint: {
             id: number;
@@ -2229,6 +2403,7 @@ export interface components {
         InvestmentDetail: {
             holding: components["schemas"]["InvestmentHolding"];
             snapshots: components["schemas"]["InvestmentSnapshotPoint"][];
+            allocations: components["schemas"]["InstrumentCostAllocation"][];
             sips: components["schemas"]["Sip"][];
             matchedSipLines: components["schemas"]["MatchedSipLine"][];
         };
@@ -4396,6 +4571,128 @@ export interface operations {
             401: components["responses"]["Problem"];
         };
     };
+    getInvestmentsOverview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Holdings, historical portfolio performance curve, linked stock wallet summary, and recent cost allocations */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InvestmentsOverview"];
+                };
+            };
+            401: components["responses"]["Problem"];
+        };
+    };
+    setStockWalletAccount: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StockWalletInput"];
+            };
+        };
+        responses: {
+            /** @description Linked broker cash wallet summary */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StockWalletSummary"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+        };
+    };
+    createCostAllocation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CostAllocationInput"];
+            };
+        };
+        responses: {
+            /** @description Stock cost allocation recorded */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InstrumentCostAllocation"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+        };
+    };
+    bulkAllocateStockCost: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BulkCostAllocationInput"];
+            };
+        };
+        responses: {
+            /** @description Updated portfolio overview after bulk cost allocation & optional tag updates */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InvestmentsOverview"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+        };
+    };
+    deleteCostAllocation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                allocationId: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Cost allocation deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+        };
+    };
     getInvestmentDetail: {
         parameters: {
             query?: never;
@@ -4407,7 +4704,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Holding snapshot history, configured SIPs (for MF/ETF), and matched bank statement SIP debit lines */
+            /** @description Holding snapshot history, cost allocations, configured SIPs (for MF/ETF), and matched bank statement SIP debit lines */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -4416,6 +4713,35 @@ export interface operations {
                     "application/json": components["schemas"]["InvestmentDetail"];
                 };
             };
+            401: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+        };
+    };
+    updateInstrumentTags: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                instrumentId: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InstrumentTagsInput"];
+            };
+        };
+        responses: {
+            /** @description Updated instrument holding summary */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InvestmentHolding"];
+                };
+            };
+            400: components["responses"]["Problem"];
             401: components["responses"]["Problem"];
             404: components["responses"]["Problem"];
         };

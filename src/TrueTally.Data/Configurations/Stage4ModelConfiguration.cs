@@ -16,6 +16,7 @@ internal static class Stage4ModelConfiguration
         ConfigureInsurancePolicies(modelBuilder);
         ConfigureLoans(modelBuilder);
         ConfigureSips(modelBuilder);
+        ConfigureInstrumentCostAllocations(modelBuilder);
     }
 
     private static void ConfigureLlmCalls(ModelBuilder modelBuilder)
@@ -98,6 +99,7 @@ internal static class Stage4ModelConfiguration
                 t.HasCheckConstraint("CK_instruments_kind", CheckSql.InList("kind", InstrumentKinds.All));
                 t.HasCheckConstraint("CK_instruments_currency", "LEN([currency]) = 3");
                 t.HasCheckConstraint("CK_instruments_isin", "[isin] IS NULL OR LEN([isin]) = 12");
+                t.HasCheckConstraint("CK_instruments_market_cap", CheckSql.NullableInList("market_cap", MarketCapTiers.All));
             });
 
             b.HasKey(x => x.Id);
@@ -106,6 +108,8 @@ internal static class Stage4ModelConfiguration
             b.Property(x => x.Symbol).HasColumnName("symbol").HasColumnType("varchar(20)");
             b.Property(x => x.Isin).HasColumnName("isin").HasColumnType("char(12)");
             b.Property(x => x.Name).HasColumnName("name").HasColumnType("nvarchar(150)").IsRequired();
+            b.Property(x => x.Sector).HasColumnName("sector").HasColumnType("nvarchar(60)");
+            b.Property(x => x.MarketCap).HasColumnName("market_cap").HasColumnType("varchar(20)");
             b.Property(x => x.Currency).HasColumnName("currency").HasColumnType("char(3)").HasDefaultValue("INR").ValueGeneratedNever().IsRequired();
             CheckSql.ConfigureTimestamps(b, x => x.CreatedAt, x => x.UpdatedAt);
 
@@ -299,6 +303,40 @@ internal static class Stage4ModelConfiguration
             b.HasOne<AccountEntity>()
                 .WithMany()
                 .HasForeignKey(x => x.AccountId)
+                .OnDelete(DeleteBehavior.Restrict);
+            b.HasOne<AccountEntity>()
+                .WithMany()
+                .HasForeignKey(x => x.SourceAccountId)
+                .OnDelete(DeleteBehavior.Restrict);
+        });
+    }
+
+    private static void ConfigureInstrumentCostAllocations(ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<InstrumentCostAllocationEntity>(b =>
+        {
+            b.ToTable("instrument_cost_allocations", t =>
+            {
+                t.HasCheckConstraint("CK_instrument_cost_allocations_kind", CheckSql.InList("kind", CostAllocationKinds.All));
+                t.HasCheckConstraint("CK_instrument_cost_allocations_amount", "[amount_inr] <> 0");
+            });
+
+            b.HasKey(x => x.Id);
+            b.Property(x => x.Id).HasColumnName("id").UseIdentityColumn();
+            b.Property(x => x.InstrumentId).HasColumnName("instrument_id").IsRequired();
+            b.Property(x => x.SourceAccountId).HasColumnName("source_account_id");
+            b.Property(x => x.AllocationDate).HasColumnName("allocation_date").HasColumnType("date").IsRequired();
+            b.Property(x => x.AmountInr).HasColumnName("amount_inr").HasColumnType("decimal(18,2)").IsRequired();
+            b.Property(x => x.Kind).HasColumnName("kind").HasColumnType("varchar(16)").IsRequired();
+            b.Property(x => x.Note).HasColumnName("note").HasColumnType("nvarchar(200)");
+            CheckSql.ConfigureTimestamps(b, x => x.CreatedAt, x => x.UpdatedAt);
+
+            b.HasIndex(x => x.InstrumentId);
+            b.HasIndex(x => x.SourceAccountId);
+            b.HasIndex(x => x.AllocationDate);
+            b.HasOne<InstrumentEntity>()
+                .WithMany()
+                .HasForeignKey(x => x.InstrumentId)
                 .OnDelete(DeleteBehavior.Restrict);
             b.HasOne<AccountEntity>()
                 .WithMany()

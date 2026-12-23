@@ -516,3 +516,44 @@ public static class RuleSplitModes
         Fixed, Percent,
     ];
 }
+
+public static class MarketCapTiers
+{
+    public const string LargeCap = "large_cap";
+    public const string MidCap = "mid_cap";
+    public const string SmallCap = "small_cap";
+    public const string MultiCap = "multi_cap";
+    public const string International = "international";
+    public const string Debt = "debt";
+    public const string Other = "other";
+
+    public static readonly IReadOnlyList<string> All =
+    [
+        LargeCap, MidCap, SmallCap, MultiCap, International, Debt, Other,
+    ];
+}
+
+public static class CostAllocationKinds
+{
+    public const string Initial = "initial";
+    public const string Buy = "buy";
+    public const string Sell = "sell";
+    public const string Adjustment = "adjustment";
+
+    public static readonly IReadOnlyList<string> All =
+    [
+        Initial, Buy, Sell, Adjustment,
+    ];
+}
+
+public static class HoldingCostSources
+{
+    public const string Statement = "statement";
+    public const string Allocated = "allocated";
+    public const string None = "none";
+
+    public static readonly IReadOnlyList<string> All =
+    [
+        Statement, Allocated, None,
+    ];
+}

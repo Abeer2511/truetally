@@ -1468,6 +1468,88 @@ paths:
                 items: { $ref: '#/components/schemas/InvestmentHolding' }
         '401': { $ref: '#/components/responses/Problem' }
 
+  /api/investments/overview:
+    get:
+      tags: [portfolio]
+      operationId: getInvestmentsOverview
+      responses:
+        '200':
+          description: Holdings, historical portfolio performance curve, linked stock wallet summary, and recent cost allocations
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/InvestmentsOverview' }
+        '401': { $ref: '#/components/responses/Problem' }
+
+  /api/investments/wallet:
+    put:
+      tags: [portfolio]
+      operationId: setStockWalletAccount
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/StockWalletInput' }
+      responses:
+        '200':
+          description: Linked broker cash wallet summary
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/StockWalletSummary' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+
+  /api/investments/cost-allocations:
+    post:
+      tags: [portfolio]
+      operationId: createCostAllocation
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CostAllocationInput' }
+      responses:
+        '201':
+          description: Stock cost allocation recorded
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/InstrumentCostAllocation' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+
+  /api/investments/cost-allocations/bulk:
+    post:
+      tags: [portfolio]
+      operationId: bulkAllocateStockCost
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/BulkCostAllocationInput' }
+      responses:
+        '200':
+          description: Updated portfolio overview after bulk cost allocation & optional tag updates
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/InvestmentsOverview' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+
+  /api/investments/cost-allocations/{allocationId}:
+    delete:
+      tags: [portfolio]
+      operationId: deleteCostAllocation
+      parameters:
+        - name: allocationId
+          in: path
+          required: true
+          schema: { type: integer }
+      responses:
+        '204':
+          description: Cost allocation deleted
+        '401': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+
   /api/investments/{instrumentId}:
     get:
       tags: [portfolio]
@@ -1479,10 +1561,34 @@ paths:
           schema: { type: integer }
       responses:
         '200':
-          description: Holding snapshot history, configured SIPs (for MF/ETF), and matched bank statement SIP debit lines
+          description: Holding snapshot history, cost allocations, configured SIPs (for MF/ETF), and matched bank statement SIP debit lines
           content:
             application/json:
               schema: { $ref: '#/components/schemas/InvestmentDetail' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+
+  /api/investments/{instrumentId}/tags:
+    patch:
+      tags: [portfolio]
+      operationId: updateInstrumentTags
+      parameters:
+        - name: instrumentId
+          in: path
+          required: true
+          schema: { type: integer }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/InstrumentTagsInput' }
+      responses:
+        '200':
+          description: Updated instrument holding summary
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/InvestmentHolding' }
+        '400': { $ref: '#/components/responses/Problem' }
         '401': { $ref: '#/components/responses/Problem' }
         '404': { $ref: '#/components/responses/Problem' }
 
@@ -2846,6 +2952,18 @@ components:
       type: string
       enum: [weekly, monthly, quarterly]
 
+    CostAllocationKind:
+      type: string
+      enum: [initial, buy, sell, adjustment]
+
+    HoldingCostSource:
+      type: string
+      enum: [statement, allocated, none]
+
+    MarketCapTier:
+      type: string
+      enum: [large_cap, mid_cap, small_cap, multi_cap, international, debt, other]
+
     InvestmentHolding:
       type: object
       required:
@@ -2854,6 +2972,8 @@ components:
         - symbol
         - isin
         - name
+        - sector
+        - marketCap
         - currency
         - accountId
         - accountName
@@ -2862,6 +2982,8 @@ components:
         - price
         - valueInr
         - costInr
+        - costSource
+        - allocatedCostInr
         - unrealisedGainInr
         - unrealisedGainPercent
         - origin
@@ -2879,6 +3001,11 @@ components:
         symbol: { type: [string, 'null'] }
         isin: { type: [string, 'null'] }
         name: { type: string }
+        sector: { type: [string, 'null'] }
+        marketCap:
+          oneOf:
+            - { $ref: '#/components/schemas/MarketCapTier' }
+            - { type: 'null' }
         currency: { $ref: '#/components/schemas/Currency' }
         accountId: { type: integer }
         accountName: { type: string }
@@ -2887,6 +3014,8 @@ components:
         price: { type: [string, 'null'] }
         valueInr: { $ref: '#/components/schemas/Money' }
         costInr: { $ref: '#/components/schemas/NullableMoney' }
+        costSource: { $ref: '#/components/schemas/HoldingCostSource' }
+        allocatedCostInr: { $ref: '#/components/schemas/NullableMoney' }
         unrealisedGainInr: { $ref: '#/components/schemas/NullableMoney' }
         unrealisedGainPercent: { type: [number, 'null'] }
         origin: { $ref: '#/components/schemas/ValuationOrigin' }
@@ -2898,6 +3027,110 @@ components:
         activeSipCount: { type: integer }
         monthlySipTotal: { $ref: '#/components/schemas/Money' }
         historyCount: { type: integer }
+
+    InstrumentCostAllocation:
+      type: object
+      required: [id, instrumentId, instrumentName, sourceAccountId, sourceAccountName, allocationDate, amountInr, kind, note]
+      properties:
+        id: { type: integer }
+        instrumentId: { type: integer }
+        instrumentName: { type: string }
+        sourceAccountId: { type: [integer, 'null'] }
+        sourceAccountName: { type: [string, 'null'] }
+        allocationDate: { type: string, format: date }
+        amountInr: { $ref: '#/components/schemas/Money' }
+        kind: { $ref: '#/components/schemas/CostAllocationKind' }
+        note: { type: [string, 'null'] }
+
+    CostAllocationInput:
+      type: object
+      required: [instrumentId, allocationDate, amountInr, kind]
+      properties:
+        instrumentId: { type: integer }
+        sourceAccountId: { type: [integer, 'null'] }
+        allocationDate: { type: string, format: date }
+        amountInr: { $ref: '#/components/schemas/Money' }
+        kind: { $ref: '#/components/schemas/CostAllocationKind' }
+        note: { type: [string, 'null'], maxLength: 200 }
+
+    BulkCostAllocationItemInput:
+      type: object
+      required: [instrumentId, amountInr]
+      properties:
+        instrumentId: { type: integer }
+        amountInr: { $ref: '#/components/schemas/Money' }
+        kind: { $ref: '#/components/schemas/CostAllocationKind' }
+        note: { type: [string, 'null'], maxLength: 200 }
+        sector: { type: [string, 'null'], maxLength: 60 }
+        marketCap:
+          oneOf:
+            - { $ref: '#/components/schemas/MarketCapTier' }
+            - { type: 'null' }
+
+    BulkCostAllocationInput:
+      type: object
+      required: [allocationDate, items]
+      properties:
+        sourceAccountId: { type: [integer, 'null'] }
+        allocationDate: { type: string, format: date }
+        replaceInitialAllocations: { type: boolean }
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/BulkCostAllocationItemInput' }
+
+    PortfolioPerformancePoint:
+      type: object
+      required: [asOf, totalValueInr, mfValueInr, stockValueInr, usStockValueInr, otherValueInr, totalCostInr, costCoveredCount, holdingsCount]
+      properties:
+        asOf: { type: string, format: date }
+        totalValueInr: { $ref: '#/components/schemas/Money' }
+        mfValueInr: { $ref: '#/components/schemas/Money' }
+        stockValueInr: { $ref: '#/components/schemas/Money' }
+        usStockValueInr: { $ref: '#/components/schemas/Money' }
+        otherValueInr: { $ref: '#/components/schemas/Money' }
+        totalCostInr: { $ref: '#/components/schemas/Money' }
+        costCoveredCount: { type: integer }
+        holdingsCount: { type: integer }
+
+    StockWalletSummary:
+      type: object
+      required: [walletAccountId, walletAccountName, fundedInr, allocatedToStocksInr, unallocatedCashInr]
+      properties:
+        walletAccountId: { type: [integer, 'null'] }
+        walletAccountName: { type: [string, 'null'] }
+        fundedInr: { $ref: '#/components/schemas/Money' }
+        allocatedToStocksInr: { $ref: '#/components/schemas/Money' }
+        unallocatedCashInr: { $ref: '#/components/schemas/Money' }
+
+    StockWalletInput:
+      type: object
+      required: [accountId]
+      properties:
+        accountId: { type: [integer, 'null'] }
+
+    InstrumentTagsInput:
+      type: object
+      properties:
+        sector: { type: [string, 'null'], maxLength: 60 }
+        marketCap:
+          oneOf:
+            - { $ref: '#/components/schemas/MarketCapTier' }
+            - { type: 'null' }
+
+    InvestmentsOverview:
+      type: object
+      required: [holdings, performance, wallet, allocations]
+      properties:
+        holdings:
+          type: array
+          items: { $ref: '#/components/schemas/InvestmentHolding' }
+        performance:
+          type: array
+          items: { $ref: '#/components/schemas/PortfolioPerformancePoint' }
+        wallet: { $ref: '#/components/schemas/StockWalletSummary' }
+        allocations:
+          type: array
+          items: { $ref: '#/components/schemas/InstrumentCostAllocation' }
 
     InvestmentSnapshotPoint:
       type: object
@@ -2982,12 +3215,15 @@ components:
 
     InvestmentDetail:
       type: object
-      required: [holding, snapshots, sips, matchedSipLines]
+      required: [holding, snapshots, allocations, sips, matchedSipLines]
       properties:
         holding: { $ref: '#/components/schemas/InvestmentHolding' }
         snapshots:
           type: array
           items: { $ref: '#/components/schemas/InvestmentSnapshotPoint' }
+        allocations:
+          type: array
+          items: { $ref: '#/components/schemas/InstrumentCostAllocation' }
         sips:
           type: array
           items: { $ref: '#/components/schemas/Sip' }

@@ -1,15 +1,18 @@
 import { useMemo, useState, type FormEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router";
-import { ArrowUpRight, Plus, Search, Trash2, X } from "lucide-react";
+import { ArrowUpRight, Plus, Search, Tag, Trash2, X } from "lucide-react";
 import {
   createSip,
+  deleteCostAllocation,
   deleteSip,
   fetchAccounts,
   fetchInvestmentDetail,
-  fetchInvestments,
+  fetchInvestmentsOverview,
+  updateInstrumentTags,
   updateSip,
   type InvestmentHolding,
+  type MarketCapTier,
   type Sip,
   type SipFrequency,
 } from "@/api/client";
@@ -46,6 +49,16 @@ import { MascotIllustration } from "@/ui/mascot";
 import { EmptyState, ErrorState, LoadingState } from "@/ui/state-panels";
 import { StatusBadge, type StatusTone } from "@/ui/status-badge";
 import { HoldingValuationChart } from "./HoldingValuationChart";
+import {
+  apportionWholePercents,
+  PortfolioAllocationCard,
+  PortfolioPerformanceCard,
+} from "./PortfolioCharts";
+import {
+  MARKET_CAP_OPTIONS,
+  SECTOR_SUGGESTIONS,
+  StockWalletCard,
+} from "./StockWalletCard";
 
 type HoldingTab = "mf" | "stock_in" | "bond" | "stock_us" | "other";
 type HoldingSort = "value_desc" | "gain_desc" | "name_asc";
@@ -97,6 +110,13 @@ const SIP_FREQUENCY_LABELS: Record<SipFrequency, string> = {
   weekly: "Weekly",
 };
 
+const ALLOCATION_KIND_LABELS: Record<string, string> = {
+  initial: "Initial",
+  buy: "Buy",
+  sell: "Sell",
+  adjustment: "Adjustment",
+};
+
 function formatHoldingKind(kind: string): string {
   return HOLDING_KIND_LABELS[kind] ?? kind;
 }
@@ -107,6 +127,13 @@ function formatEntryKind(kind: string): string {
 
 function formatOriginLabel(origin: string): string {
   return SNAPSHOT_ORIGIN_LABELS[origin] ?? origin;
+}
+
+function formatMarketCapLabel(cap: string | null | undefined): string | null {
+  if (!cap) {
+    return null;
+  }
+  return MARKET_CAP_OPTIONS.find((opt) => opt.value === cap)?.label ?? cap;
 }
 
 function originTone(origin: string): StatusTone {
@@ -200,56 +227,6 @@ function formatNativeMoney(value: string, currency: string): string {
   return formatMoney(`${neg ? "-" : ""}${intPart}.${fracPart}`, currency);
 }
 
-/**
- * Computes exact whole percentages summing to 100 using BigInt largest-remainder apportionment (D-093).
- */
-function apportionWholePercents(amounts: readonly string[]): number[] {
-  let total = 0n;
-  const paiseList = amounts.map((amt) => {
-    const p = parsePaise(amt);
-    const positive = p > 0n ? p : 0n;
-    total += positive;
-    return positive;
-  });
-
-  if (total <= 0n) {
-    return paiseList.map(() => 0);
-  }
-
-  const raw = paiseList.map((positive, index) => {
-    const scaled = positive * 100n;
-    const floor = Number(scaled / total);
-    const remainder = scaled % total;
-    return { index, floor, remainder };
-  });
-
-  const used = raw.reduce((acc, item) => acc + item.floor, 0);
-  let remaining = Math.max(0, 100 - used);
-  const byRemainder = [...raw].sort((a, b) =>
-    a.remainder === b.remainder ? a.index - b.index : a.remainder > b.remainder ? -1 : 1,
-  );
-
-  const result = raw.map((item) => item.floor);
-  for (let i = 0; i < byRemainder.length && remaining > 0; i += 1) {
-    if (byRemainder[i].remainder > 0n) {
-      result[byRemainder[i].index] += 1;
-      remaining -= 1;
-    }
-  }
-  return result;
-}
-
-function formatCostGainPercent(gain: string, cost: string): string | null {
-  const gainPaise = parsePaise(gain);
-  const costPaise = parsePaise(cost);
-  if (costPaise <= 0n) {
-    return null;
-  }
-  const basisPoints = (gainPaise * 10000n) / costPaise;
-  const pct = Number(basisPoints) / 100;
-  return formatPercent(pct);
-}
-
 export function InvestmentsPage() {
   const queryClient = useQueryClient();
   const [activeTab, setActiveTab] = useState<HoldingTab>("mf");
@@ -257,9 +234,14 @@ export function InvestmentsPage() {
   const [searchQuery, setSearchQuery] = useState("");
   const [sortBy, setSortBy] = useState<HoldingSort>("value_desc");
   const [showAddSip, setShowAddSip] = useState(false);
+  const [showEditTags, setShowEditTags] = useState(false);
+  const [tagSector, setTagSector] = useState("");
+  const [tagMarketCap, setTagMarketCap] = useState<"" | MarketCapTier>("");
+  const [tagError, setTagError] = useState<string | null>(null);
   const [previewSource, setPreviewSource] = useState<ImportPreviewSource | null>(null);
   const [sipFeedback, setSipFeedback] = useState<string | null>(null);
   const sipPulse = useConfirmPulse();
+  const tagPulse = useConfirmPulse();
 
   // Add SIP form state
   const [sipPattern, setSipPattern] = useState("");
@@ -271,9 +253,9 @@ export function InvestmentsPage() {
   const [sipStartDate, setSipStartDate] = useState("");
   const [sipError, setSipError] = useState<string | null>(null);
 
-  const investmentsQuery = useQuery({
-    queryKey: ["investments"],
-    queryFn: fetchInvestments,
+  const overviewQuery = useQuery({
+    queryKey: ["investments", "overview"],
+    queryFn: fetchInvestmentsOverview,
   });
 
   const accountsQuery = useQuery({
@@ -281,7 +263,15 @@ export function InvestmentsPage() {
     queryFn: () => fetchAccounts(true),
   });
 
-  const holdings = investmentsQuery.data ?? [];
+  const holdings = overviewQuery.data?.holdings ?? [];
+  const performance = overviewQuery.data?.performance ?? [];
+  const wallet = overviewQuery.data?.wallet ?? {
+    walletAccountId: null,
+    walletAccountName: null,
+    fundedInr: "0.00",
+    allocatedToStocksInr: "0.00",
+    unallocatedCashInr: "0.00",
+  };
 
   const summary = useMemo(() => {
     const total = sumMoneyStrings(holdings.map((h) => h.valueInr));
@@ -293,10 +283,6 @@ export function InvestmentsPage() {
     const totalGain =
       costBasisTotal !== null && valueOnCostBasis !== null
         ? subtractMoneyStrings(valueOnCostBasis, costBasisTotal)
-        : null;
-    const totalGainPct =
-      totalGain !== null && costBasisTotal !== null
-        ? formatCostGainPercent(totalGain, costBasisTotal)
         : null;
 
     const monthlySip = sumMoneyStrings(holdings.map((h) => h.monthlySipTotal));
@@ -325,17 +311,23 @@ export function InvestmentsPage() {
       sharePct: percents[index] ?? 0,
     }));
 
+    const topTab = [...tabBreakdown].sort((a, b) => b.sharePct - a.sharePct)[0];
+    const topClassSummary =
+      topTab && parsePaise(total) > 0n
+        ? `Mostly in ${topTab.label.toLowerCase()} (${topTab.sharePct}%)`
+        : "No holdings imported yet";
+
     return {
       total,
       costBasisTotal,
       costCoverageCount: withCost.length,
       totalGain,
-      totalGainPct,
       monthlySip,
       activeSipCount,
       sipFundsCount,
       latestAsOf,
       tabBreakdown,
+      topClassSummary,
     };
   }, [holdings]);
 
@@ -352,6 +344,7 @@ export function InvestmentsPage() {
             h.name.toLowerCase().includes(trimmed) ||
             (h.isin ?? "").toLowerCase().includes(trimmed) ||
             (h.symbol ?? "").toLowerCase().includes(trimmed) ||
+            (h.sector ?? "").toLowerCase().includes(trimmed) ||
             h.accountName.toLowerCase().includes(trimmed),
         )
       : tabHoldings;
@@ -382,9 +375,9 @@ export function InvestmentsPage() {
     return sorted;
   }, [tabHoldings, searchQuery, sortBy]);
 
-  const tabValueTotal = useMemo(
-    () => sumMoneyStrings(tabHoldings.map((h) => h.valueInr)),
-    [tabHoldings],
+  const visibleValueTotal = useMemo(
+    () => sumMoneyStrings(visibleHoldings.map((h) => h.valueInr)),
+    [visibleHoldings],
   );
 
   const holdingShareByInstrumentId = useMemo(() => {
@@ -433,6 +426,7 @@ export function InvestmentsPage() {
     if (effectiveSelectedId !== null) {
       void queryClient.invalidateQueries({ queryKey: ["investments", "detail", effectiveSelectedId] });
     }
+    void queryClient.invalidateQueries({ queryKey: ["net-worth"] });
   }
 
   const createSipMutation = useMutation({
@@ -468,6 +462,32 @@ export function InvestmentsPage() {
       invalidateInvestments();
     },
     onError: (err) => setSipError(toDisplayErrorMessage(err, "Could not delete SIP")),
+  });
+
+  const deleteAllocationMutation = useMutation({
+    mutationFn: (allocationId: number) => deleteCostAllocation(allocationId),
+    onSuccess: () => {
+      invalidateInvestments();
+    },
+  });
+
+  const updateTagsMutation = useMutation({
+    mutationFn: ({
+      instrumentId,
+      sector,
+      marketCap,
+    }: {
+      instrumentId: number;
+      sector: string | null;
+      marketCap: MarketCapTier | null;
+    }) => updateInstrumentTags(instrumentId, { sector, marketCap }),
+    onSuccess: () => {
+      setTagError(null);
+      setShowEditTags(false);
+      tagPulse.trigger();
+      invalidateInvestments();
+    },
+    onError: (err) => setTagError(toDisplayErrorMessage(err, "Could not update holding tags")),
   });
 
   function handleAddSip(event: FormEvent<HTMLFormElement>) {
@@ -515,8 +535,20 @@ export function InvestmentsPage() {
     });
   }
 
+  function handleSelectInstrumentFromWallet(instrumentId: number) {
+    const match = holdings.find((h) => h.instrumentId === instrumentId);
+    if (match) {
+      const matchingTab = TABS.find((t) => matchesTab(match, t.id));
+      if (matchingTab) {
+        setActiveTab(matchingTab.id);
+      }
+    }
+    setSelectedInstrumentId(instrumentId);
+    setShowEditTags(false);
+    setShowAddSip(false);
+  }
+
   const activeTabMeta = TABS.find((t) => t.id === activeTab) ?? TABS[0];
-  const hasPortfolioValue = parsePaise(summary.total) > 0n;
 
   return (
     <div className="tt-reveal flex flex-col gap-6">
@@ -524,8 +556,8 @@ export function InvestmentsPage() {
         <div className="min-w-0 flex-1">
           <h1 className="text-title font-medium text-foreground">Investments</h1>
           <p className="mt-1 text-sm text-secondary-foreground">
-            Track mutual fund, stock, bond, and NPS holdings from your imported statements, and link recurring SIP
-            debits to the mutual funds they fund.
+            Track portfolio growth over time, market &amp; sector mix, broker wallet cash allocations, and SIP
+            reconciliation.
           </p>
         </div>
         <Button asChild variant="outline" size="sm" className="shrink-0 self-start">
@@ -536,124 +568,49 @@ export function InvestmentsPage() {
         </Button>
       </header>
 
-      {investmentsQuery.isError ? (
+      {overviewQuery.isError ? (
         <ErrorState
           title="Could not load investments"
-          message={toDisplayErrorMessage(investmentsQuery.error, "Unable to fetch holdings right now.")}
-          onRetry={() => void investmentsQuery.refetch()}
+          message={toDisplayErrorMessage(overviewQuery.error, "Unable to fetch holdings right now.")}
+          onRetry={() => void overviewQuery.refetch()}
         />
       ) : null}
 
-      {/* Asymmetric Portfolio Overview Band */}
-      <section
-        aria-label="Portfolio summary"
-        className="grid grid-cols-1 gap-4 lg:grid-cols-12"
-      >
-        <div className="tt-glass-card flex flex-col justify-between gap-5 rounded-xl border border-border p-5 lg:col-span-8">
-          <div className="flex flex-wrap items-start justify-between gap-4">
-            <div className="min-w-0">
-              <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-                <span>Total holdings</span>
-                {summary.latestAsOf ? (
-                  <span className="tabular-nums">· As of {formatDateOnly(summary.latestAsOf)}</span>
-                ) : null}
-              </div>
-              <p className="mt-1 text-title font-medium tabular-nums text-foreground sm:text-hero">
-                {formatInr(summary.total)}
-              </p>
-            </div>
+      {/* Bento Cockpit Row 1: Deep Pine-Ink Performance Hero + Market/Sector Donut */}
+      <div className="grid grid-cols-1 gap-4 xl:grid-cols-12">
+        <PortfolioPerformanceCard
+          holdings={holdings}
+          performance={performance}
+          totalValueInr={summary.total}
+          costBasisTotal={summary.costBasisTotal}
+          costCoverageCount={summary.costCoverageCount}
+          totalGainInr={summary.totalGain}
+          latestAsOf={summary.latestAsOf}
+          topClassSummary={summary.topClassSummary}
+        />
 
-            {summary.totalGain !== null && summary.costBasisTotal !== null ? (
-              <div className="rounded-lg border border-border bg-surface-raised px-4 py-3 text-right">
-                <p className="text-xs text-muted-foreground">
-                  Unrealised gain ({summary.costCoverageCount} of {holdings.length} with cost)
-                </p>
-                <p
-                  className={cn(
-                    "mt-1 text-base font-medium tabular-nums",
-                    isNegativeMoney(summary.totalGain) ? "text-destructive" : "text-positive",
-                  )}
-                >
-                  {formatSignedInr(summary.totalGain)}
-                  {summary.totalGainPct ? ` (${summary.totalGainPct})` : ""}
-                </p>
-                <p className="mt-1 text-xs text-muted-foreground tabular-nums">
-                  Invested {formatInr(summary.costBasisTotal)}
-                </p>
-              </div>
-            ) : holdings.length > 0 ? (
-              <p className="text-xs text-muted-foreground">
-                Cost basis not reported in imported statements
-              </p>
-            ) : null}
-          </div>
+        <PortfolioAllocationCard
+          holdings={holdings}
+          totalValueInr={summary.total}
+          onSelectSector={(sectorLabel) => {
+            setSearchQuery(sectorLabel);
+          }}
+        />
+      </div>
 
-          {hasPortfolioValue ? (
-            <div className="flex flex-col gap-3 border-t border-border pt-4">
-              <div className="flex items-center justify-between gap-2 text-xs">
-                <span className="font-medium text-foreground">Asset-class mix</span>
-                <span className="text-muted-foreground tabular-nums">
-                  {holdings.length} holding{holdings.length === 1 ? "" : "s"}
-                </span>
-              </div>
+      {/* Bento Cockpit Row 2: Broker Cash & Cost Allocation + Active SIPs */}
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+        <StockWalletCard
+          holdings={holdings}
+          accounts={accountsQuery.data ?? []}
+          wallet={wallet}
+          onSelectInstrument={handleSelectInstrumentFromWallet}
+        />
 
-              <div
-                className="flex h-2 w-full overflow-hidden rounded-sm bg-surface-raised"
-                aria-hidden="true"
-              >
-                {summary.tabBreakdown
-                  .filter((item) => parsePaise(item.total) > 0n)
-                  .map((item) => (
-                    <button
-                      key={item.id}
-                      type="button"
-                      tabIndex={-1}
-                      aria-label={`Select ${item.label}`}
-                      onClick={() => {
-                        setActiveTab(item.id);
-                        setShowAddSip(false);
-                        setSipError(null);
-                      }}
-                      style={{
-                        width: `${Math.max(2, item.sharePct)}%`,
-                        backgroundColor: item.colorVar,
-                      }}
-                      className="tt-transition-action h-full border-r border-card last:border-r-0 hover:opacity-85"
-                    />
-                  ))}
-              </div>
-
-              <div className="flex flex-wrap gap-x-5 gap-y-2 text-xs">
-                {summary.tabBreakdown
-                  .filter((item) => item.count > 0 || parsePaise(item.total) > 0n)
-                  .map((item) => (
-                    <button
-                      key={item.id}
-                      type="button"
-                      onClick={() => {
-                        setActiveTab(item.id);
-                        setShowAddSip(false);
-                        setSipError(null);
-                      }}
-                      className="tt-transition-action inline-flex items-center gap-2 rounded-sm text-left text-secondary-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/30"
-                    >
-                      <span
-                        aria-hidden="true"
-                        style={{ backgroundColor: item.colorVar }}
-                        className="inline-block size-2 shrink-0 rounded-sm"
-                      />
-                      <span>{item.label}</span>
-                      <span className="font-medium tabular-nums text-foreground">
-                        {formatInr(item.total)} ({item.sharePct}%)
-                      </span>
-                    </button>
-                  ))}
-              </div>
-            </div>
-          ) : null}
-        </div>
-
-        <div className="tt-glass-card flex flex-col justify-between gap-4 rounded-xl border border-border p-5 lg:col-span-4">
+        <section
+          aria-label="Active SIP commitment"
+          className="tt-glass-card flex flex-col justify-between gap-4 rounded-xl border border-border p-5 lg:col-span-4"
+        >
           <div>
             <p className="text-xs text-muted-foreground">Active SIPs</p>
             <p className="mt-1 text-figure font-medium tabular-nums text-foreground">
@@ -667,19 +624,21 @@ export function InvestmentsPage() {
           </div>
 
           <div className="border-t border-border pt-3 text-xs text-muted-foreground">
-            Select any mutual fund or ETF below to match bank debits to statement installments.
+            Open any mutual fund below to link clearing narrations (ICCL, BSE StAR, or AMC debits) directly to
+            your statement lines.
           </div>
-        </div>
-      </section>
+        </section>
+      </div>
 
-      {/* Spacious Asset-Class Selector Cards */}
+      {/* Compact Asset-Class Selector Strip */}
       <div
-        className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3"
+        className="flex flex-wrap items-center gap-2"
         role="tablist"
         aria-label="Investment categories"
       >
         {summary.tabBreakdown.map((tab) => {
           const isSelected = activeTab === tab.id;
+          const hasHoldings = tab.count > 0 || parsePaise(tab.total) > 0n;
           return (
             <button
               key={tab.id}
@@ -689,45 +648,34 @@ export function InvestmentsPage() {
               onClick={() => {
                 setActiveTab(tab.id);
                 setShowAddSip(false);
+                setShowEditTags(false);
                 setSipError(null);
               }}
               className={cn(
-                "tt-transition-action flex min-w-0 flex-col gap-2 rounded-lg border p-4 text-left outline-none focus-visible:ring-2 focus-visible:ring-primary/30",
+                "tt-transition-action inline-flex items-center gap-2 rounded-lg border px-3 py-2 text-xs whitespace-nowrap outline-none focus-visible:ring-2 focus-visible:ring-primary/30",
                 isSelected
-                  ? "border-primary bg-primary-soft"
-                  : "tt-glass-card border-border hover:bg-surface-raised",
+                  ? "border-primary bg-primary-soft text-foreground font-medium"
+                  : "tt-glass-card border-border text-secondary-foreground hover:bg-surface-raised hover:text-foreground",
               )}
             >
-              <div className="flex w-full items-center justify-between gap-2">
-                <span className="inline-flex min-w-0 items-center gap-2 text-sm font-medium text-foreground">
-                  <span
-                    aria-hidden="true"
-                    style={{ backgroundColor: tab.colorVar }}
-                    className="inline-block size-2 shrink-0 rounded-sm"
-                  />
-                  <span>{tab.label}</span>
+              <span
+                aria-hidden="true"
+                style={{ backgroundColor: tab.colorVar }}
+                className="inline-block size-2 shrink-0 rounded-sm"
+              />
+              <span>{tab.label}</span>
+              <span className="font-mono text-muted-foreground tabular-nums">({tab.count})</span>
+              {hasHoldings ? (
+                <span className="font-medium tabular-nums text-foreground">
+                  · {formatInr(tab.total)}
                 </span>
-                <span className="shrink-0 font-mono text-xs text-muted-foreground tabular-nums">
-                  ({tab.count})
-                </span>
-              </div>
-
-              <div className="flex w-full flex-wrap items-baseline justify-between gap-2">
-                <span className="text-base font-medium tabular-nums text-foreground whitespace-nowrap">
-                  {formatInr(tab.total)}
-                </span>
-                {hasPortfolioValue ? (
-                  <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
-                    {tab.sharePct}% of portfolio
-                  </span>
-                ) : null}
-              </div>
+              ) : null}
             </button>
           );
         })}
       </div>
 
-      {investmentsQuery.isLoading ? (
+      {overviewQuery.isLoading ? (
         <LoadingState label="Loading holdings..." />
       ) : tabHoldings.length === 0 ? (
         <EmptyState
@@ -754,7 +702,7 @@ export function InvestmentsPage() {
               <div className="flex items-center justify-between gap-2">
                 <h2 className="text-sm font-medium text-foreground">{activeTabMeta.label}</h2>
                 <span className="text-xs text-muted-foreground tabular-nums">
-                  {visibleHoldings.length} of {tabHoldings.length} · {formatInr(tabValueTotal)}
+                  {visibleHoldings.length} of {tabHoldings.length} · {formatInr(visibleValueTotal)}
                 </span>
               </div>
 
@@ -770,7 +718,7 @@ export function InvestmentsPage() {
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
                     aria-label="Search holdings"
-                    placeholder="Search name or ISIN"
+                    placeholder="Search name, ISIN, sector"
                     className="h-full min-w-0 flex-1 bg-transparent text-xs text-foreground placeholder:text-muted-foreground outline-none"
                   />
                   {searchQuery ? (
@@ -814,6 +762,7 @@ export function InvestmentsPage() {
                 visibleHoldings.map((item) => {
                   const isSelected = item.instrumentId === effectiveSelectedId;
                   const classShare = holdingShareByInstrumentId.get(item.instrumentId) ?? 0;
+                  const capLabel = formatMarketCapLabel(item.marketCap);
                   return (
                     <button
                       key={item.instrumentId}
@@ -822,6 +771,7 @@ export function InvestmentsPage() {
                       onClick={() => {
                         setSelectedInstrumentId(item.instrumentId);
                         setShowAddSip(false);
+                        setShowEditTags(false);
                         setSipError(null);
                       }}
                       className={cn(
@@ -839,6 +789,8 @@ export function InvestmentsPage() {
                           <span className="mt-1 block text-xs text-muted-foreground">
                             {item.accountName}
                             {item.symbol ? ` · ${item.symbol}` : ""}
+                            {item.sector ? ` · ${item.sector}` : ""}
+                            {capLabel ? ` · ${capLabel}` : ""}
                           </span>
                         </div>
                         <div className="shrink-0 text-right tabular-nums">
@@ -914,6 +866,15 @@ export function InvestmentsPage() {
                         tone={originTone(detailQuery.data.holding.origin)}
                         label={formatOriginLabel(detailQuery.data.holding.origin)}
                       />
+                      {detailQuery.data.holding.sector ? (
+                        <StatusBadge tone="info" label={detailQuery.data.holding.sector} />
+                      ) : null}
+                      {formatMarketCapLabel(detailQuery.data.holding.marketCap) ? (
+                        <StatusBadge
+                          tone="neutral"
+                          label={formatMarketCapLabel(detailQuery.data.holding.marketCap)!}
+                        />
+                      ) : null}
                       {detailQuery.data.holding.isin ? (
                         <span className="font-mono text-xs text-muted-foreground">
                           {detailQuery.data.holding.isin}
@@ -925,9 +886,32 @@ export function InvestmentsPage() {
                         </span>
                       ) : null}
                     </div>
-                    <h2 className="mt-2 text-base font-medium text-foreground">
-                      {detailQuery.data.holding.name}
-                    </h2>
+
+                    <div className="mt-2 flex flex-wrap items-center gap-2">
+                      <h2 className="text-base font-medium text-foreground">
+                        {detailQuery.data.holding.name}
+                      </h2>
+                      <ConfirmPulse active={tagPulse.active} pulseKey={tagPulse.pulseKey}>
+                        <Button
+                          type="button"
+                          size="xs"
+                          variant="outline"
+                          onClick={() => {
+                            if (!showEditTags) {
+                              setTagSector(detailQuery.data.holding.sector ?? "");
+                              setTagMarketCap(
+                                (detailQuery.data.holding.marketCap ?? "") as "" | MarketCapTier,
+                              );
+                              setTagError(null);
+                            }
+                            setShowEditTags((prev) => !prev);
+                          }}
+                        >
+                          <Tag className="size-icon-sm" strokeWidth={1.5} aria-hidden="true" />
+                          {showEditTags ? "Close tags" : "Edit sector / cap"}
+                        </Button>
+                      </ConfirmPulse>
+                    </div>
                     <p className="mt-1 text-xs text-muted-foreground">
                       {detailQuery.data.holding.accountName} · As of{" "}
                       {formatDateOnly(detailQuery.data.holding.asOf)}
@@ -955,7 +939,77 @@ export function InvestmentsPage() {
                   </div>
                 </div>
 
-                {/* Spacious 2-column detail metrics so full numbers fit without wrapping */}
+                {/* Inline Sector & Market Cap tag editor */}
+                <DisclosurePanel open={showEditTags}>
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      updateTagsMutation.mutate({
+                        instrumentId: detailQuery.data.holding.instrumentId,
+                        sector: tagSector.trim() || null,
+                        marketCap: tagMarketCap || null,
+                      });
+                    }}
+                    className="flex flex-wrap items-end gap-3 rounded-lg border border-border bg-surface-raised p-4"
+                  >
+                    <datalist id="tt-detail-sector-presets">
+                      {SECTOR_SUGGESTIONS.map((s) => (
+                        <option key={s} value={s} />
+                      ))}
+                    </datalist>
+
+                    <label className="flex min-w-44 flex-1 flex-col gap-1 text-xs font-medium text-foreground">
+                      Sector
+                      <input
+                        type="text"
+                        list="tt-detail-sector-presets"
+                        aria-label="Holding sector"
+                        value={tagSector}
+                        placeholder="Financials, IT & Tech..."
+                        onChange={(e) => setTagSector(e.target.value)}
+                        className="h-nav-row rounded-md border border-input bg-input-bg px-3 text-xs font-normal text-foreground"
+                      />
+                    </label>
+
+                    <label className="flex min-w-36 flex-col gap-1 text-xs font-medium text-foreground">
+                      Market cap tier
+                      <select
+                        aria-label="Holding market cap tier"
+                        value={tagMarketCap}
+                        onChange={(e) => setTagMarketCap(e.target.value as "" | MarketCapTier)}
+                        className="h-nav-row rounded-md border border-input bg-input-bg px-3 text-xs font-normal text-foreground"
+                      >
+                        {MARKET_CAP_OPTIONS.map((opt) => (
+                          <option key={opt.value || "untagged"} value={opt.value}>
+                            {opt.label}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+
+                    <div className="flex gap-2">
+                      <Button type="submit" size="sm" disabled={updateTagsMutation.isPending}>
+                        {updateTagsMutation.isPending ? "Saving..." : "Save tags"}
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={() => setShowEditTags(false)}
+                      >
+                        Cancel
+                      </Button>
+                    </div>
+
+                    {tagError ? (
+                      <p role="alert" className="w-full text-xs font-medium text-destructive">
+                        {tagError}
+                      </p>
+                    ) : null}
+                  </form>
+                </DisclosurePanel>
+
+                {/* Spacious 2-column detail metrics */}
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <div className="rounded-lg border border-border bg-card p-4">
                     <p className="text-xs text-muted-foreground">
@@ -985,9 +1039,11 @@ export function InvestmentsPage() {
                         : "Not in CAS"}
                     </p>
                     <p className="mt-1 text-xs tabular-nums text-muted-foreground">
-                      {detailQuery.data.holding.unrealisedGainInr !== null
-                        ? `Unrealised gain ${formatSignedInr(detailQuery.data.holding.unrealisedGainInr)}`
-                        : "Cost basis unavailable in snapshot"}
+                      {detailQuery.data.holding.costSource === "allocated"
+                        ? "Allocated via broker wallet / manual entries"
+                        : detailQuery.data.holding.unrealisedGainInr !== null
+                          ? `Unrealised gain ${formatSignedInr(detailQuery.data.holding.unrealisedGainInr)}`
+                          : "Use Deploy broker cash above to assign stock cost"}
                     </p>
                   </div>
 
@@ -1027,12 +1083,74 @@ export function InvestmentsPage() {
                   </div>
                 </div>
 
-                {/* Valuation trajectory chart when 2+ snapshots exist */}
+                {/* Per-holding trajectory chart */}
                 <HoldingValuationChart
                   holdingName={detailQuery.data.holding.name}
                   currency={detailQuery.data.holding.currency}
                   snapshots={detailQuery.data.snapshots}
                 />
+
+                {/* Stock Cost Allocations History (when present) */}
+                {detailQuery.data.allocations.length > 0 ? (
+                  <div className="border-t border-border pt-4">
+                    <h3 className="mb-2 text-sm font-medium text-foreground">
+                      Cost basis allocations ({detailQuery.data.allocations.length})
+                    </h3>
+                    <div className="overflow-hidden rounded-lg border border-border bg-card px-4 py-1">
+                      <DataTable ariaLabel="Cost basis allocations" tableClassName="text-xs">
+                        <DataTableHead>
+                          <tr>
+                            <DataTableHeaderCell>Date</DataTableHeaderCell>
+                            <DataTableHeaderCell>Kind</DataTableHeaderCell>
+                            <DataTableHeaderCell>Source wallet</DataTableHeaderCell>
+                            <DataTableHeaderCell>Note</DataTableHeaderCell>
+                            <DataTableHeaderCell align="right">Amount</DataTableHeaderCell>
+                            <DataTableHeaderCell align="right">Action</DataTableHeaderCell>
+                          </tr>
+                        </DataTableHead>
+                        <DataTableBody>
+                          {detailQuery.data.allocations.map((alloc) => (
+                            <DataTableRow key={alloc.id} dense>
+                              <DataTableCell className="whitespace-nowrap tabular-nums text-foreground">
+                                {formatDateOnly(alloc.allocationDate)}
+                              </DataTableCell>
+                              <DataTableCell>
+                                <StatusBadge
+                                  tone={alloc.kind === "sell" ? "warn" : "info"}
+                                  label={ALLOCATION_KIND_LABELS[alloc.kind] ?? alloc.kind}
+                                />
+                              </DataTableCell>
+                              <DataTableCell className="whitespace-nowrap text-secondary-foreground">
+                                {alloc.sourceAccountName ?? "Standalone"}
+                              </DataTableCell>
+                              <DataTableCell className="text-muted-foreground">
+                                {alloc.note ?? "—"}
+                              </DataTableCell>
+                              <DataTableCell align="right" numeric className="font-medium text-foreground">
+                                {formatSignedInr(alloc.amountInr)}
+                              </DataTableCell>
+                              <DataTableCell align="right">
+                                <Button
+                                  type="button"
+                                  size="xs"
+                                  variant="outline"
+                                  aria-label={`Delete cost allocation ${alloc.id}`}
+                                  onClick={() => deleteAllocationMutation.mutate(alloc.id)}
+                                >
+                                  <Trash2
+                                    className="size-icon-sm text-destructive"
+                                    strokeWidth={1.5}
+                                    aria-hidden="true"
+                                  />
+                                </Button>
+                              </DataTableCell>
+                            </DataTableRow>
+                          ))}
+                        </DataTableBody>
+                      </DataTable>
+                    </div>
+                  </div>
+                ) : null}
 
                 {/* SIPs & matched bank lines (Mutual Funds & ETFs only) */}
                 {isSipEligible(detailQuery.data.holding) ? (
@@ -1327,7 +1445,7 @@ export function InvestmentsPage() {
                 ) : (
                   <p className="rounded-lg border border-border bg-surface-raised p-4 text-xs text-secondary-foreground">
                     Statement holding snapshot only (units, price, and market value from your imported
-                    CAS/holdings).
+                    CAS/holdings; assign cost basis above to track unrealised gains).
                   </p>
                 )}
 

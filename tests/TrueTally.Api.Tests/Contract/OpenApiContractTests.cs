@@ -1503,6 +1503,80 @@ public sealed class OpenApiContractTests
                     return await harness.Client.DeleteAsync("/api/sips/999999");
                 },
             ],
+            ["getInvestmentsOverview"] =
+            [
+                () => harness.CreateAnonymousClient().GetAsync("/api/investments/overview"),
+                async () =>
+                {
+                    await harness.UnlockAsync();
+                    return await harness.Client.GetAsync("/api/investments/overview");
+                },
+            ],
+            ["setStockWalletAccount"] =
+            [
+                () => harness.CreateAnonymousClient().PutAsJsonAsync("/api/investments/wallet", new { accountId = (int?)null }),
+                async () =>
+                {
+                    await harness.UnlockAsync();
+                    return await harness.Client.PutAsJsonAsync("/api/investments/wallet", new { accountId = 999999 });
+                },
+                async () =>
+                {
+                    await harness.UnlockAsync();
+                    return await harness.Client.PutAsJsonAsync("/api/investments/wallet", new { accountId = (int?)null });
+                },
+            ],
+            ["createCostAllocation"] =
+            [
+                () => harness.CreateAnonymousClient().PostAsJsonAsync("/api/investments/cost-allocations", new { }),
+                async () =>
+                {
+                    await harness.UnlockAsync();
+                    return await harness.Client.PostAsJsonAsync("/api/investments/cost-allocations", new { });
+                },
+                async () =>
+                {
+                    await harness.UnlockAsync();
+                    return await harness.Client.PostAsJsonAsync("/api/investments/cost-allocations", new
+                    {
+                        instrumentId = 999999,
+                        allocationDate = "2026-12-01",
+                        amountInr = "1000.00",
+                        kind = "buy",
+                    });
+                },
+            ],
+            ["bulkAllocateStockCost"] =
+            [
+                () => harness.CreateAnonymousClient().PostAsJsonAsync("/api/investments/cost-allocations/bulk", new { }),
+                async () =>
+                {
+                    await harness.UnlockAsync();
+                    return await harness.Client.PostAsJsonAsync("/api/investments/cost-allocations/bulk", new
+                    {
+                        allocationDate = "2026-12-01",
+                        items = Array.Empty<object>(),
+                    });
+                },
+            ],
+            ["deleteCostAllocation"] =
+            [
+                () => harness.CreateAnonymousClient().DeleteAsync("/api/investments/cost-allocations/999999"),
+                async () =>
+                {
+                    await harness.UnlockAsync();
+                    return await harness.Client.DeleteAsync("/api/investments/cost-allocations/999999");
+                },
+            ],
+            ["updateInstrumentTags"] =
+            [
+                () => harness.CreateAnonymousClient().PatchAsJsonAsync("/api/investments/999999/tags", new { sector = "IT" }),
+                async () =>
+                {
+                    await harness.UnlockAsync();
+                    return await harness.Client.PatchAsJsonAsync("/api/investments/999999/tags", new { sector = "IT" });
+                },
+            ],
             ["getNetWorth"] =
             [
                 () => harness.CreateAnonymousClient().GetAsync("/api/net-worth"),

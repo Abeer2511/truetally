@@ -86,6 +86,9 @@ public static class LogEvents
     public const string SipCreated = "portfolio.sip_created";
     public const string SipUpdated = "portfolio.sip_updated";
     public const string SipDeleted = "portfolio.sip_deleted";
+    public const string StockWalletUpdated = "portfolio.stock_wallet_updated";
+    public const string CostAllocationChanged = "portfolio.cost_allocation_changed";
+    public const string InstrumentTagsUpdated = "portfolio.instrument_tags_updated";
 
     public static IReadOnlyList<string> All { get; } = typeof(LogEvents)
         .GetFields(BindingFlags.Public | BindingFlags.Static | BindingFlags.FlattenHierarchy)
