@@ -427,14 +427,14 @@ export function TransfersPanel({ embedded = false }: { embedded?: boolean }) {
       ) : null}
 
       {/* Open Loans / Counterparty Balances (dev-branch carry-over) */}
-      <section className="rounded-xl border border-border bg-card p-5">
+      <section className="tt-glass-card rounded-xl border border-border p-5">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
             <h2 className="text-base font-medium text-foreground">
               Open loans &amp; counterparty balances
             </h2>
             <p className="mt-1 text-xs text-muted-foreground">
-              Tracked on <code className="rounded-sm bg-surface-raised px-1">money_lent</code> accounts so shared expenses and repayments never distort personal income or spending.
+              Tracked on dedicated friend-loan accounts so shared expenses and repayments never distort personal income or spending.
             </p>
           </div>
           <div className="text-right">
@@ -529,19 +529,28 @@ export function TransfersPanel({ embedded = false }: { embedded?: boolean }) {
       </section>
 
       {/* Transfer queue controls + Pair by hand */}
-      <section className="rounded-xl border border-border bg-card p-5">
+      <section className="tt-glass-card rounded-xl border border-border p-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-2">
+          <div
+            role="tablist"
+            aria-label="Filter transfers"
+            className="inline-flex flex-wrap gap-1 rounded-md border border-border bg-surface-raised p-1"
+          >
             {TRANSFER_STATE_FILTERS.map((opt) => (
-              <Button
+              <button
                 key={opt.value || "all"}
                 type="button"
-                size="sm"
-                variant={stateFilter === opt.value ? "default" : "outline"}
+                role="tab"
+                aria-selected={stateFilter === opt.value}
                 onClick={() => setStateFilter(opt.value)}
+                className={
+                  stateFilter === opt.value
+                    ? "tt-transition-action rounded-sm bg-card px-3 py-1 text-xs font-medium text-foreground outline-none focus-visible:ring-2 focus-visible:ring-primary/30"
+                    : "tt-transition-action rounded-sm px-3 py-1 text-xs font-medium text-secondary-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-primary/30"
+                }
               >
                 {opt.label}
-              </Button>
+              </button>
             ))}
           </div>
 
@@ -569,7 +578,7 @@ export function TransfersPanel({ embedded = false }: { embedded?: boolean }) {
                 id="pair-kind"
                 value={pairKind}
                 onChange={(e) => setPairKind(e.target.value as TransferKind)}
-                className="mt-1 w-full rounded-md border border-border bg-card px-3 py-2 text-sm text-foreground"
+                className="mt-1 w-full rounded-md border border-border bg-input-bg px-3 py-2 text-sm text-foreground"
               >
                 {TRANSFER_KIND_OPTIONS.map((k) => (
                   <option key={k.value} value={k.value}>
@@ -603,13 +612,13 @@ export function TransfersPanel({ embedded = false }: { embedded?: boolean }) {
                 placeholder="Search debit narration or VPA..."
                 value={outflowSearch}
                 onChange={(e) => setOutflowSearch(e.target.value)}
-                className="mt-1 w-full rounded-md border border-border bg-card px-3 py-1.5 text-xs text-foreground"
+                className="mt-1 w-full rounded-md border border-border bg-input-bg px-3 py-1 text-xs text-foreground"
               />
               <select
                 id="pair-from"
                 value={fromRef}
                 onChange={(e) => setFromRef(e.target.value)}
-                className="mt-1.5 w-full rounded-md border border-border bg-card px-3 py-2 text-sm text-foreground"
+                className="mt-2 h-nav-row w-full rounded-md border border-border bg-input-bg px-3 text-sm text-foreground"
               >
                 <option value="">Select outflow...</option>
                 {debitLines.map((line) => {
@@ -634,13 +643,13 @@ export function TransfersPanel({ embedded = false }: { embedded?: boolean }) {
                 placeholder="Search credit narration or VPA..."
                 value={inflowSearch}
                 onChange={(e) => setInflowSearch(e.target.value)}
-                className="mt-1 w-full rounded-md border border-border bg-card px-3 py-1.5 text-xs text-foreground"
+                className="mt-1 w-full rounded-md border border-border bg-input-bg px-3 py-1 text-xs text-foreground"
               />
               <select
                 id="pair-to"
                 value={toRef}
                 onChange={(e) => setToRef(e.target.value)}
-                className="mt-1.5 w-full rounded-md border border-border bg-card px-3 py-2 text-sm text-foreground"
+                className="mt-2 h-nav-row w-full rounded-md border border-border bg-input-bg px-3 text-sm text-foreground"
               >
                 <option value="">Select inflow...</option>
                 {(pairKind === "loan_given" || pairKind === "loan_repaid"

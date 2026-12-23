@@ -250,6 +250,28 @@ export function DashboardPage() {
     return subtractMoneyStrings(spending.incomeBase, spending.total);
   }, [spending]);
 
+  // Proportion strip shares (Need / Want / Savings as % of allocated outflow + savings)
+  const proportionShares = useMemo(() => {
+    if (!spending) {
+      return { need: 0, want: 0, savings: 0, hasData: false };
+    }
+    const denom = sumMoneyStrings([
+      spending.byBucket.need,
+      spending.byBucket.want,
+      spending.byBucket.savings,
+      spending.byBucket.unclassified,
+    ]);
+    if (isZeroMoney(denom)) {
+      return { need: 0, want: 0, savings: 0, hasData: false };
+    }
+    return {
+      need: Math.round(moneyToChartPercent(spending.byBucket.need, denom)),
+      want: Math.round(moneyToChartPercent(spending.byBucket.want, denom)),
+      savings: Math.round(moneyToChartPercent(spending.byBucket.savings, denom)),
+      hasData: true,
+    };
+  }, [spending]);
+
   const reviewItemsCount =
     (spending?.unlabelled.count ?? 0)
     + pendingTransfersCount
@@ -279,45 +301,48 @@ export function DashboardPage() {
           id: "income" as const,
           label: "Income",
           value: formatInr(spending.incomeBase),
-          caption: "Click for entries",
+          caption: "View income entries",
           toneClass: "text-positive",
           icon: ArrowUpRight,
-          iconClass: "text-positive",
+          iconBg: "bg-positive-soft text-positive",
         },
         {
           id: "spending" as const,
           label: "Spending",
           value: formatInr(spending.total),
-          caption: "Click for categories",
+          caption: "View categories",
           toneClass: "text-foreground",
           icon: ArrowDownRight,
-          iconClass: "text-primary",
+          iconBg: "bg-primary-soft text-primary",
         },
         {
           id: "savings" as const,
           label: "Savings",
           value: formatInr(spending.byBucket.savings),
-          caption: "Click for investments",
+          caption: "View investments",
           toneClass: "text-foreground",
           icon: Wallet,
-          iconClass: "text-positive",
+          iconBg: "bg-positive-soft text-positive",
         },
         {
           id: "loans" as const,
           label: "Open loans",
           value: formatInr(totalOpenLoans),
-          caption: `${openLoanAccounts.length} unsettled`,
+          caption:
+            openLoanAccounts.length === 0
+              ? "No open loans"
+              : `${openLoanAccounts.length} unsettled`,
           toneClass: "text-secondary-foreground",
           icon: Users,
-          iconClass: "text-info",
+          iconBg: "bg-info-soft text-info",
         },
       ] as const)
     : [];
 
   return (
-    <div className="tt-reveal flex flex-col gap-6">
+    <div className="tt-reveal flex min-w-0 flex-col gap-6">
       <header className="flex flex-wrap items-end justify-between gap-4">
-        <div>
+        <div className="min-w-0">
           <h1 className="text-title font-medium text-foreground">Dashboard</h1>
           <p className="mt-1 text-sm text-secondary-foreground">
             {periodLabel} cashflow cockpit and review status
@@ -332,7 +357,11 @@ export function DashboardPage() {
                 label={spending.isPartial ? "Partial month" : "Full month covered"}
               />
               <span className="rounded-md border border-border bg-card px-3 py-1 text-xs text-secondary-foreground tabular-nums">
-                As of {spending.asOf ? formatDateOnly(spending.asOf) : "missing statements"}
+                {spending.asOf
+                  ? `As of ${formatDateOnly(spending.asOf)}`
+                  : spending.total !== "0.00" || spending.incomeBase !== "0.00"
+                    ? "Calculated from ledger"
+                    : "No statements imported"}
               </span>
               <Link
                 to={reviewLinesHref}
@@ -356,39 +385,67 @@ export function DashboardPage() {
         />
       ) : spending ? (
         <>
-          {/* Hero Instrument Panel */}
+          {/* Frosted Glass Hero Instrument Panel */}
           <MaskReveal delayIndex={0}>
             <section
               aria-label="Cashflow position"
-              className="overflow-hidden rounded-xl border border-border bg-card"
+              className="tt-glass-card overflow-hidden rounded-xl border border-border p-5 sm:p-6"
             >
-              <div className="tt-drafting-grid grid grid-cols-1 gap-6 border-b border-border p-6 lg:grid-cols-12 lg:items-center">
-                <div className="min-w-0 lg:col-span-7">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <p className="text-sm font-medium text-secondary-foreground">
-                      Net cashflow position ({periodLabel})
+              <div className="grid grid-cols-1 gap-6 lg:grid-cols-12 lg:items-center">
+                <div className="flex min-w-0 flex-col justify-between gap-4 lg:col-span-6">
+                  <div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <p className="text-sm font-medium text-secondary-foreground">
+                        Net cashflow position ({periodLabel})
+                      </p>
+                      <span className="inline-flex items-center gap-1 rounded-sm border border-border bg-card px-2 py-1 text-xs text-secondary-foreground">
+                        <ShieldCheck className="size-icon-sm shrink-0 text-primary" strokeWidth={1.5} aria-hidden="true" />
+                        Transfers and loans excluded
+                      </span>
+                    </div>
+                    <p
+                      className={cn(
+                        "mt-3 text-hero font-medium tabular-nums",
+                        isNegativeMoney(netCashflow) ? "text-destructive" : "text-foreground",
+                      )}
+                    >
+                      {isNegativeMoney(netCashflow)
+                        ? `-${formatInr(absMoneyString(netCashflow))}`
+                        : formatInr(netCashflow)}
                     </p>
-                    <span className="inline-flex items-center gap-1 rounded-sm border border-border bg-card px-2 py-1 text-xs text-muted-foreground">
-                      <ShieldCheck className="size-icon-sm shrink-0 text-primary" strokeWidth={1.5} aria-hidden="true" />
-                      Transfers and loans excluded
-                    </span>
+                    <p className="mt-2 text-xs text-muted-foreground tabular-nums">
+                      {spending.asOf
+                        ? `Income minus spending · As of ${formatDateOnly(spending.asOf)} · Cash share ${formatSharePercent(spending.cashShare)}`
+                        : spending.total !== "0.00" || spending.incomeBase !== "0.00"
+                          ? `Income minus spending · ${periodLabel} · Cash share ${formatSharePercent(spending.cashShare)}`
+                          : "Import a statement for this month to see cashflow coverage"}
+                    </p>
                   </div>
-                  <p
-                    className={cn(
-                      "mt-3 text-hero font-medium tabular-nums",
-                      isNegativeMoney(netCashflow) ? "text-destructive" : "text-foreground",
-                    )}
-                  >
-                    {isNegativeMoney(netCashflow)
-                      ? `-${formatInr(absMoneyString(netCashflow))}`
-                      : formatInr(netCashflow)}
-                  </p>
-                  <p className="mt-2 text-xs text-muted-foreground tabular-nums">
-                    Income minus spending · As of {spending.asOf ? formatDateOnly(spending.asOf) : "uncovered"} · Cash share {formatSharePercent(spending.cashShare)}
-                  </p>
+
+                  {/* Inline proportion strip inspired by reference */}
+                  <div className="grid grid-cols-3 gap-2 rounded-lg border border-border bg-surface-raised p-2 text-center text-xs tabular-nums">
+                    <div className="rounded-md bg-card px-2 py-2">
+                      <p className="font-medium text-foreground">
+                        {proportionShares.hasData ? `${proportionShares.need}%` : "0%"}
+                      </p>
+                      <p className="text-muted-foreground">Need</p>
+                    </div>
+                    <div className="rounded-md bg-card px-2 py-2">
+                      <p className="font-medium text-info">
+                        {proportionShares.hasData ? `${proportionShares.want}%` : "0%"}
+                      </p>
+                      <p className="text-muted-foreground">Want</p>
+                    </div>
+                    <div className="rounded-md bg-card px-2 py-2">
+                      <p className="font-medium text-positive">
+                        {proportionShares.hasData ? `${proportionShares.savings}%` : "0%"}
+                      </p>
+                      <p className="text-muted-foreground">Savings</p>
+                    </div>
+                  </div>
                 </div>
 
-                <div className="lg:col-span-5">
+                <div className="min-w-0 lg:col-span-6">
                   <AllocationDotMatrix
                     incomeBase={spending.incomeBase}
                     need={spending.byBucket.need}
@@ -407,48 +464,50 @@ export function DashboardPage() {
                   />
                 </div>
               </div>
-
-              {/* 4 interactive clickable metric tiles */}
-              <div className="grid grid-cols-1 divide-y divide-border sm:grid-cols-2 sm:divide-y-0 lg:grid-cols-4 lg:divide-x">
-                {metricTiles.map((tile) => {
-                  const Icon = tile.icon;
-                  const active = metricDrawer === tile.id;
-                  return (
-                    <button
-                      key={tile.id}
-                      type="button"
-                      onClick={() => setMetricDrawer(tile.id)}
-                      aria-expanded={active}
-                      className={cn(
-                        "tt-transition-action tt-press group flex items-center justify-between gap-3 p-5 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/30",
-                        active ? "bg-primary-soft" : "bg-card hover:bg-surface-raised",
-                      )}
-                    >
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-2 text-xs text-muted-foreground">
-                          <Icon className={cn("size-icon-sm shrink-0", tile.iconClass)} strokeWidth={1.5} aria-hidden="true" />
-                          <span>{tile.label}</span>
-                        </div>
-                        <p className={cn("mt-2 text-figure font-medium tabular-nums", tile.toneClass)}>
-                          {tile.value}
-                        </p>
-                        <p className="mt-1 text-xs text-muted-foreground">{tile.caption}</p>
-                      </div>
-                      <ChevronRight
-                        className="size-icon-sm shrink-0 text-muted-foreground group-hover:text-primary"
-                        strokeWidth={1.5}
-                        aria-hidden="true"
-                      />
-                    </button>
-                  );
-                })}
-              </div>
             </section>
           </MaskReveal>
 
+          {/* 4 distinct frosted-glass clickable metric cards */}
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            {metricTiles.map((tile) => {
+              const Icon = tile.icon;
+              const active = metricDrawer === tile.id;
+              return (
+                <button
+                  key={tile.id}
+                  type="button"
+                  onClick={() => setMetricDrawer(tile.id)}
+                  aria-expanded={active}
+                  className={cn(
+                    "tt-transition-action tt-press tt-glass-card group flex items-center justify-between gap-3 rounded-xl border p-5 text-left outline-none focus-visible:ring-2 focus-visible:ring-primary/30",
+                    active ? "border-primary bg-primary-soft" : "border-border hover:border-primary/60",
+                  )}
+                >
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2">
+                      <span className={cn("flex size-8 items-center justify-center rounded-md", tile.iconBg)}>
+                        <Icon className="size-icon-sm shrink-0" strokeWidth={1.5} aria-hidden="true" />
+                      </span>
+                      <span className="text-xs font-medium text-secondary-foreground">{tile.label}</span>
+                    </div>
+                    <p className={cn("mt-3 text-figure font-medium tabular-nums", tile.toneClass)}>
+                      {tile.value}
+                    </p>
+                    <p className="mt-1 text-xs text-muted-foreground">{tile.caption}</p>
+                  </div>
+                  <ChevronRight
+                    className="size-icon-sm shrink-0 text-muted-foreground group-hover:text-primary"
+                    strokeWidth={1.5}
+                    aria-hidden="true"
+                  />
+                </button>
+              );
+            })}
+          </div>
+
           {/* Primary 2/3 interactive chart studio + 1/3 action rail */}
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-            <div className="lg:col-span-8">
+            <div className="min-w-0 lg:col-span-8">
               <MaskReveal delayIndex={1}>
                 <DashboardChartCard
                   trend={trend}
@@ -460,7 +519,7 @@ export function DashboardPage() {
               </MaskReveal>
             </div>
 
-            <div className="flex flex-col gap-4 lg:col-span-4">
+            <div className="flex min-w-0 flex-col gap-4 lg:col-span-4">
               <WidgetCard
                 title="Review queue"
                 subtitle={periodLabel}
@@ -475,7 +534,9 @@ export function DashboardPage() {
               >
                 {reviewItemsCount === 0 ? (
                   <div className="flex items-center gap-4">
-                    <MascotIllustration size="sm" />
+                    <div className="shrink-0 rounded-lg border border-border bg-card p-2">
+                      <MascotIllustration size="sm" />
+                    </div>
                     <div className="min-w-0">
                       <p className="text-sm font-medium text-foreground">All caught up</p>
                       <p className="mt-1 text-xs text-secondary-foreground">
@@ -646,7 +707,7 @@ export function DashboardPage() {
             </div>
           </div>
 
-          {/* Filterable, clickable Recent ledger entries */}
+          {/* Filterable, clickable Recent ledger entries (responsive across 390px) */}
           <WidgetCard
             title="Recent ledger entries"
             subtitle={`Click any row in ${periodLabel} to inspect its balanced postings`}
@@ -704,18 +765,20 @@ export function DashboardPage() {
               <DataTable ariaLabel="Recent ledger entries">
                 <DataTableHead>
                   <tr>
-                    <DataTableHeaderCell className="pl-5">Date</DataTableHeaderCell>
+                    <DataTableHeaderCell className="pl-4 sm:pl-5">Date</DataTableHeaderCell>
                     <DataTableHeaderCell>Description</DataTableHeaderCell>
-                    <DataTableHeaderCell>Kind</DataTableHeaderCell>
-                    <DataTableHeaderCell>Source</DataTableHeaderCell>
+                    <DataTableHeaderCell className="hidden sm:table-cell">Kind</DataTableHeaderCell>
+                    <DataTableHeaderCell className="hidden md:table-cell">Source</DataTableHeaderCell>
                     <DataTableHeaderCell align="right">Amount</DataTableHeaderCell>
-                    <DataTableHeaderCell className="pr-5" aria-label="Inspect" />
+                    <DataTableHeaderCell className="pr-4 sm:pr-5" aria-label="Inspect" />
                   </tr>
                 </DataTableHead>
                 <DataTableBody>
                   {filteredRecentEntries.map((entry) => {
                     const amount = formatEntryHeadlineAmount(entry);
                     const isSelected = selectedEntry?.id === entry.id;
+                    const accountName =
+                      entry.source ? accountsById.get(entry.source.accountId)?.name : null;
                     return (
                       <DataTableRow
                         key={entry.id}
@@ -734,28 +797,24 @@ export function DashboardPage() {
                         }}
                         className="cursor-pointer outline-none focus-visible:bg-surface-raised focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/30"
                       >
-                        <DataTableCell className="pl-5 whitespace-nowrap text-xs text-muted-foreground tabular-nums">
+                        <DataTableCell className="pl-4 sm:pl-5 whitespace-nowrap text-xs text-muted-foreground tabular-nums">
                           {formatDateOnly(entry.entryDate)}
                         </DataTableCell>
-                        <DataTableCell className="truncate font-medium text-foreground">
+                        <DataTableCell className="max-w-44 truncate font-medium text-foreground sm:max-w-none">
                           {entry.description}
                         </DataTableCell>
-                        <DataTableCell>
+                        <DataTableCell className="hidden sm:table-cell">
                           <span className="rounded-sm bg-surface-raised px-2 py-0 text-xs text-secondary-foreground">
                             {ENTRY_KIND_LABELS[entry.kind] ?? entry.kind}
                           </span>
                         </DataTableCell>
-                        <DataTableCell className="text-xs text-muted-foreground tabular-nums">
-                          {entry.source
-                            ? `Line #${entry.source.accountId}`
-                            : entry.origin === "manual"
-                              ? "Manual"
-                              : `Entry #${entry.id}`}
+                        <DataTableCell className="hidden text-xs text-muted-foreground md:table-cell">
+                          {accountName ?? (entry.origin === "manual" ? "Manual" : "Statement")}
                         </DataTableCell>
-                        <DataTableCell numeric className={cn("font-medium", amount.toneClass)}>
+                        <DataTableCell numeric className={cn("font-medium whitespace-nowrap", amount.toneClass)}>
                           {amount.text}
                         </DataTableCell>
-                        <DataTableCell align="right" className="pr-5 text-muted-foreground">
+                        <DataTableCell align="right" className="pr-4 sm:pr-5 text-muted-foreground">
                           <ChevronRight className="ml-auto size-icon-sm" strokeWidth={1.5} aria-hidden="true" />
                         </DataTableCell>
                       </DataTableRow>
@@ -768,7 +827,7 @@ export function DashboardPage() {
         </>
       ) : null}
 
-      {/* Drill-down drawers */}
+      {/* Drill-down drawers (portaled to document.body) */}
       <MetricBreakdownDrawer
         kind={metricDrawer}
         onClose={() => setMetricDrawer(null)}

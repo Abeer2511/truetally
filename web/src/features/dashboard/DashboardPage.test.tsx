@@ -178,7 +178,7 @@ describe("DashboardPage", () => {
     expect(screen.getAllByText(/November 2026/).length).toBeGreaterThanOrEqual(1);
 
     // Click Spending hero tile -> opens Spending breakdown drawer with ranked categories
-    fireEvent.click(screen.getByRole("button", { name: /Spending.*Click for categories/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Spending.*View categories/i }));
     expect(await screen.findByRole("dialog", { name: /Spending breakdown/i })).toBeInTheDocument();
     expect(screen.getByText("Groceries")).toBeInTheDocument();
     expect(screen.getByText("Dining")).toBeInTheDocument();
@@ -188,7 +188,7 @@ describe("DashboardPage", () => {
     });
 
     // Click Income hero tile -> fetches income entries drawer
-    fireEvent.click(screen.getByRole("button", { name: /Income.*Click for entries/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Income.*View income entries/i }));
     expect(await screen.findByRole("dialog", { name: /Income breakdown/i })).toBeInTheDocument();
     expect(await screen.findByText("Monthly salary")).toBeInTheDocument();
     fireEvent.keyDown(window, { key: "Escape" });
@@ -201,7 +201,7 @@ describe("DashboardPage", () => {
     const entryDialog = await screen.findByRole("dialog", { name: "Grocery market" });
     expect(entryDialog).toHaveTextContent("Primary SBI");
     expect(entryDialog).toHaveTextContent("Groceries");
-    expect(entryDialog).toHaveTextContent("Postings sum check: ₹0.00");
+    expect(entryDialog).toHaveTextContent("Balanced double-entry (net ₹0.00)");
   });
 
   it("shows the static mascot in the all-caught-up review queue state", async () => {

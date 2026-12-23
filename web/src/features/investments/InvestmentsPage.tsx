@@ -240,31 +240,31 @@ export function InvestmentsPage() {
 
   return (
     <div className="tt-reveal flex flex-col gap-6">
-      <header className="flex flex-wrap items-start justify-between gap-4">
-        <div>
+      <header className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+        <div className="min-w-0 flex-1">
           <h1 className="text-title font-medium text-foreground">Investments</h1>
           <p className="mt-1 text-sm text-secondary-foreground">
             Track mutual fund, stock, bond, and NPS holdings from your imported statements. Open a mutual fund to link
             SIPs and view matching bank statement debits inside.
           </p>
         </div>
-        <Button asChild variant="outline" size="sm">
+        <Button asChild variant="outline" size="sm" className="shrink-0 self-start">
           <Link to="/import">Import CAS / Holdings</Link>
         </Button>
       </header>
 
       <section className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4" aria-label="Portfolio summary">
-        <div className="rounded-lg border border-border bg-card p-5">
+        <div className="tt-glass-card rounded-xl border border-border p-5">
           <p className="text-xs text-muted-foreground">Total holdings</p>
           <p className="mt-1 text-figure font-medium tabular-nums text-foreground">{formatInr(summary.total)}</p>
         </div>
-        <div className="rounded-lg border border-border bg-card p-5">
+        <div className="tt-glass-card rounded-xl border border-border p-5">
           <p className="text-xs text-muted-foreground">Mutual funds</p>
           <p className="mt-1 text-figure font-medium tabular-nums text-foreground">{formatInr(summary.mfTotal)}</p>
           {summary.mfGain !== null ? (
             <p
               className={cn(
-                "mt-0.5 text-xs tabular-nums",
+                "mt-1 text-xs tabular-nums",
                 isNegativeMoney(summary.mfGain) ? "text-destructive" : "text-positive",
               )}
             >
@@ -272,17 +272,21 @@ export function InvestmentsPage() {
             </p>
           ) : null}
         </div>
-        <div className="rounded-lg border border-border bg-card p-5">
+        <div className="tt-glass-card rounded-xl border border-border p-5">
           <p className="text-xs text-muted-foreground">Stocks &amp; ETFs</p>
           <p className="mt-1 text-figure font-medium tabular-nums text-foreground">{formatInr(summary.stockTotal)}</p>
         </div>
-        <div className="rounded-lg border border-border bg-card p-5">
+        <div className="tt-glass-card rounded-xl border border-border p-5">
           <p className="text-xs text-muted-foreground">Active SIPs</p>
           <p className="mt-1 text-figure font-medium tabular-nums text-foreground">{formatInr(summary.monthlySip)}/mo</p>
         </div>
       </section>
 
-      <div className="flex flex-wrap gap-2" role="tablist" aria-label="Investment categories">
+      <div
+        className="inline-flex w-fit flex-wrap gap-1 rounded-lg border border-border bg-surface-raised p-1"
+        role="tablist"
+        aria-label="Investment categories"
+      >
         {TABS.map((tab) => {
           const count = holdings.filter((h) => matchesTab(h, tab.id)).length;
           const isSelected = activeTab === tab.id;
@@ -298,10 +302,10 @@ export function InvestmentsPage() {
                 setSipError(null);
               }}
               className={cn(
-                "rounded-md border px-3 py-1.5 text-xs font-medium transition-colors",
+                "tt-transition-action rounded-md px-3 py-1 text-xs font-medium outline-none focus-visible:ring-2 focus-visible:ring-primary/30",
                 isSelected
-                  ? "border-primary bg-primary-soft text-primary"
-                  : "border-border bg-card text-secondary-foreground hover:bg-surface-raised hover:text-foreground",
+                  ? "bg-card text-foreground"
+                  : "text-secondary-foreground hover:text-foreground",
               )}
             >
               {tab.label} ({count})
@@ -313,7 +317,7 @@ export function InvestmentsPage() {
       {investmentsQuery.isLoading ? (
         <p className="text-sm text-muted-foreground">Loading holdings...</p>
       ) : tabHoldings.length === 0 ? (
-        <section className="rounded-lg border border-border bg-card p-6 text-sm text-secondary-foreground">
+        <section className="tt-glass-card rounded-xl border border-border p-6 text-sm text-secondary-foreground">
           No holdings in this category yet. Import a CDSL CAS PDF (or INDmoney holdings file for US stocks) on{" "}
           <Link to="/import" className="font-medium text-primary underline">
             Import

@@ -34,6 +34,32 @@ import { PortfolioSections } from "./PortfolioSections";
 type CreatableAccountKind = Exclude<Account["kind"], "clearing">;
 type AccountInstitution = Account["institution"];
 
+const ACCOUNT_KIND_DISPLAY: Record<string, string> = {
+  savings: "Savings",
+  credit_card: "Credit card",
+  cash: "Cash",
+  fd: "Fixed deposit",
+  rd: "Recurring deposit",
+  loan: "Loan",
+  epf: "EPF",
+  ppf: "PPF",
+  investment: "Investment",
+  us_broker: "US broker",
+  money_lent: "Personal loan",
+  clearing: "Clearing",
+};
+
+const INSTITUTION_DISPLAY: Record<string, string> = {
+  sbi: "SBI",
+  axis: "Axis",
+  icici: "ICICI",
+  cdsl: "CDSL",
+  indmoney: "INDmoney",
+  self: "Self",
+  employer: "Employer",
+  government: "Government",
+};
+
 function requiresMaskedIdentifier(kind: CreatableAccountKind): boolean {
   return (
     kind === "savings"
@@ -1411,7 +1437,7 @@ export function AccountsPage() {
                       <th className="pr-4 font-medium">Name</th>
                       <th className="pr-4 font-medium">Kind</th>
                       <th className="pr-4 font-medium">Institution</th>
-                      <th className="pr-4 text-right font-medium">Balance</th>
+                      <th className="pr-6 text-right font-medium">Balance</th>
                       <th className="pr-4 font-medium">As of</th>
                       <th className="pr-4 font-medium">Covered to</th>
                       <th className="pr-4 font-medium">Status</th>
@@ -1447,11 +1473,15 @@ export function AccountsPage() {
                             ) : null}
                           </div>
                         </td>
-                        <td className="pr-4 text-secondary-foreground">{account.kind}</td>
-                        <td className="pr-4 text-secondary-foreground">{account.institution}</td>
+                        <td className="pr-4 text-secondary-foreground">
+                          {ACCOUNT_KIND_DISPLAY[account.kind] ?? account.kind}
+                        </td>
+                        <td className="pr-4 text-secondary-foreground">
+                          {INSTITUTION_DISPLAY[account.institution.toLowerCase()] ?? account.institution}
+                        </td>
                         <td
                           className={cn(
-                            "pr-4 text-right font-medium tabular-nums",
+                            "pr-6 text-right font-medium whitespace-nowrap tabular-nums",
                             isNegativeMoney(account.balance) ? "text-destructive" : "text-foreground",
                           )}
                         >
@@ -1503,12 +1533,12 @@ export function AccountsPage() {
                                 role="menu"
                                 aria-label={`Account menu for ${account.name}`}
                                 onClick={(event) => event.stopPropagation()}
-                                className="absolute right-0 top-full z-20 mt-1 min-w-36 rounded-md border border-border bg-card p-1 text-left shadow-sm"
+                                className="tt-glass-strong absolute right-0 top-full z-20 mt-1 min-w-36 rounded-md border border-border p-1 text-left"
                               >
                                 <button
                                   type="button"
                                   role="menuitem"
-                                  className="block w-full rounded px-3 py-1.5 text-left text-xs text-foreground hover:bg-muted/50"
+                                  className="block w-full rounded px-3 py-2 text-left text-xs text-foreground hover:bg-surface-raised"
                                   onClick={() => {
                                     setOpenMenuAccountId(null);
                                     if (account.archived) {
@@ -1525,7 +1555,7 @@ export function AccountsPage() {
                                   <button
                                     type="button"
                                     role="menuitem"
-                                    className="block w-full rounded px-3 py-1.5 text-left text-xs text-destructive hover:bg-destructive-soft"
+                                    className="block w-full rounded px-3 py-2 text-left text-xs text-destructive hover:bg-destructive-soft"
                                     onClick={() => {
                                       setOpenMenuAccountId(null);
                                       setActionError(null);
@@ -1562,7 +1592,7 @@ export function AccountsPage() {
                         <th className="pr-4 font-medium">Kind</th>
                         <th className="pr-4 font-medium">Institution</th>
                         <th className="pr-4 font-medium">Terms &amp; maturity</th>
-                        <th className="pr-4 text-right font-medium">Balance</th>
+                        <th className="pr-6 text-right font-medium">Balance</th>
                         <th className="pr-4 font-medium">Status</th>
                         <th className="text-right font-medium">Actions</th>
                       </tr>
@@ -1596,8 +1626,12 @@ export function AccountsPage() {
                               ) : null}
                             </div>
                           </td>
-                          <td className="pr-4 text-secondary-foreground">{account.kind}</td>
-                          <td className="pr-4 text-secondary-foreground">{account.institution}</td>
+                          <td className="pr-4 text-secondary-foreground">
+                            {ACCOUNT_KIND_DISPLAY[account.kind] ?? account.kind}
+                          </td>
+                          <td className="pr-4 text-secondary-foreground">
+                            {INSTITUTION_DISPLAY[account.institution.toLowerCase()] ?? account.institution}
+                          </td>
                           <td className="pr-4 text-xs text-secondary-foreground tabular-nums">
                             {account.maturityDate ? (
                               <div>Matures {formatDateOnly(account.maturityDate)}</div>
@@ -1620,7 +1654,7 @@ export function AccountsPage() {
                           </td>
                           <td
                             className={cn(
-                              "pr-4 text-right font-medium tabular-nums",
+                              "pr-6 text-right font-medium whitespace-nowrap tabular-nums",
                               isNegativeMoney(account.balance) ? "text-destructive" : "text-foreground",
                             )}
                           >
@@ -1688,13 +1722,13 @@ export function AccountsPage() {
                                   role="menu"
                                   aria-label={`Account menu for ${account.name}`}
                                   onClick={(event) => event.stopPropagation()}
-                                  className="absolute right-0 top-full z-20 mt-1 min-w-36 rounded-md border border-border bg-card p-1 text-left shadow-sm"
+                                  className="tt-glass-strong absolute right-0 top-full z-20 mt-1 min-w-36 rounded-md border border-border p-1 text-left"
                                 >
                                   {!account.archived ? (
                                     <button
                                       type="button"
                                       role="menuitem"
-                                      className="block w-full rounded px-3 py-1.5 text-left text-xs text-foreground hover:bg-muted/50"
+                                      className="block w-full rounded px-3 py-2 text-left text-xs text-foreground hover:bg-surface-raised"
                                       onClick={() => startRolloverDeposit(account)}
                                     >
                                       Roll over
@@ -1703,7 +1737,7 @@ export function AccountsPage() {
                                   <button
                                     type="button"
                                     role="menuitem"
-                                    className="block w-full rounded px-3 py-1.5 text-left text-xs text-foreground hover:bg-muted/50"
+                                    className="block w-full rounded px-3 py-2 text-left text-xs text-foreground hover:bg-surface-raised"
                                     onClick={() => {
                                       setOpenMenuAccountId(null);
                                       if (account.archived) {
@@ -1720,7 +1754,7 @@ export function AccountsPage() {
                                     <button
                                       type="button"
                                       role="menuitem"
-                                      className="block w-full rounded px-3 py-1.5 text-left text-xs text-destructive hover:bg-destructive-soft"
+                                      className="block w-full rounded px-3 py-2 text-left text-xs text-destructive hover:bg-destructive-soft"
                                       onClick={() => {
                                         setOpenMenuAccountId(null);
                                         setActionError(null);

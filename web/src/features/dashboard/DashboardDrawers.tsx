@@ -65,6 +65,19 @@ interface MetricBreakdownDrawerProps {
   onSelectEntry: (entry: EntryItem) => void;
 }
 
+function formatBucketLabel(bucket: string): string {
+  switch (bucket) {
+    case "need":
+      return "Need";
+    case "want":
+      return "Want";
+    case "savings":
+      return "Savings";
+    default:
+      return "Other";
+  }
+}
+
 export function MetricBreakdownDrawer({
   kind,
   onClose,
@@ -148,7 +161,7 @@ export function MetricBreakdownDrawer({
     },
     loans: {
       title: `Open loans`,
-      description: `Unsettled money lent balances (excluded from income and spending)`,
+      description: `Unsettled personal loan balances (excluded from income and spending)`,
     },
   };
 
@@ -220,7 +233,7 @@ export function MetricBreakdownDrawer({
                 {formatInr(spending.incomeBase)}
               </p>
               <p className="mt-1 text-xs text-muted-foreground tabular-nums">
-                As of {spending.asOf ? formatDateOnly(spending.asOf) : "missing statements"}
+                {spending.asOf ? `As of ${formatDateOnly(spending.asOf)}` : "No statements imported yet"}
               </p>
             </div>
           ) : null}
@@ -290,7 +303,7 @@ export function MetricBreakdownDrawer({
                     <span className="min-w-0 truncate font-medium text-foreground">
                       {cat.name}
                       <span className="ml-2 text-xs font-normal text-muted-foreground">
-                        {cat.bucket} · {cat.count}
+                        {formatBucketLabel(cat.bucket)} · {cat.count}
                       </span>
                     </span>
                     <span className="shrink-0 font-medium text-foreground tabular-nums">
@@ -308,7 +321,7 @@ export function MetricBreakdownDrawer({
                       y={0}
                       width={Math.max(1, pct)}
                       height={3}
-                      fill={cat.bucket === "need" ? "var(--primary)" : "var(--info)"}
+                      fill={cat.bucket === "need" ? "var(--chart-need)" : "var(--chart-want)"}
                     />
                   </svg>
                 </div>
@@ -351,9 +364,6 @@ export function MetricBreakdownDrawer({
             <p className="text-xs text-muted-foreground">Savings &amp; investments ({periodLabel})</p>
             <p className="mt-1 text-figure font-medium text-foreground tabular-nums">
               {formatInr(spending.byBucket.savings)}
-            </p>
-            <p className="mt-1 text-xs text-muted-foreground tabular-nums">
-              Cash share of spending: {formatSharePercent(spending.cashShare)}
             </p>
           </div>
 
@@ -403,7 +413,9 @@ export function MetricBreakdownDrawer({
               {formatInr(totalOpenLoans)}
             </p>
             <p className="mt-1 text-xs text-muted-foreground">
-              {openLoanAccounts.length} unsettled {openLoanAccounts.length === 1 ? "person" : "people"}
+              {openLoanAccounts.length === 0
+                ? "No open personal loans"
+                : `${openLoanAccounts.length} unsettled ${openLoanAccounts.length === 1 ? "person" : "people"}`}
             </p>
           </div>
 
@@ -538,7 +550,9 @@ export function EntryDetailDrawer({
               {formatInr(computeEntryPositiveTotal(entry))}
             </p>
             <p className="mt-1 text-xs text-muted-foreground tabular-nums">
-              Postings sum check: {formatInr(balanceSum)}
+              {isZeroMoney(balanceSum)
+                ? "Balanced double-entry (net ₹0.00)"
+                : `Net sum: ${formatInr(balanceSum)}`}
             </p>
           </div>
 
@@ -578,7 +592,7 @@ export function EntryDetailDrawer({
                         ) : null}
                       </DataTableCell>
                       <DataTableCell className="text-xs text-secondary-foreground">
-                        {posting.bucket ?? "—"}
+                        {posting.bucket !== "none" ? formatBucketLabel(posting.bucket) : "—"}
                       </DataTableCell>
                       <DataTableCell
                         numeric

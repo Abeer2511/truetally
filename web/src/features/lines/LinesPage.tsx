@@ -1918,7 +1918,7 @@ export function LinesPage({
                                   }
                                   title={
                                     isUnclassified
-                                      ? "Classify this line before pairing"
+                                      ? "Label this line before pairing"
                                       : isPaired && !hasMoneyLentSplit
                                         ? "Already paired in a confirmed transfer"
                                         : isPaired && hasMoneyLentSplit

@@ -14,7 +14,7 @@ function renderInlineMarkdown(text: string): ReactNode[] {
       return (
         <code
           key={idx}
-          className="rounded-sm bg-surface-raised px-1 py-0.5 font-mono text-xs text-foreground"
+          className="rounded-sm bg-surface-raised px-1 py-0 font-mono text-xs text-foreground"
         >
           {part.slice(1, -1)}
         </code>
@@ -24,7 +24,7 @@ function renderInlineMarkdown(text: string): ReactNode[] {
     if (part.startsWith("**") && part.endsWith("**") && part.length >= 4) {
       return (
         <strong key={idx} className="font-semibold text-foreground">
-          {part.slice(2, -2)}
+          {renderInlineMarkdown(part.slice(2, -2))}
         </strong>
       );
     }
@@ -156,7 +156,7 @@ export function KnowledgeBasePage({
         </div>
       </header>
 
-      <section className="flex flex-col gap-3 rounded-lg border border-border bg-card p-4">
+      <section className="tt-glass-card flex flex-col gap-3 rounded-xl border border-border p-4">
         <div className="relative">
           <Search
             className="pointer-events-none absolute left-3 top-1/2 size-icon-sm -translate-y-1/2 text-muted-foreground"
@@ -168,7 +168,7 @@ export function KnowledgeBasePage({
             value={searchQuery}
             onChange={(event) => setSearchQuery(event.target.value)}
             placeholder="Search questions, tags, or topics (e.g. RD, pair, LRS, reversal)..."
-            className="h-nav-row w-full rounded-md border border-input bg-background pl-9 pr-3 text-sm text-foreground placeholder:text-muted-foreground"
+            className="h-nav-row w-full rounded-md border border-input bg-input-bg pl-10 pr-3 text-sm text-foreground placeholder:text-muted-foreground"
           />
         </div>
 
@@ -211,10 +211,10 @@ export function KnowledgeBasePage({
                   aria-current={isActive ? "true" : undefined}
                   onClick={() => setSelectedId(article.id)}
                   className={cn(
-                    "flex flex-col items-start gap-1.5 rounded-lg border p-4 text-left transition-colors",
+                    "tt-transition-action flex flex-col items-start gap-2 rounded-xl border p-4 text-left",
                     isActive
                       ? "border-primary bg-primary-soft"
-                      : "border-border bg-card hover:bg-surface-raised",
+                      : "tt-glass-card border-border hover:bg-surface-raised",
                   )}
                 >
                   <StatusBadge tone={isActive ? "info" : "neutral"} label={article.category} />
@@ -225,7 +225,7 @@ export function KnowledgeBasePage({
           </aside>
 
           {activeArticle ? (
-            <article className="flex flex-col gap-4 rounded-lg border border-border bg-card p-6 lg:col-span-2">
+            <article className="tt-glass-card flex flex-col gap-4 rounded-xl border border-border p-6 lg:col-span-2">
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-4">
                 <div>
                   <StatusBadge tone="info" label={activeArticle.category} />
@@ -241,11 +241,11 @@ export function KnowledgeBasePage({
               </div>
 
               {activeArticle.tags.length > 0 ? (
-                <div className="flex flex-wrap gap-1.5 border-t border-border pt-4">
+                <div className="flex flex-wrap gap-2 border-t border-border pt-4">
                   {activeArticle.tags.map((tag) => (
                     <span
                       key={tag}
-                      className="rounded-sm bg-surface-raised px-2 py-0.5 text-xs text-muted-foreground"
+                      className="rounded-sm bg-surface-raised px-2 py-0 text-xs text-muted-foreground"
                     >
                       #{tag}
                     </span>

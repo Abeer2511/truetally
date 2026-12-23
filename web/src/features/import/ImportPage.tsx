@@ -115,6 +115,30 @@ function isValidUsdInrRate(raw: string): boolean {
   return USD_INR_RATE_PATTERN.test(trimmed) && /[1-9]/.test(trimmed);
 }
 
+const DOC_TYPE_LABELS: Record<string, string> = {
+  sbi_statement: "SBI savings",
+  axis_statement: "Axis savings",
+  axis_card: "Axis credit card",
+  sbi_card: "SBI credit card",
+  icici_card: "ICICI credit card",
+  payslip: "Payslip",
+  form_16: "Form 16",
+  epf_passbook: "EPF passbook",
+  ppf_statement: "PPF statement",
+  cdsl_cas: "CDSL CAS",
+  indmoney_lrs: "INDmoney LRS",
+  indmoney_wallet: "INDmoney wallet",
+  indmoney_holdings: "INDmoney holdings",
+};
+
+const DOC_STATUS_LABELS: Record<string, string> = {
+  received: "Queued",
+  parsed: "Ready to commit",
+  committed: "Committed",
+  undone: "Undone",
+  rejected: "Needs review",
+};
+
 function getLiveAccountMismatchWarning(
   docType: DocType,
   selectedAccount: Account | undefined,
@@ -557,8 +581,6 @@ export function ImportPage() {
       ? "Enter a positive USD to INR rate (up to 6 decimal places, e.g. 86.50)."
       : null;
 
-  const lastImportedDoc = documents.find((d) => d.status === "committed") ?? documents[0];
-
   return (
     <div className="tt-reveal flex flex-col gap-6">
       <header className="flex flex-wrap items-start justify-between gap-4">
@@ -568,22 +590,12 @@ export function ImportPage() {
             Upload unlocked bank PDFs or exports, review extracted lines across tabs, then commit or undo.
           </p>
         </div>
-        <div className="rounded-lg border border-border bg-card px-3 py-2 text-xs text-secondary-foreground">
-          <span className="text-muted-foreground">Last import: </span>
-          <span className="font-medium text-foreground tabular-nums">
-            {documentsQuery.isLoading
-              ? "Checking..."
-              : lastImportedDoc
-                ? formatTimestamp(lastImportedDoc.receivedAt)
-                : "None yet"}
-          </span>
-        </div>
       </header>
 
       {llmUsageQuery.data && llmUsageSummary ? (
         <section
           aria-label="OpenAI key and monthly usage"
-          className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-card px-4 py-3 text-xs"
+          className="tt-glass-card flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border px-4 py-3 text-xs"
         >
           <div className="flex flex-wrap items-center gap-2">
             <StatusBadge tone={llmUsageSummary.tone} label={llmUsageSummary.badgeLabel} />
@@ -618,8 +630,8 @@ export function ImportPage() {
           handleFiles(event.dataTransfer.files);
         }}
         className={cn(
-          "tt-transition-action flex flex-col items-center justify-center gap-3 rounded-lg border border-dashed p-8 text-center",
-          isDragging ? "border-primary bg-primary-soft" : "border-border bg-card",
+          "tt-transition-action flex flex-col items-center justify-center gap-3 rounded-xl border-2 border-dashed p-8 text-center",
+          isDragging ? "border-primary bg-primary-soft" : "border-primary/45 bg-surface-raised",
         )}
       >
         <Upload className="h-icon-box w-icon-box text-primary" aria-hidden="true" />
@@ -649,7 +661,7 @@ export function ImportPage() {
                   setUploadAccountId((prev) => (prev === "multi" ? "" : prev));
                 }
               }}
-              className="h-nav-row rounded-md border border-input bg-card px-3 text-sm text-foreground"
+              className="h-nav-row rounded-md border border-input bg-input-bg px-3 text-sm text-foreground"
             >
               <option value="">Auto-detect</option>
               {UPLOAD_DOC_TYPE_OPTIONS.map((opt) => (
@@ -689,7 +701,7 @@ export function ImportPage() {
                   setActionError(null);
                 }
               }}
-              className="h-nav-row rounded-md border border-input bg-card px-3 text-sm text-foreground"
+              className="h-nav-row rounded-md border border-input bg-input-bg px-3 text-sm text-foreground"
             >
               <option value="">Select account...</option>
               {allowsMultiAccountUpload ? (
@@ -887,7 +899,7 @@ export function ImportPage() {
                       id="retry-doc-type"
                       value={retryDocType}
                       onChange={(event) => setRetryDocType(event.target.value as DocType | "")}
-                      className="h-nav-row rounded-md border border-input bg-background px-2 text-xs text-foreground"
+                      className="h-nav-row rounded-md border border-input bg-input-bg px-2 text-xs text-foreground"
                     >
                       <option value="">Auto-detect</option>
                       {UPLOAD_DOC_TYPE_OPTIONS.map((opt) => (
@@ -907,7 +919,7 @@ export function ImportPage() {
                       onChange={(event) =>
                         setRetryAccountId(event.target.value ? Number(event.target.value) : "")
                       }
-                      className="h-nav-row rounded-md border border-input bg-background px-2 text-xs text-foreground"
+                      className="h-nav-row rounded-md border border-input bg-input-bg px-2 text-xs text-foreground"
                     >
                       <option value="">Auto-detect</option>
                       {importableAccounts.map((account) => (
@@ -1083,7 +1095,7 @@ export function ImportPage() {
                               [activeTab.key]: nextIdx,
                             }));
                           }}
-                          className="h-nav-row w-full max-w-unlock rounded-md border border-input bg-card px-3 text-sm text-foreground"
+                          className="h-nav-row w-full max-w-unlock rounded-md border border-input bg-input-bg px-3 text-sm text-foreground"
                         >
                           {(preview.sections ?? []).map((section) => {
                             const sectionAccount =
@@ -1303,7 +1315,7 @@ export function ImportPage() {
                                           [dup.lineIndex]: next,
                                         }));
                                       }}
-                                      className="h-8 rounded-md border border-input bg-card px-2 text-xs text-foreground"
+                                      className="h-8 rounded-md border border-input bg-input-bg px-2 text-xs text-foreground"
                                     >
                                       <option value="skip">Skip</option>
                                       <option value="keep">Keep</option>
@@ -1365,7 +1377,7 @@ export function ImportPage() {
                                   event.target.value ? Number(event.target.value) : "",
                                 )
                               }
-                              className="h-nav-row min-w-sidebar rounded-md border border-input bg-card px-3 text-sm text-foreground"
+                              className="h-nav-row min-w-sidebar rounded-md border border-input bg-input-bg px-3 text-sm text-foreground"
                             >
                               <option value="">Select account...</option>
                               {importableAccounts.map((account) => (
@@ -1405,7 +1417,7 @@ export function ImportPage() {
                                 value={usdInrRate}
                                 onChange={(event) => setUsdInrRate(event.target.value)}
                                 placeholder="e.g. 86.50"
-                                className="h-nav-row w-full rounded-md border border-input bg-card px-3 text-sm text-foreground tabular-nums sm:w-auto"
+                                className="h-nav-row w-full rounded-md border border-input bg-input-bg px-3 text-sm text-foreground tabular-nums sm:w-auto"
                               />
                               <p className="text-xs text-muted-foreground">
                                 {requiresUsdInrRate
@@ -1477,7 +1489,7 @@ export function ImportPage() {
         }}
       />
 
-      <section className="rounded-lg border border-border bg-card p-5">
+      <section className="tt-glass-card rounded-xl border border-border p-5">
         <h2 className="text-base font-medium text-foreground">Uploaded documents</h2>
         {documentsQuery.isLoading ? (
           <p className="mt-3 text-sm text-muted-foreground">Loading documents...</p>
@@ -1486,7 +1498,7 @@ export function ImportPage() {
             No documents uploaded yet. Drop a statement above to begin.
           </p>
         ) : (
-          <div className="mt-3 overflow-x-auto">
+          <div className="tt-rubberband-scroll mt-3 overflow-x-auto">
             <table className="w-full border-collapse text-left text-sm">
               <thead>
                 <tr className="h-table-row-dense border-b border-border text-xs text-muted-foreground">
@@ -1508,9 +1520,14 @@ export function ImportPage() {
                         </span>
                       ) : null}
                     </td>
-                    <td className="pr-4 text-secondary-foreground">{doc.docType}</td>
+                    <td className="pr-4 text-secondary-foreground">
+                      {DOC_TYPE_LABELS[doc.docType] ?? doc.docType}
+                    </td>
                     <td className="pr-4">
-                      <StatusBadge tone={docStatusTone(doc.status)} label={doc.status} />
+                      <StatusBadge
+                        tone={docStatusTone(doc.status)}
+                        label={DOC_STATUS_LABELS[doc.status] ?? doc.status}
+                      />
                     </td>
                     <td className="pr-4 text-secondary-foreground tabular-nums">
                       {formatTimestamp(doc.receivedAt)}

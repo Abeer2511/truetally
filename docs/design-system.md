@@ -14,39 +14,40 @@
 
 ## Reference review
 
-The supplied light dashboard is useful for the idea of compact financial widgets and a data-bearing dot grid. Do not copy its greeting, sales panel, repeated-card composition, pill-heavy controls, brand, or sample figures. A dot grid is appropriate only when its marks encode meaningful data.
-
-The savings-goals reference suggests a dedicated goal widget and the possibility of an original mascot moment. Do not copy its brand, financial claims, chatbot copy, sample figures, orange profile, or mascot artwork. Any TrueTally mascot must be original, static until the adviser exists, and never the sole severity signal (D-104).
-
-The dark/glass reference is not a color or component reference. It is a static image, so it does not establish animation behavior. Use the Motion library and the interaction rules below (D-013, D-111, D-113).
+The owner-approved references establish high-contrast light frosted-glass widgets (`D-111`), bold high-contrast data-bearing dot matrices, crisp capsule-rounded charts with value callouts, and an original calm static mascot (`D-104`). Do not copy reference brands, dark palettes, sample figures, greetings, or unverified claims. A dot grid is used only where dots encode meaningful data (e.g., 1 dot = 2% allocation).
 
 ## Color
 
-Use a light-only theme (D-110). Color strategy is restrained: neutral surfaces, one deep teal interaction accent, and semantic colors only for states. The reference screenshots do not set the palette.
+Use a light-only frosted-glass theme (`D-110`, `D-111`). Surfaces combine a cool slate-sage backdrop with translucent light glass panels (`backdrop-filter: blur(...)`), crisp borders, higher-contrast form inputs, and distinct categorical colors so **Need**, **Want**, **Savings**, and **Unlabelled** are immediately distinguishable at 14px dot scale.
 
 | Token | Value | Use |
 |---|---|---|
-| `--background` | `#F4F6F5` | Page background |
-| `--card` | `#FFFFFF` | Widgets, menus, and dialogs |
-| `--surface-raised` | `#EBF0ED` | Selected rows, inputs, and quiet controls |
-| `--foreground` | `#1F2925` | Primary text |
-| `--secondary-foreground` | `#58645E` | Body text and secondary labels |
-| `--muted-foreground` | `#65726C` | Metadata and captions |
-| `--border` | `#D8E0DC` | Dividers and control outlines |
-| `--primary` | `#176B5B` | Primary action, focus, and current selection |
-| `--primary-hover` | `#13594C` | Primary-action hover |
-| `--primary-foreground` | `#FFFFFF` | Text on the primary fill |
-| `--primary-soft` | `#E7F1ED` | Quiet selected and active surfaces |
-| `--positive` | `#2B6B4E` | Positive state |
-| `--positive-soft` | `#EAF3ED` | Positive-state surface |
-| `--warning` | `#805510` | Attention state |
-| `--warning-soft` | `#F6F0E2` | Attention-state surface |
-| `--destructive` | `#A43131` | Error or destructive state |
-| `--destructive-soft` | `#F7EAEA` | Error-state surface |
-| `--info` | `#2D5F8B` | Informational state |
-| `--info-soft` | `#EAF1F7` | Informational-state surface |
+| `--background` | `#E4ECE9` | Atmospheric light slate-sage canvas |
+| `--card` | `#FFFFFF` | Solid high-clarity surfaces & fallback |
+| `--glass-card` | `rgb(255 255 255 / 0.80)` | Frosted-glass widgets, menus, and dialogs |
+| `--glass-sidebar` | `rgb(255 255 255 / 0.74)` | Frosted-glass navigation rail & top bar |
+| `--surface-raised` | `#EDF2F0` | Inputs, secondary controls, subtle tracks |
+| `--foreground` | `#121C18` | High-contrast primary text |
+| `--secondary-foreground` | `#3D4C46` | Body text and secondary labels |
+| `--muted-foreground` | `#55645E` | Metadata and captions |
+| `--border` | `#BAC7C1` | Crisp card dividers and control outlines |
+| `--glass-highlight` | `rgb(255 255 255 / 0.90)` | Top specular glass edge highlight |
+| `--primary` | `#0F6E5D` | Primary action, focus, and Need anchor |
+| `--primary-hover` | `#0B5649` | Primary-action hover |
+| `--primary-foreground` | `#FFFFFF` | Text on primary fill |
+| `--primary-soft` | `#DFF0EC` | Quiet selected and active surfaces |
+| `--chart-want` | `#2563EB` | Want category series (cobalt) |
+| `--chart-savings` | `#16A34A` | Savings series (distinct emerald) |
+| `--positive` | `#16794B` | Positive state |
+| `--positive-soft` | `#E3F4EA` | Positive-state surface |
+| `--warning` | `#9A5B06` | Attention / Unlabelled state |
+| `--warning-soft` | `#FDF2DC` | Attention-state surface |
+| `--destructive` | `#B42323` | Error or destructive state |
+| `--destructive-soft` | `#FCE8E8` | Error-state surface |
+| `--info` | `#1E5CA8` | Informational state |
+| `--info-soft` | `#E6F0FC` | Informational-state surface |
 
-Use primary, secondary, and muted text roles; do not create extra near-identical text colors. Status text must meet 4.5:1 contrast on its surface. The proposed primary, secondary, muted, and semantic text colors were checked against their listed surfaces and meet 4.5:1. Keep borders quiet; never rely on a border or color alone to communicate state. Do not add a dark theme, hue gradients, glows, or colored shadows.
+Use primary, secondary, and muted text roles. Status text meets 4.5:1 contrast on its surface. Never rely on a border or color alone to communicate state. Do not add a dark theme, neon borders, purple/pink washes, or colored glow shadows; use only soft neutral elevation (`0 8px 24px rgb(18 28 24 / 0.06)`) for glass separation.
 
 ## Typography and numbers
 

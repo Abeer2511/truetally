@@ -9,6 +9,7 @@ import { Link } from "react-router";
 import { useLedgerFilters } from "@/app/LedgerFilterContext";
 import { useSelectedMonth } from "@/app/MonthContext";
 import { MonthYearPicker } from "@/app/MonthYearPicker";
+import { useInsideShell } from "@/app/ShellContext";
 import {
   fetchAggregateSpending,
   fetchMonthlySpending,
@@ -35,10 +36,10 @@ const MONTHLY_BAR_WIDTH = 600;
 const MONTHLY_BAR_HEIGHT = 36;
 
 const SERIES_META = [
-  { key: "need", label: "Need", colorToken: "var(--primary)" },
-  { key: "want", label: "Want", colorToken: "var(--info)" },
-  { key: "savings", label: "Savings", colorToken: "var(--positive)" },
-  { key: "unclassified", label: "Unclassified", colorToken: "var(--warning)" },
+  { key: "need", label: "Need", colorToken: "var(--chart-need)" },
+  { key: "want", label: "Want", colorToken: "var(--chart-want)" },
+  { key: "savings", label: "Savings", colorToken: "var(--chart-savings)" },
+  { key: "unclassified", label: "Unclassified", colorToken: "var(--chart-unclassified)" },
 ] as const;
 
 function pointTotalString(point: SpendingTrendPoint): string {
@@ -55,6 +56,7 @@ function roundUpAxisCeilingPaise(maxPaise: bigint): bigint {
 }
 
 export function SpendingPage() {
+  const insideShell = useInsideShell();
   const { selectedMonth, selectedMonths, setSelectedMonths } = useSelectedMonth();
   const { openPeriodInReviewLines } = useLedgerFilters();
   const isMultiMonth = selectedMonths.length > 1;
@@ -211,6 +213,7 @@ export function SpendingPage() {
             mode="multi"
             values={selectedMonths}
             onChangeMany={setSelectedMonths}
+            ariaLabel={insideShell ? "Compare months" : "Selected month"}
           />
           {spending ? (
             <>
@@ -227,10 +230,11 @@ export function SpendingPage() {
                 }
               />
               <span className="rounded-md border border-border bg-card px-3 py-1 text-xs text-secondary-foreground tabular-nums">
-                As of{" "}
                 {spending.asOf
-                  ? formatDateOnly(spending.asOf)
-                  : "missing account statements"}
+                  ? `As of ${formatDateOnly(spending.asOf)}`
+                  : spending.total !== "0.00" || spending.incomeBase !== "0.00"
+                    ? "Calculated from ledger"
+                    : "No statements imported"}
               </span>
               <Link
                 to={reviewLinesHref}
@@ -256,17 +260,21 @@ export function SpendingPage() {
       ) : spending ? (
         <>
           <section className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-5">
-            <article className="rounded-lg border border-border bg-card p-4">
+            <article className="tt-glass-card rounded-xl border border-border p-4">
               <p className="text-xs text-muted-foreground">Total spend</p>
               <p className="mt-1 text-figure font-medium text-foreground tabular-nums">
                 {formatInr(spending.total)}
               </p>
               <p className="mt-1 text-xs text-muted-foreground tabular-nums">
-                As of {spending.asOf ? formatDateOnly(spending.asOf) : "uncovered"}
+                {spending.asOf
+                  ? `As of ${formatDateOnly(spending.asOf)}`
+                  : spending.total !== "0.00" || spending.incomeBase !== "0.00"
+                    ? "Calculated from ledger"
+                    : "No statements imported"}
               </p>
             </article>
 
-            <article className="rounded-lg border border-border bg-card p-4">
+            <article className="tt-glass-card rounded-xl border border-border p-4">
               <p className="text-xs text-muted-foreground">Income base</p>
               <p className="mt-1 text-figure font-medium text-positive tabular-nums">
                 {formatInr(spending.incomeBase)}
@@ -276,7 +284,7 @@ export function SpendingPage() {
               </p>
             </article>
 
-            <article className="rounded-lg border border-border bg-card p-4">
+            <article className="tt-glass-card rounded-xl border border-border p-4">
               <p className="text-xs text-muted-foreground">Need · Want</p>
               <p className="mt-1 text-base font-medium text-foreground tabular-nums">
                 {formatInr(spending.byBucket.need)} · {formatInr(spending.byBucket.want)}
@@ -286,7 +294,7 @@ export function SpendingPage() {
               </p>
             </article>
 
-            <article className="rounded-lg border border-border bg-card p-4">
+            <article className="tt-glass-card rounded-xl border border-border p-4">
               <p className="text-xs text-muted-foreground">Savings &amp; investments</p>
               <p className="mt-1 text-figure font-medium text-foreground tabular-nums">
                 {formatInr(spending.byBucket.savings)}
@@ -296,18 +304,21 @@ export function SpendingPage() {
               </p>
             </article>
 
-            <article className="rounded-lg border border-warning bg-warning-soft p-4">
+            <article className="rounded-xl border border-warning bg-warning-soft p-4">
               <p className="text-xs font-medium text-warning">Unlabelled</p>
               <p className="mt-1 text-base font-medium text-warning tabular-nums">
-                Unlabelled {formatInr(spending.unlabelled.amount)} (
-                {formatSharePercent(spending.unlabelled.share)})
+                <span className="sr-only">Unlabelled </span>
+                <span>{formatInr(spending.unlabelled.amount)}</span>{" "}
+                <span className="whitespace-nowrap">
+                  ({formatSharePercent(spending.unlabelled.share)})
+                </span>
               </p>
               <p className="mt-1 text-xs text-warning tabular-nums">
                 {spending.unlabelled.count} unlabelled outflow(s) ·{" "}
                 <Link
                   to={reviewLinesHref}
                   onClick={handleOpenUnlabelledLines}
-                  className="underline"
+                  className="whitespace-nowrap underline"
                 >
                   Review lines
                 </Link>
@@ -315,7 +326,7 @@ export function SpendingPage() {
             </article>
           </section>
 
-          <section className="rounded-lg border border-border bg-card p-5">
+          <section className="tt-glass-card rounded-xl border border-border p-5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="text-base font-medium text-foreground">
                 Bucket distribution ({periodLabel})
@@ -336,7 +347,7 @@ export function SpendingPage() {
               <div className="mt-4">
                 <svg
                   viewBox={`0 0 ${MONTHLY_BAR_WIDTH} ${MONTHLY_BAR_HEIGHT}`}
-                  className="w-full"
+                  className="w-full overflow-hidden rounded-md"
                   role="img"
                   aria-label="Monthly bucket distribution bar"
                 >
@@ -398,12 +409,12 @@ export function SpendingPage() {
                   ))}
                   {parsePaise(spending.unlabelled.amount) > 0n ? (
                     <tr className="h-table-row-dense bg-warning-soft">
-                      <td className="pr-4 font-medium text-warning">Unclassified (Unlabelled)</td>
+                      <td className="pl-2 pr-4 font-medium text-warning">Unclassified (Unlabelled)</td>
                       <td className="pr-4 text-warning">unclassified</td>
                       <td className="pr-4 text-right text-warning tabular-nums">
                         {spending.unlabelled.count}
                       </td>
-                      <td className="text-right font-medium text-warning tabular-nums">
+                      <td className="pr-2 text-right font-medium text-warning tabular-nums">
                         {formatInr(spending.unlabelled.amount)}
                       </td>
                     </tr>
@@ -413,7 +424,7 @@ export function SpendingPage() {
             </div>
           </section>
 
-          <section className="rounded-lg border border-border bg-card p-5">
+          <section className="tt-glass-card rounded-xl border border-border p-5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h2 className="text-base font-medium text-foreground">

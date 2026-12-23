@@ -210,13 +210,13 @@ export function MonthYearPicker(props: MonthYearPickerProps) {
 
       <DisclosurePanel
         open={open}
-        className="absolute top-full right-0 z-30 mt-2 w-sidebar rounded-lg border border-border bg-card p-4 sm:right-auto sm:left-0"
+        className="tt-glass-strong absolute top-full right-0 z-30 mt-2 w-sidebar rounded-lg border border-border p-4 sm:right-auto sm:left-0"
       >
         <div role="dialog" aria-label="Choose month and year">
           {isMulti ? (
-            <div className="mb-3 flex flex-col gap-1.5 border-b border-border pb-3">
+            <div className="mb-3 flex flex-col gap-2 border-b border-border pb-3">
               <span className="text-xs font-medium text-secondary-foreground">Quick ranges</span>
-              <div className="grid grid-cols-2 gap-1.5">
+              <div className="grid grid-cols-2 gap-2">
                 {presets.map((preset) => {
                   const active = sameMonthList(preset.months, selectedMonths);
                   return (
@@ -229,7 +229,7 @@ export function MonthYearPicker(props: MonthYearPickerProps) {
                         triggerRef.current?.focus();
                       }}
                       className={cn(
-                        "tt-transition-action rounded-md border px-2 py-1.5 text-left text-xs font-medium outline-none focus-visible:ring-2 focus-visible:ring-primary/30",
+                        "tt-transition-action rounded-md border px-2 py-2 text-left text-xs font-medium outline-none focus-visible:ring-2 focus-visible:ring-primary/30",
                         active
                           ? "border-primary bg-primary-soft text-primary"
                           : "border-border bg-background text-foreground hover:bg-surface-raised",
@@ -302,7 +302,7 @@ export function MonthYearPicker(props: MonthYearPickerProps) {
           </div>
 
           {isMulti ? (
-            <div className="mt-3 flex items-center justify-between border-t border-border pt-2.5 text-xs">
+            <div className="mt-3 flex items-center justify-between border-t border-border pt-3 text-xs">
               <span className="text-muted-foreground tabular-nums">
                 {selectedMonths.length} month{selectedMonths.length === 1 ? "" : "s"}
               </span>

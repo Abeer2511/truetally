@@ -6,6 +6,7 @@ export type StatusTone = "ok" | "warn" | "down" | "info" | "neutral";
 interface StatusBadgeProps {
   tone: StatusTone;
   label: string;
+  showIcon?: boolean;
   className?: string;
 }
 
@@ -30,16 +31,18 @@ function StatusIcon({ tone }: { tone: StatusTone }) {
   }
 }
 
-export function StatusBadge({ tone, label, className }: StatusBadgeProps) {
+export function StatusBadge({ tone, label, showIcon, className }: StatusBadgeProps) {
+  const renderIcon = showIcon ?? (tone === "ok" || tone === "warn" || tone === "down");
+
   return (
     <span
       className={cn(
-        "inline-flex items-center gap-1 rounded-sm px-2 py-1 text-xs font-medium",
+        "inline-flex w-fit items-center gap-1 rounded-sm px-2 py-1 text-xs font-medium whitespace-nowrap",
         TONE_CLASSES[tone],
         className,
       )}
     >
-      <StatusIcon tone={tone} />
+      {renderIcon ? <StatusIcon tone={tone} /> : null}
       <span>{label}</span>
     </span>
   );

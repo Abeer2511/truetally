@@ -387,7 +387,7 @@ export function NetWorthPage() {
               type="date"
               value={asOfInput}
               onChange={(event) => setAsOfInput(event.target.value)}
-              className="h-nav-row rounded-md border border-border bg-card px-3 text-sm text-foreground"
+              className="h-nav-row rounded-md border border-border bg-input-bg px-3 text-sm text-foreground"
             />
           </label>
           <Button type="submit" variant="outline" size="sm">
@@ -412,9 +412,17 @@ export function NetWorthPage() {
       ) : summary ? (
         <>
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-            <div className="rounded-lg border border-border bg-card p-5">
+            <div className="tt-glass-card rounded-xl border border-primary/40 p-5">
               <p className="text-xs font-medium text-muted-foreground">Net worth</p>
-              <p className="mt-1 text-figure font-medium tabular-nums text-foreground">
+              <p
+                className={`mt-1 text-hero font-medium tabular-nums ${
+                  isNegativeMoney(summary.netWorthInr)
+                    ? "text-destructive"
+                    : isZeroMoney(summary.netWorthInr)
+                      ? "text-foreground"
+                      : "text-positive"
+                }`}
+              >
                 {formatInr(summary.netWorthInr)}
               </p>
               <p className="mt-1 text-xs text-muted-foreground">
@@ -422,7 +430,7 @@ export function NetWorthPage() {
               </p>
             </div>
 
-            <div className="rounded-lg border border-border bg-card p-5">
+            <div className="tt-glass-card rounded-xl border border-border p-5">
               <p className="text-xs font-medium text-muted-foreground">Total assets</p>
               <p className="mt-1 text-figure font-medium tabular-nums text-positive">
                 {formatInr(summary.totalAssetsInr)}
@@ -432,7 +440,7 @@ export function NetWorthPage() {
               </p>
             </div>
 
-            <div className="rounded-lg border border-border bg-card p-5">
+            <div className="tt-glass-card rounded-xl border border-border p-5">
               <p className="text-xs font-medium text-muted-foreground">Total liabilities</p>
               <p className="mt-1 text-figure font-medium tabular-nums text-destructive">
                 {formatInr(summary.totalLiabilitiesInr)}
@@ -442,7 +450,7 @@ export function NetWorthPage() {
               </p>
             </div>
 
-            <div className="rounded-lg border border-border bg-card p-5">
+            <div className="tt-glass-card rounded-xl border border-border p-5">
               <p className="text-xs font-medium text-muted-foreground">Unrealised gain</p>
               <p className={`mt-1 text-figure font-medium tabular-nums ${gainClass(summary.unrealisedGainInr)}`}>
                 {formatGain(summary.unrealisedGainInr)}
@@ -453,7 +461,7 @@ export function NetWorthPage() {
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card px-4 py-3 text-sm">
+          <div className="tt-glass-card flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border px-4 py-3 text-sm">
             <div className="flex flex-wrap items-center gap-4 text-secondary-foreground">
               <span>
                 Deposits: <strong className="font-medium text-foreground">{summary.fixedDepositsCount}</strong>

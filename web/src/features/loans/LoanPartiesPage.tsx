@@ -762,16 +762,16 @@ export function LoanPartiesPage() {
 
   return (
     <div className="tt-reveal flex flex-col gap-6">
-      <header className="flex flex-wrap items-start justify-between gap-4">
-        <div>
+      <header className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
+        <div className="min-w-0 flex-1">
           <h1 className="text-title font-medium text-foreground">Loan parties</h1>
           <p className="mt-1 text-sm text-secondary-foreground">
             Group the people you lend money to (like Friend loan or Family loan), inspect each person&apos;s ledger, and archive them once settled to ₹0.00.
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-3">
-          <div className="rounded-lg border border-border bg-card px-4 py-2 text-right">
+        <div className="flex shrink-0 flex-wrap items-center gap-3">
+          <div className="tt-glass-card rounded-lg border border-border px-4 py-2 text-right">
             <div className="text-xs text-muted-foreground">Total owed to you</div>
             <div className="text-base font-medium text-foreground tabular-nums">
               {formatInr(totalOwed)}
@@ -1331,12 +1331,12 @@ export function LoanPartiesPage() {
                                         role="menu"
                                         aria-label={`Menu for ${person.name}`}
                                         onClick={(event) => event.stopPropagation()}
-                                        className="absolute right-0 top-full z-20 mt-1 min-w-36 rounded-md border border-border bg-card p-1 text-left shadow-sm"
+                                        className="tt-glass-strong absolute right-0 top-full z-20 mt-1 min-w-36 rounded-md border border-border p-1 text-left"
                                       >
                                         <button
                                           type="button"
                                           role="menuitem"
-                                          className="block w-full rounded px-3 py-1.5 text-left text-xs text-destructive hover:bg-destructive-soft"
+                                          className="block w-full rounded px-3 py-2 text-left text-xs text-destructive hover:bg-destructive-soft"
                                           onClick={() => {
                                             setOpenMenuPersonId(null);
                                             setActionError(null);

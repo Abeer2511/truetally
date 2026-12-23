@@ -28,6 +28,7 @@ import { Button } from "@/ui/button";
 import { Drawer } from "@/ui/dialog";
 import { useSelectedMonth } from "./MonthContext";
 import { MonthYearPicker } from "./MonthYearPicker";
+import { ShellProvider } from "./ShellContext";
 
 const NAV_GROUPS = [
   {
@@ -113,7 +114,7 @@ export function AppShell() {
                   <span className="flex-1 truncate">{label}</span>
                   {to === "/health" && hasHealthIssue ? (
                     <span className="rounded-sm bg-warning-soft px-2 py-0 text-xs font-medium text-warning">
-                      Check
+                      Attention
                     </span>
                   ) : null}
                 </NavLink>
@@ -126,9 +127,10 @@ export function AppShell() {
   }
 
   return (
-    <div className="flex min-h-screen bg-background text-foreground">
-      {/* Desktop sidebar */}
-      <aside className="hidden w-sidebar shrink-0 flex-col border-r border-border bg-card lg:flex">
+    <ShellProvider>
+      <div className="flex min-h-screen text-foreground">
+        {/* Desktop frosted sidebar */}
+        <aside className="tt-glass-panel hidden w-sidebar shrink-0 flex-col border-r border-border lg:flex">
         <div className="flex h-topbar items-center border-b border-border px-4">
           <Link
             to="/"
@@ -159,8 +161,8 @@ export function AppShell() {
       </Drawer>
 
       <div className="flex min-w-0 flex-1 flex-col">
-        {/* Top bar */}
-        <header className="flex min-h-topbar flex-wrap items-center justify-between gap-3 border-b border-border bg-card px-4 py-2 lg:px-6">
+        {/* Sticky frosted top bar */}
+        <header className="tt-glass-bar sticky top-0 z-30 flex min-h-topbar flex-wrap items-center justify-between gap-3 border-b border-border px-4 py-2 lg:px-6">
           <div className="flex flex-wrap items-center gap-3">
             <Button
               ref={menuButtonRef}
@@ -239,7 +241,7 @@ export function AppShell() {
         </header>
 
         {/* Main page area */}
-        <main className="mx-auto w-full max-w-page flex-1 p-6">
+        <main className="mx-auto w-full max-w-page flex-1 p-4 sm:p-6">
           <Outlet />
         </main>
       </div>
@@ -252,5 +254,6 @@ export function AppShell() {
         returnFocusRef={askKbButtonRef}
       />
     </div>
+    </ShellProvider>
   );
 }

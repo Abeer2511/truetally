@@ -378,7 +378,7 @@ export function LedgerPage() {
       {showCreateForm ? (
         <form
           onSubmit={handleSubmit}
-          className="flex flex-col gap-4 rounded-xl border border-border bg-card p-5"
+          className="tt-glass-card flex flex-col gap-4 rounded-xl border border-border p-5"
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-base font-medium text-foreground">Manual entry</h2>
@@ -403,7 +403,7 @@ export function LedgerPage() {
                 type="date"
                 value={entryDate}
                 onChange={(e) => setEntryDate(e.target.value)}
-                className="mt-1 w-full rounded-md border border-border bg-background px-3 py-2 text-sm text-foreground"
+                className="mt-1 h-nav-row w-full rounded-md border border-input bg-input-bg px-3 text-sm text-foreground"
               />
             </div>
 
@@ -415,7 +415,7 @@ export function LedgerPage() {
                 id="manual-kind"
                 value={manualKind}
                 onChange={(e) => setManualKind(e.target.value as ManualKind)}
-                className="mt-1 w-full rounded-md border border-border bg-background px-3 py-2 text-sm text-foreground"
+                className="mt-1 h-nav-row w-full rounded-md border border-input bg-input-bg px-3 text-sm text-foreground"
               >
                 {MANUAL_KIND_OPTIONS.map((k) => (
                   <option key={k.value} value={k.value}>
@@ -435,7 +435,7 @@ export function LedgerPage() {
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
                 placeholder="Reason for adjustment"
-                className="mt-1 w-full rounded-md border border-border bg-background px-3 py-2 text-sm text-foreground"
+                className="mt-1 h-nav-row w-full rounded-md border border-input bg-input-bg px-3 text-sm text-foreground"
               />
             </div>
 
@@ -449,7 +449,7 @@ export function LedgerPage() {
                 value={reversesEntryId}
                 onChange={(e) => setReversesEntryId(e.target.value)}
                 placeholder="Entry #"
-                className="mt-1 w-full rounded-md border border-border bg-background px-3 py-2 text-sm text-foreground tabular-nums"
+                className="mt-1 h-nav-row w-full rounded-md border border-input bg-input-bg px-3 text-sm text-foreground tabular-nums"
               />
             </div>
           </div>
@@ -627,7 +627,7 @@ export function LedgerPage() {
       ) : null}
 
       {/* Filters */}
-      <section className="flex flex-col gap-3 rounded-xl border border-border bg-card p-4">
+      <section className="tt-glass-card flex flex-col gap-3 rounded-xl border border-border p-4">
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
           <div>
             <div className="flex items-center justify-between gap-2">
@@ -652,7 +652,7 @@ export function LedgerPage() {
                 setCursor(undefined);
                 setLoadedExtraPages([]);
               }}
-              className="mt-1 w-full rounded-md border border-border bg-background px-3 py-1.5 text-sm text-foreground"
+              className="mt-1 h-nav-row w-full rounded-md border border-input bg-input-bg px-3 text-sm text-foreground"
             >
               <option value="">All accounts</option>
               <GroupedAccountOptions accounts={filterAccountOptionsList} />
@@ -671,7 +671,7 @@ export function LedgerPage() {
                 setCursor(undefined);
                 setLoadedExtraPages([]);
               }}
-              className="mt-1 w-full rounded-md border border-border bg-background px-3 py-1.5 text-sm text-foreground"
+              className="mt-1 h-nav-row w-full rounded-md border border-input bg-input-bg px-3 text-sm text-foreground"
             >
               <option value="">All categories</option>
               {categories.map((c) => (
@@ -694,7 +694,7 @@ export function LedgerPage() {
                 setCursor(undefined);
                 setLoadedExtraPages([]);
               }}
-              className="mt-1 w-full rounded-md border border-border bg-background px-3 py-1.5 text-sm text-foreground"
+              className="mt-1 h-nav-row w-full rounded-md border border-input bg-input-bg px-3 text-sm text-foreground"
             >
               {ENTRY_KIND_FILTERS.map((k) => (
                 <option key={k.value || "all"} value={k.value}>
@@ -717,7 +717,7 @@ export function LedgerPage() {
                 setCursor(undefined);
                 setLoadedExtraPages([]);
               }}
-              className="mt-1 w-full rounded-md border border-border bg-background px-3 py-1.5 text-sm text-foreground"
+              className="mt-1 h-nav-row w-full rounded-md border border-input bg-input-bg px-3 text-sm text-foreground"
             />
           </div>
 
@@ -734,7 +734,7 @@ export function LedgerPage() {
                 setCursor(undefined);
                 setLoadedExtraPages([]);
               }}
-              className="mt-1 w-full rounded-md border border-border bg-background px-3 py-1.5 text-sm text-foreground"
+              className="mt-1 h-nav-row w-full rounded-md border border-input bg-input-bg px-3 text-sm text-foreground"
             />
           </div>
         </div>
@@ -761,81 +761,91 @@ export function LedgerPage() {
         ) : null}
       </section>
 
-      {/* Entries list */}
-      <section className="rounded-xl border border-border bg-card p-5">
+      {/* Compact high-contrast Ledger table (replaces bloated stacked cards) */}
+      <section className="tt-glass-card overflow-hidden rounded-xl border border-border">
         {entriesQuery.isLoading ? (
-          <p className="text-sm text-muted-foreground">Loading ledger entries...</p>
+          <p className="p-5 text-sm text-muted-foreground">Loading ledger entries...</p>
         ) : entries.length === 0 ? (
-          <p className="text-sm text-secondary-foreground">No entries match the current filters.</p>
+          <p className="p-5 text-sm text-secondary-foreground">No entries match the current filters.</p>
         ) : (
-          <div className="flex flex-col gap-4">
-            {entries.map((entry) => (
-              <article
-                key={entry.id}
-                className="rounded-lg border border-border bg-background p-4"
-              >
-                <div className="flex flex-wrap items-start justify-between gap-2">
-                  <div>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="text-xs font-medium text-muted-foreground tabular-nums">
-                        #{entry.id} · {formatDateOnly(entry.entryDate)}
-                      </span>
-                      <StatusBadge
-                        tone={entry.origin === "manual" ? "info" : "neutral"}
-                        label={`${entry.kind} (${entry.origin})`}
-                      />
-                      {entry.reversesEntryId ? (
-                        <span className="text-xs text-muted-foreground">
-                          Reverses #{entry.reversesEntryId}
-                        </span>
-                      ) : null}
-                      {entry.source ? (
-                        <span className="text-xs text-muted-foreground">
-                          Line {entry.source.accountId}:{entry.source.lineKey.slice(0, 8)}
-                        </span>
-                      ) : null}
-                    </div>
-                    <h3 className="mt-1 text-sm font-medium text-foreground">{entry.description}</h3>
-                  </div>
-
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    onClick={() => startReversal(entry)}
-                  >
-                    <RotateCcw className="size-icon-sm" aria-hidden="true" />
-                    Reverse
-                  </Button>
-                </div>
-
-                <ul className="mt-3 flex flex-col gap-1 border-t border-border pt-2 text-xs">
-                  {entry.postings.map((p) => {
-                    const label =
-                      p.accountId !== null
-                        ? (accountById.get(p.accountId)?.name ?? `Account #${p.accountId}`)
-                        : p.categoryId !== null
-                          ? (categoryById.get(p.categoryId)?.name ?? `Category #${p.categoryId}`)
-                          : "Unknown";
+          <div className="flex flex-col">
+            <div className="tt-rubberband-scroll overflow-x-auto">
+              <table className="w-full border-collapse text-left text-sm">
+                <thead>
+                  <tr className="h-table-row-dense border-b border-border bg-surface-raised text-xs text-muted-foreground">
+                    <th className="pl-5 pr-4 font-medium">Date</th>
+                    <th className="pr-4 font-medium">Description &amp; postings</th>
+                    <th className="pr-4 font-medium">Kind</th>
+                    <th className="pr-5 text-right font-medium">Action</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-border">
+                  {entries.map((entry) => {
+                    const kindLabel =
+                      ENTRY_KIND_FILTERS.find((k) => k.value === entry.kind)?.label ?? entry.kind;
                     return (
-                      <li key={p.id} className="flex items-center justify-between gap-2">
-                        <span className="text-secondary-foreground">
-                          {label}
-                          {p.bucket !== "none" ? ` (${p.bucket})` : ""}
-                          {p.memo ? ` · ${p.memo}` : ""}
-                        </span>
-                        <span className="font-medium text-foreground tabular-nums">
-                          {formatInr(p.amount)}
-                        </span>
-                      </li>
+                      <tr key={entry.id} className="tt-transition-action hover:bg-surface-raised">
+                        <td className="py-3 pl-5 pr-4 align-top whitespace-nowrap text-xs text-muted-foreground tabular-nums">
+                          <div>{formatDateOnly(entry.entryDate)}</div>
+                          <div className="mt-1 text-secondary-foreground">
+                            {entry.origin === "manual" ? "Manual" : "Statement"}
+                          </div>
+                        </td>
+                        <td className="py-3 pr-4 align-top">
+                          <div className="font-medium text-foreground">{entry.description}</div>
+                          {entry.reversesEntryId ? (
+                            <div className="mt-1 text-xs text-warning">
+                              Reverses entry #{entry.reversesEntryId}
+                            </div>
+                          ) : null}
+                          <ul className="mt-2 flex flex-wrap gap-2 text-xs">
+                            {entry.postings.map((p) => {
+                              const label =
+                                p.accountId !== null
+                                  ? (accountById.get(p.accountId)?.name ?? `Account #${p.accountId}`)
+                                  : p.categoryId !== null
+                                    ? (categoryById.get(p.categoryId)?.name ?? `Category #${p.categoryId}`)
+                                    : "Unknown";
+                              return (
+                                <li
+                                  key={p.id}
+                                  className="inline-flex items-center gap-2 rounded-sm border border-border bg-card px-2 py-1 text-secondary-foreground"
+                                >
+                                  <span>{label}</span>
+                                  <span className="font-medium text-foreground tabular-nums">
+                                    {formatInr(p.amount)}
+                                  </span>
+                                </li>
+                              );
+                            })}
+                          </ul>
+                        </td>
+                        <td className="py-3 pr-4 align-top">
+                          <StatusBadge
+                            tone={entry.origin === "manual" ? "info" : "neutral"}
+                            label={kindLabel}
+                          />
+                        </td>
+                        <td className="py-3 pr-5 align-top text-right whitespace-nowrap">
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            onClick={() => startReversal(entry)}
+                          >
+                            <RotateCcw className="size-icon-sm" aria-hidden="true" />
+                            Reverse
+                          </Button>
+                        </td>
+                      </tr>
                     );
                   })}
-                </ul>
-              </article>
-            ))}
+                </tbody>
+              </table>
+            </div>
 
             {entriesQuery.data?.nextCursor ? (
-              <div className="flex justify-center">
+              <div className="flex justify-center border-t border-border p-4">
                 <Button
                   type="button"
                   variant="outline"

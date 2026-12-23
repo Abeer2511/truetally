@@ -3,9 +3,8 @@
 @import "@fontsource-variable/geist";
 
 /*
- * Tailwind v4 theme locked strictly to tokens.css (D-112, S1-18).
- * Default Tailwind color palettes, arbitrary spacing multipliers, extra font weights,
- * shadows, and looping animations are cleared so components consume design-system tokens only.
+ * Tailwind v4 theme locked strictly to tokens.css (D-110, D-111, D-112).
+ * Light frosted-glass surfaces over a cool slate-sage backdrop with strict 4px grid spacing.
  */
 @theme inline {
   --color-*: initial;
@@ -15,6 +14,7 @@
   --color-card: var(--card);
   --color-card-foreground: var(--foreground);
   --color-surface-raised: var(--surface-raised);
+  --color-input-bg: var(--input-bg);
   --color-foreground: var(--foreground);
   --color-secondary-foreground: var(--secondary-foreground);
   --color-muted-foreground: var(--muted-foreground);
@@ -43,7 +43,7 @@
   --color-input: var(--border);
   --color-ring: var(--primary);
 
-  /* Spacing restricted to the 4px-grid design tokens & named layout widths */
+  /* Spacing restricted to exact 4px-grid tokens & named layout widths */
   --spacing-*: initial;
   --spacing-0: 0px;
   --spacing-1: var(--space-1);
@@ -56,6 +56,12 @@
   --spacing-10: var(--space-10);
   --spacing-12: var(--space-12);
   --spacing-16: var(--space-16);
+  --spacing-28: 112px;
+  --spacing-32: 128px;
+  --spacing-36: 144px;
+  --spacing-44: 176px;
+  --spacing-48: 192px;
+  --spacing-64: 256px;
   --spacing-sidebar: var(--sidebar-width);
   --spacing-topbar: var(--topbar-height);
   --spacing-nav-row: var(--nav-row-height);
@@ -77,6 +83,8 @@
   --container-unlock-split: var(--unlock-split-width);
   --container-dialog: var(--dialog-max-width);
   --container-drawer: var(--drawer-width);
+  --container-44: 176px;
+  --container-64: 256px;
 
   /* Typography */
   --font-*: initial;
@@ -112,7 +120,7 @@
   --radius-xl: var(--radius-panel);
   --radius-full: 9999px;
 
-  /* No decorative shadows or looping animations */
+  /* Shadows & animations controlled by design tokens */
   --shadow-*: initial;
   --inset-shadow-*: initial;
   --drop-shadow-*: initial;
@@ -134,6 +142,10 @@
   body {
     margin: 0;
     background-color: var(--background);
+    background-image:
+      radial-gradient(circle at 12% 10%, var(--background-wash-a), transparent 46%),
+      radial-gradient(circle at 88% 82%, var(--background-wash-b), transparent 48%);
+    background-attachment: fixed;
     color: var(--foreground);
     font-size: var(--text-secondary);
     font-weight: var(--font-weight-regular);
@@ -141,25 +153,35 @@
   }
 }
 
+.tt-glass-card {
+  background-color: var(--glass-card);
+  backdrop-filter: blur(14px) saturate(1.15);
+  box-shadow: var(--shadow-glass);
+}
+
+.tt-glass-panel {
+  background-color: var(--glass-sidebar);
+  backdrop-filter: blur(18px) saturate(1.2);
+}
+
+.tt-glass-bar {
+  background-color: var(--glass-topbar);
+  backdrop-filter: blur(16px) saturate(1.18);
+  box-shadow: var(--shadow-glass-sm);
+}
+
+.tt-glass-strong {
+  background-color: var(--glass-card-strong);
+  backdrop-filter: blur(20px) saturate(1.2);
+  box-shadow: var(--shadow-glass);
+}
+
 @keyframes tt-reveal {
   from {
     opacity: 0;
-    transform: translateY(var(--space-1));
   }
   to {
     opacity: 1;
-    transform: translateY(0);
-  }
-}
-
-@keyframes tt-mask-reveal {
-  from {
-    opacity: 0;
-    clip-path: inset(0 0 100% 0);
-  }
-  to {
-    opacity: 1;
-    clip-path: inset(0 0 0 0);
   }
 }
 
@@ -178,12 +200,9 @@
   }
 }
 
+/* Note: opacity-only so fixed-position drawers/dialogs are never trapped in a transformed containing block */
 .tt-reveal {
   animation: tt-reveal var(--duration-reveal) var(--ease-standard) both;
-}
-
-.tt-mask-reveal {
-  animation: tt-mask-reveal var(--duration-reveal) var(--ease-standard) both;
 }
 
 .tt-confirm-pulse {
@@ -215,13 +234,12 @@
 }
 
 .tt-drafting-grid {
-  background-image: radial-gradient(var(--border) 1px, transparent 1px);
+  background-image: radial-gradient(var(--chart-empty-ring) 1px, transparent 1px);
   background-size: var(--dot-grid-size) var(--dot-grid-size);
 }
 
 @media (prefers-reduced-motion: reduce) {
   .tt-reveal,
-  .tt-mask-reveal,
   .tt-confirm-pulse {
     animation: none;
   }

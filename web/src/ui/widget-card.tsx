@@ -39,7 +39,7 @@ export function WidgetCard({
       aria-label={ariaLabel}
       aria-labelledby={ariaLabelledBy}
       className={cn(
-        "tt-transition-action rounded-lg border border-border bg-card",
+        "tt-transition-action tt-glass-card rounded-lg border border-border",
         dimmed && "tt-focus-dim",
         className,
       )}
@@ -68,7 +68,7 @@ export function WidgetCard({
               <p className="mt-1 text-xs text-muted-foreground">{subtitle}</p>
             ) : null}
           </div>
-          {action !== undefined ? <div className="shrink-0">{action}</div> : null}
+          {action !== undefined ? <div className="min-w-0 max-w-full">{action}</div> : null}
         </div>
       ) : null}
       <div className={cn(noPadding ? "" : hasHeader ? "p-5 pt-4" : "p-5")}>{children}</div>

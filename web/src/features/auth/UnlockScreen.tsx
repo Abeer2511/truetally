@@ -5,7 +5,6 @@ import { formatTimestamp } from "@/lib/dates";
 import { Button } from "@/ui/button";
 import { IconCrossfade } from "@/ui/icon-crossfade";
 import { MascotIllustration } from "@/ui/mascot";
-import { MaskReveal } from "@/ui/mask-reveal";
 import { useUnlockMutation } from "./useSession";
 
 interface UnlockScreenProps {
@@ -69,46 +68,47 @@ export function UnlockScreen({ session, onUnlocked }: UnlockScreenProps) {
   }
 
   return (
-    <main className="tt-drafting-grid flex min-h-screen items-center justify-center bg-background p-6">
-      <MaskReveal className="w-full max-w-unlock-split">
+    <main className="tt-drafting-grid flex min-h-screen items-center justify-center p-4 sm:p-6">
+      <div className="tt-reveal w-full max-w-unlock-split">
         <section
           aria-labelledby="unlock-heading"
-          className="grid grid-cols-1 overflow-hidden rounded-xl border border-border bg-card md:grid-cols-12"
+          className="tt-glass-strong grid grid-cols-1 overflow-hidden rounded-xl border border-border md:grid-cols-12"
         >
-          {/* Mascot & product identity panel */}
-          <div className="tt-drafting-grid flex flex-col items-center justify-between gap-6 border-b border-border bg-surface-raised p-8 text-center md:col-span-5 md:border-r md:border-b-0">
-            <div className="flex items-center gap-2 rounded-sm border border-border bg-card px-3 py-1 text-xs text-secondary-foreground">
+          {/* Mascot showcase pane: compact strip on narrow mobile, calm focal half on desktop */}
+          <div className="flex flex-row items-center justify-between gap-4 border-b border-border bg-surface-raised p-4 md:col-span-5 md:flex-col md:justify-between md:border-r md:border-b-0 md:p-8 md:text-center">
+            <div className="inline-flex items-center gap-2 rounded-sm border border-border bg-card px-3 py-1 text-xs font-medium text-secondary-foreground">
               <ShieldCheck className="size-icon-sm text-primary" strokeWidth={1.5} aria-hidden="true" />
               <span>Local-only ledger</span>
             </div>
 
-            <div className="flex flex-col items-center gap-3">
+            <div className="flex shrink-0 items-center justify-center rounded-xl border border-border bg-card p-3 md:p-5">
               <MascotIllustration
                 size="lg"
                 alt="TrueTally owl mascot beside a closed teal ledger notebook"
+                className="size-mascot-sm md:size-mascot-lg"
               />
             </div>
 
-            <div className="space-y-1">
+            <div className="hidden space-y-1 md:block">
               <p className="text-xs font-medium text-foreground">Balanced statements. Clear net worth.</p>
-              <p className="text-xs text-muted-foreground">No data loads before unlock</p>
+              <p className="text-xs text-muted-foreground">Private data stays locked on disk</p>
             </div>
           </div>
 
-          {/* Primary brand wordmark + unlock form */}
-          <div className="flex flex-col justify-center p-8 md:col-span-7">
+          {/* Primary brand wordmark + high-contrast unlock form */}
+          <div className="flex flex-col justify-center bg-card p-5 sm:p-8 md:col-span-7">
             <div className="flex items-center justify-between gap-3">
               <h1 id="unlock-heading" className="text-hero font-medium text-foreground">
                 TrueTally
               </h1>
-              <span className="inline-flex items-center gap-2 rounded-sm bg-surface-raised px-3 py-1 text-xs font-medium text-secondary-foreground">
+              <span className="inline-flex items-center gap-2 rounded-sm border border-border bg-surface-raised px-3 py-1 text-xs font-medium text-secondary-foreground">
                 <LockKeyhole className="size-icon-sm text-primary" strokeWidth={1.5} aria-hidden="true" />
                 <span>Locked</span>
               </span>
             </div>
 
             <p className="mt-2 text-sm text-secondary-foreground">
-              Personal finance ledger, cashflow cockpit, and statement archive.
+              Personal finance ledger and statement vault.
             </p>
 
             {isLockedOut ? (
@@ -160,7 +160,7 @@ export function UnlockScreen({ session, onUnlocked }: UnlockScreenProps) {
                     }}
                     disabled={unlockMutation.isPending}
                     aria-invalid={displayError !== null}
-                    className="tt-transition-action h-10 w-full rounded-md border border-border bg-surface-raised pr-10 pl-3 text-sm text-foreground placeholder:text-muted-foreground outline-none focus-visible:border-primary focus-visible:bg-card focus-visible:ring-2 focus-visible:ring-primary/30 disabled:opacity-50"
+                    className="tt-transition-action h-10 w-full rounded-md border border-border bg-input-bg pr-10 pl-3 text-sm text-foreground placeholder:text-muted-foreground outline-none focus-visible:border-primary focus-visible:bg-card focus-visible:ring-2 focus-visible:ring-primary/30 disabled:opacity-50"
                   />
                   <button
                     type="button"
@@ -193,13 +193,9 @@ export function UnlockScreen({ session, onUnlocked }: UnlockScreenProps) {
                 <ArrowRight className="size-icon-sm" strokeWidth={1.5} aria-hidden="true" />
               </Button>
             </form>
-
-            <p className="mt-5 text-xs text-muted-foreground">
-              Unlocks directly to your Dashboard for this browser session.
-            </p>
           </div>
         </section>
-      </MaskReveal>
+      </div>
     </main>
   );
 }

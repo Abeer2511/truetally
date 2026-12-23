@@ -1,37 +1,56 @@
 /*
  * TrueTally design tokens.
- * Source of truth: docs/design-system.md (D-112). Light-only theme (D-110).
+ * Source of truth: docs/design-system.md (D-110, D-111, D-112).
+ * Light frosted-glass palette over a cool slate-sage canvas with high-contrast text.
  */
 :root {
   color-scheme: light;
 
-  /* Color surfaces & ink */
-  --background: #F4F6F5;
+  /* Atmospheric light canvas & frosted glass surfaces */
+  --background: #E2EAE7;
+  --background-wash-a: rgb(15 110 93 / 0.10);
+  --background-wash-b: rgb(37 99 235 / 0.07);
   --card: #FFFFFF;
-  --surface-raised: #EBF0ED;
-  --foreground: #1F2925;
-  --secondary-foreground: #58645E;
-  --muted-foreground: #65726C;
-  --border: #D8E0DC;
+  --glass-card: rgb(255 255 255 / 0.80);
+  --glass-card-strong: rgb(255 255 255 / 0.90);
+  --glass-sidebar: rgb(255 255 255 / 0.74);
+  --glass-topbar: rgb(255 255 255 / 0.78);
+  --glass-highlight: rgb(255 255 255 / 0.90);
+  --surface-raised: #ECF1EF;
+  --input-bg: #F3F7F5;
+  --foreground: #111B17;
+  --secondary-foreground: #374640;
+  --muted-foreground: #52635D;
+  --border: #B8C6C0;
+  --shadow-glass: 0 8px 24px rgb(17 27 23 / 0.06), inset 0 1px 0 var(--glass-highlight);
+  --shadow-glass-sm: 0 2px 8px rgb(17 27 23 / 0.04), inset 0 1px 0 var(--glass-highlight);
 
   /* Primary accent */
-  --primary: #176B5B;
-  --primary-hover: #13594C;
+  --primary: #0F6E5D;
+  --primary-hover: #0B5649;
   --primary-foreground: #FFFFFF;
-  --primary-soft: #E7F1ED;
+  --primary-soft: #DCEEE9;
+
+  /* Distinct categorical chart series (no Need/Savings green collision) */
+  --chart-need: #0F6E5D;
+  --chart-want: #2563EB;
+  --chart-savings: #16A34A;
+  --chart-unclassified: #B45309;
+  --chart-empty: #D2DDD8;
+  --chart-empty-ring: #96A8A0;
 
   /* Semantic states */
-  --positive: #2B6B4E;
-  --positive-soft: #EAF3ED;
-  --warning: #805510;
-  --warning-soft: #F6F0E2;
-  --destructive: #A43131;
-  --destructive-soft: #F7EAEA;
-  --info: #2D5F8B;
-  --info-soft: #EAF1F7;
+  --positive: #16794B;
+  --positive-soft: #E3F4EA;
+  --warning: #9A5B06;
+  --warning-soft: #FDF2DC;
+  --destructive: #B42323;
+  --destructive-soft: #FCE8E8;
+  --info: #1E5CA8;
+  --info-soft: #E6F0FC;
 
   /* Overlay backdrop for modal/drawer */
-  --backdrop: rgb(31 41 37 / 0.28);
+  --backdrop: rgb(17 27 23 / 0.34);
 
   /* Spacing scale (4px base grid) */
   --space-1: 4px;
@@ -50,7 +69,7 @@
   --topbar-height: 56px;
   --content-max-width: 1440px;
   --unlock-panel-width: 400px;
-  --unlock-split-width: 760px;
+  --unlock-split-width: 780px;
   --nav-row-height: 36px;
   --table-row-height: 44px;
   --table-row-dense-height: 36px;
@@ -73,8 +92,8 @@
   /* Radii */
   --radius-sm: 6px;
   --radius-control: 8px;
-  --radius-widget: 12px;
-  --radius-panel: 16px;
+  --radius-widget: 14px;
+  --radius-panel: 18px;
 
   /* Motion */
   --ease-standard: cubic-bezier(0.22, 1, 0.36, 1);
@@ -85,15 +104,15 @@
   --scale-press: 0.98;
   --scale-confirm: 1.03;
   --blur-icon-crossfade: 2px;
-  --surface-dim-opacity: 0.45;
+  --surface-dim-opacity: 0.42;
   --dialog-max-width: 560px;
-  --drawer-width: 440px;
+  --drawer-width: 460px;
   --mascot-size-sm: 72px;
   --mascot-size-md: 112px;
-  --mascot-size-lg: 208px;
+  --mascot-size-lg: 176px;
   --scroll-panel-sm: 224px;
   --scroll-panel-md: 288px;
   --chart-height-primary: 280px;
-  --bar-track-height: 6px;
+  --bar-track-height: 8px;
   --dot-grid-size: 16px;
 }

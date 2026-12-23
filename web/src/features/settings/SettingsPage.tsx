@@ -197,19 +197,19 @@ export function SettingsPage() {
         <form onSubmit={handleSubmit} noValidate className="space-y-6">
           <section
             aria-labelledby="ai-importers-heading"
-            className="rounded-lg border border-border bg-card p-5 space-y-4"
+            className="tt-glass-card rounded-xl border border-border p-5 space-y-4"
           >
             <div>
               <h2 id="ai-importers-heading" className="text-base font-medium text-foreground">
                 AI extraction &amp; statement importers
               </h2>
-              <p className="mt-0.5 text-xs text-muted-foreground">
+              <p className="mt-1 text-xs text-muted-foreground">
                 Applies to card statements sent through OpenAI and CDSL CAS PDFs.
               </p>
             </div>
 
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-              <div className="flex flex-col gap-1.5">
+              <div className="flex flex-col gap-2">
                 <label htmlFor="setting-llm-model" className="text-xs font-medium text-secondary-foreground">
                   OpenAI model
                 </label>
@@ -219,14 +219,14 @@ export function SettingsPage() {
                   value={form.llmModel}
                   onChange={(e) => setForm({ ...form, llmModel: e.target.value })}
                   placeholder="gpt-4o-mini"
-                  className="h-nav-row rounded-md border border-input bg-background px-3 text-sm text-foreground"
+                  className="h-nav-row rounded-md border border-input bg-input-bg px-3 text-sm text-foreground"
                 />
                 <span className="text-xs text-muted-foreground">
                   OpenAI model name (1–60 characters, no spaces).
                 </span>
               </div>
 
-              <div className="flex flex-col gap-1.5">
+              <div className="flex flex-col gap-2">
                 <label htmlFor="setting-llm-soft-warning" className="text-xs font-medium text-secondary-foreground">
                   Soft monthly AI cost warning (USD)
                 </label>
@@ -237,14 +237,14 @@ export function SettingsPage() {
                   value={form.llmSoftWarningUsd}
                   onChange={(e) => setForm({ ...form, llmSoftWarningUsd: e.target.value })}
                   placeholder="2.00"
-                  className="h-nav-row rounded-md border border-input bg-background px-3 text-sm tabular-nums text-foreground"
+                  className="h-nav-row max-w-44 rounded-md border border-input bg-input-bg px-3 text-sm tabular-nums text-foreground"
                 />
                 <span className="text-xs text-muted-foreground">
                   Shows a gentle warning above this monthly spend (leave blank to disable).
                 </span>
               </div>
 
-              <div className="flex flex-col gap-1.5">
+              <div className="flex flex-col gap-2">
                 <label htmlFor="setting-llm-max-tokens" className="text-xs font-medium text-secondary-foreground">
                   Max input tokens per document
                 </label>
@@ -255,14 +255,14 @@ export function SettingsPage() {
                   max={500000}
                   value={form.llmMaxInputTokensPerDoc}
                   onChange={(e) => setForm({ ...form, llmMaxInputTokensPerDoc: e.target.value })}
-                  className="h-nav-row rounded-md border border-input bg-background px-3 text-sm tabular-nums text-foreground"
+                  className="h-nav-row max-w-44 rounded-md border border-input bg-input-bg px-3 text-sm tabular-nums text-foreground"
                 />
                 <span className="text-xs text-muted-foreground">
                   Safety cap between 1,000 and 500,000 tokens per PDF.
                 </span>
               </div>
 
-              <div className="flex flex-col gap-1.5">
+              <div className="flex flex-col gap-2">
                 <label htmlFor="setting-llm-kb-vector-store-id" className="text-xs font-medium text-secondary-foreground">
                   OpenAI Vector Store ID (Ask KB)
                 </label>
@@ -272,14 +272,14 @@ export function SettingsPage() {
                   value={form.llmKbVectorStoreId}
                   onChange={(e) => setForm({ ...form, llmKbVectorStoreId: e.target.value })}
                   placeholder="vs_..."
-                  className="h-nav-row rounded-md border border-input bg-background px-3 text-sm text-foreground"
+                  className="h-nav-row rounded-md border border-input bg-input-bg px-3 text-sm text-foreground"
                 />
                 <span className="text-xs text-muted-foreground">
                   Vector Store ID from your OpenAI Platform org for the Ask KB chat drawer (starts with vs_).
                 </span>
               </div>
 
-              <div className="flex flex-col gap-1.5">
+              <div className="flex flex-col gap-2 sm:col-span-2">
                 <label htmlFor="setting-casparser-python" className="text-xs font-medium text-secondary-foreground">
                   Python path for CAS statements (casparser)
                 </label>
@@ -289,7 +289,7 @@ export function SettingsPage() {
                   value={form.casparserPythonPath}
                   onChange={(e) => setForm({ ...form, casparserPythonPath: e.target.value })}
                   placeholder="Auto-detect from PATH"
-                  className="h-nav-row rounded-md border border-input bg-background px-3 text-sm text-foreground"
+                  className="h-nav-row rounded-md border border-input bg-input-bg px-3 text-sm text-foreground"
                 />
                 <span className="text-xs text-muted-foreground">
                   Optional full path to python.exe (leave blank to use default PATH).
@@ -300,19 +300,19 @@ export function SettingsPage() {
 
           <section
             aria-labelledby="ledger-security-heading"
-            className="rounded-lg border border-border bg-card p-5 space-y-4"
+            className="tt-glass-card rounded-xl border border-border p-5 space-y-4"
           >
             <div>
               <h2 id="ledger-security-heading" className="text-base font-medium text-foreground">
                 Budget targets, security &amp; backups
               </h2>
-              <p className="mt-0.5 text-xs text-muted-foreground">
+              <p className="mt-1 text-xs text-muted-foreground">
                 Controls your 50 / 30 / 20 target split, idle lock timer, and backup mirror path.
               </p>
             </div>
 
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-              <div className="flex flex-col gap-1.5">
+            <div className="flex flex-wrap gap-4">
+              <div className="flex w-28 flex-col gap-2">
                 <label htmlFor="setting-split-need" className="text-xs font-medium text-secondary-foreground">
                   Need target (%)
                 </label>
@@ -323,11 +323,11 @@ export function SettingsPage() {
                   max={100}
                   value={form.splitNeed}
                   onChange={(e) => setForm({ ...form, splitNeed: e.target.value })}
-                  className="h-nav-row rounded-md border border-input bg-background px-3 text-sm tabular-nums text-foreground"
+                  className="h-nav-row rounded-md border border-input bg-input-bg px-3 text-sm tabular-nums text-foreground"
                 />
               </div>
 
-              <div className="flex flex-col gap-1.5">
+              <div className="flex w-28 flex-col gap-2">
                 <label htmlFor="setting-split-want" className="text-xs font-medium text-secondary-foreground">
                   Want target (%)
                 </label>
@@ -338,11 +338,11 @@ export function SettingsPage() {
                   max={100}
                   value={form.splitWant}
                   onChange={(e) => setForm({ ...form, splitWant: e.target.value })}
-                  className="h-nav-row rounded-md border border-input bg-background px-3 text-sm tabular-nums text-foreground"
+                  className="h-nav-row rounded-md border border-input bg-input-bg px-3 text-sm tabular-nums text-foreground"
                 />
               </div>
 
-              <div className="flex flex-col gap-1.5">
+              <div className="flex w-28 flex-col gap-2">
                 <label htmlFor="setting-split-savings" className="text-xs font-medium text-secondary-foreground">
                   Savings target (%)
                 </label>
@@ -353,13 +353,11 @@ export function SettingsPage() {
                   max={100}
                   value={form.splitSavings}
                   onChange={(e) => setForm({ ...form, splitSavings: e.target.value })}
-                  className="h-nav-row rounded-md border border-input bg-background px-3 text-sm tabular-nums text-foreground"
+                  className="h-nav-row rounded-md border border-input bg-input-bg px-3 text-sm tabular-nums text-foreground"
                 />
               </div>
-            </div>
 
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-              <div className="flex flex-col gap-1.5">
+              <div className="flex w-44 flex-col gap-2">
                 <label htmlFor="setting-idle-minutes" className="text-xs font-medium text-secondary-foreground">
                   Auto-lock timeout (minutes)
                 </label>
@@ -370,29 +368,26 @@ export function SettingsPage() {
                   max={240}
                   value={form.sessionIdleMinutes}
                   onChange={(e) => setForm({ ...form, sessionIdleMinutes: e.target.value })}
-                  className="h-nav-row rounded-md border border-input bg-background px-3 text-sm tabular-nums text-foreground"
+                  className="h-nav-row rounded-md border border-input bg-input-bg px-3 text-sm tabular-nums text-foreground"
                 />
-                <span className="text-xs text-muted-foreground">
-                  Locks the vault after 5 to 240 minutes without activity.
-                </span>
               </div>
+            </div>
 
-              <div className="flex flex-col gap-1.5">
-                <label htmlFor="setting-external-backup" className="text-xs font-medium text-secondary-foreground">
-                  External backup mirror folder
-                </label>
-                <input
-                  id="setting-external-backup"
-                  type="text"
-                  value={form.externalBackupPath}
-                  onChange={(e) => setForm({ ...form, externalBackupPath: e.target.value })}
-                  placeholder="Optional path containing truetally-backup.marker"
-                  className="h-nav-row rounded-md border border-input bg-background px-3 text-sm text-foreground"
-                />
-                <span className="text-xs text-muted-foreground">
-                  Secondary folder checked during automated backups (leave blank if unused).
-                </span>
-              </div>
+            <div className="flex flex-col gap-2">
+              <label htmlFor="setting-external-backup" className="text-xs font-medium text-secondary-foreground">
+                External backup mirror folder
+              </label>
+              <input
+                id="setting-external-backup"
+                type="text"
+                value={form.externalBackupPath}
+                onChange={(e) => setForm({ ...form, externalBackupPath: e.target.value })}
+                placeholder="Optional path containing truetally-backup.marker"
+                className="h-nav-row rounded-md border border-input bg-input-bg px-3 text-sm text-foreground"
+              />
+              <span className="text-xs text-muted-foreground">
+                Secondary folder checked during automated backups (leave blank if unused).
+              </span>
             </div>
           </section>
 

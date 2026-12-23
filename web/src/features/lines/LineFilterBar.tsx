@@ -176,7 +176,7 @@ export function LineFilterBar({
             aria-expanded={accountsOpen}
             aria-haspopup="dialog"
             onClick={() => setAccountsOpen((prev) => !prev)}
-            className="flex h-nav-row w-full items-center justify-between gap-2 rounded-md border border-input bg-card px-3 text-sm text-foreground outline-none focus-visible:border-primary focus-visible:ring-2 focus-visible:ring-primary/30"
+            className="flex h-nav-row w-full items-center justify-between gap-2 rounded-md border border-input bg-input-bg px-3 text-sm text-foreground outline-none focus-visible:border-primary focus-visible:ring-2 focus-visible:ring-primary/30"
           >
             <span className="truncate">{accountSummaryLabel}</span>
             <ChevronDown className="size-icon-sm shrink-0 text-muted-foreground" aria-hidden="true" />
@@ -207,7 +207,7 @@ export function LineFilterBar({
                     return (
                       <label
                         key={acc.id}
-                        className="flex cursor-pointer items-center gap-2 rounded-sm px-1.5 py-1 text-sm text-foreground hover:bg-surface-raised"
+                        className="flex cursor-pointer items-center gap-2 rounded-sm px-2 py-1 text-sm text-foreground hover:bg-surface-raised"
                       >
                         <input
                           type="checkbox"
@@ -243,9 +243,9 @@ export function LineFilterBar({
             id={`${ariaLabel}-polarity`}
             value={direction}
             onChange={(event) => onDirectionChange(event.target.value as PolarityFilter)}
-            className="h-nav-row rounded-md border border-input bg-card px-3 text-sm text-foreground"
+            className="h-nav-row rounded-md border border-input bg-input-bg px-3 text-sm text-foreground"
           >
-            <option value="any">All (Debit &amp; Credit)</option>
+            <option value="any">All directions</option>
             <option value="D">Debit (out)</option>
             <option value="C">Credit (in)</option>
           </select>
@@ -260,7 +260,7 @@ export function LineFilterBar({
               id="lines-state-filter"
               value={labelState}
               onChange={(event) => onLabelStateChange(event.target.value as LabelStateFilter)}
-              className="h-nav-row rounded-md border border-input bg-card px-3 text-sm text-foreground"
+              className="h-nav-row rounded-md border border-input bg-input-bg px-3 text-sm text-foreground"
             >
               <option value="any">Any</option>
               <option value="unlabelled">Unlabelled</option>
@@ -280,7 +280,7 @@ export function LineFilterBar({
             type="date"
             value={from}
             onChange={(event) => onFromChange(event.target.value)}
-            className="h-nav-row rounded-md border border-input bg-card px-3 text-sm text-foreground"
+            className="h-nav-row rounded-md border border-input bg-input-bg px-3 text-sm text-foreground"
           />
         </div>
 
@@ -293,7 +293,7 @@ export function LineFilterBar({
             type="date"
             value={to}
             onChange={(event) => onToChange(event.target.value)}
-            className="h-nav-row rounded-md border border-input bg-card px-3 text-sm text-foreground"
+            className="h-nav-row rounded-md border border-input bg-input-bg px-3 text-sm text-foreground"
           />
         </div>
 
@@ -308,7 +308,7 @@ export function LineFilterBar({
             placeholder="0.00"
             value={minAmount}
             onChange={(event) => onMinAmountChange(event.target.value)}
-            className="h-nav-row rounded-md border border-input bg-card px-3 text-sm text-foreground tabular-nums"
+            className="h-nav-row rounded-md border border-input bg-input-bg px-3 text-sm text-foreground tabular-nums"
           />
         </div>
 
@@ -323,7 +323,7 @@ export function LineFilterBar({
             placeholder="Any"
             value={maxAmount}
             onChange={(event) => onMaxAmountChange(event.target.value)}
-            className="h-nav-row rounded-md border border-input bg-card px-3 text-sm text-foreground tabular-nums"
+            className="h-nav-row rounded-md border border-input bg-input-bg px-3 text-sm text-foreground tabular-nums"
           />
         </div>
       </div>
@@ -355,7 +355,7 @@ export function LineFilterBar({
                   onChange={(event) =>
                     updateClause(idx, { join: event.target.value as "and" | "or" })
                   }
-                  className="h-nav-row rounded-md border border-input bg-surface-raised px-2.5 text-xs font-medium text-foreground"
+                  className="h-nav-row rounded-md border border-input bg-surface-raised px-3 text-xs font-medium text-foreground"
                 >
                   <option value="and">&amp;&amp; (AND)</option>
                   <option value="or">|| (OR)</option>
@@ -368,7 +368,7 @@ export function LineFilterBar({
                 placeholder="Contains narration, VPA, or ref..."
                 value={clause.term}
                 onChange={(event) => updateClause(idx, { term: event.target.value })}
-                className="h-nav-row min-w-48 flex-1 rounded-md border border-input bg-card px-3 text-sm text-foreground"
+                className="h-nav-row min-w-48 flex-1 rounded-md border border-input bg-input-bg px-3 text-sm text-foreground"
               />
 
               {searchClauses.length > 1 ? (

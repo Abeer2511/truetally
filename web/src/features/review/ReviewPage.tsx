@@ -35,6 +35,7 @@ import { GroupedAccountOptions } from "@/lib/GroupedAccountOptions";
 import { formatDateOnly } from "@/lib/dates";
 import { toDisplayErrorMessage } from "@/lib/errors";
 import { formatInr, parsePaise } from "@/lib/money";
+import { cn } from "@/lib/utils";
 import { Button } from "@/ui/button";
 import { MascotIllustration } from "@/ui/mascot";
 import { SortableHeader, type SortDirection } from "@/ui/sortable-header";
@@ -59,6 +60,27 @@ const STANDALONE_RULE_KEY = "__standalone__";
 type RuleMatchField = CounterpartyRuleInput["matchField"];
 type CounterpartyKind = Counterparty["kind"];
 type DefaultEntryKind = NonNullable<Counterparty["defaultEntryKind"]>;
+
+const MATCH_FIELD_LABELS: Record<string, string> = {
+  vpa_prefix: "VPA starts with",
+  vpa_exact: "Exact VPA",
+  name_prefix: "Name starts with",
+  name_contains: "Name contains",
+  descriptor_contains: "Description contains",
+  reference_exact: "Exact reference",
+  channel: "Channel",
+  institution: "Institution",
+};
+
+const ENTRY_KIND_DISPLAY: Record<string, string> = {
+  spend: "Spend",
+  income: "Income",
+  transfer: "Transfer",
+  card_payment: "Card payment",
+  investment: "Investment",
+  refund: "Refund",
+  lrs: "LRS outward",
+};
 
 const MATCH_FIELD_OPTIONS: Array<{ value: RuleMatchField; label: string }> = [
   { value: "vpa_prefix", label: "VPA prefix" },
@@ -1356,7 +1378,10 @@ export function ReviewPage({ initialTab = "unknown" }: { initialTab?: ReviewTab 
         </div>
       </header>
 
-      <nav aria-label="Review sections" className="flex flex-wrap gap-2 border-b border-border pb-3">
+      <nav
+        aria-label="Review sections"
+        className="inline-flex w-fit flex-wrap gap-1 rounded-lg border border-border bg-surface-raised p-1"
+      >
         {(
           [
             { id: "unknown", label: `Unknown payees (${unknownGroups.length})` },
@@ -1366,11 +1391,10 @@ export function ReviewPage({ initialTab = "unknown" }: { initialTab?: ReviewTab 
             { id: "lines", label: "All lines" },
           ] as const
         ).map((tab) => (
-          <Button
+          <button
             key={tab.id}
             type="button"
-            size="sm"
-            variant={activeTab === tab.id ? "default" : "outline"}
+            aria-current={activeTab === tab.id ? "page" : undefined}
             onClick={() => {
               setActiveTab(tab.id);
               if (searchParams.size > 0) {
@@ -1384,9 +1408,15 @@ export function ReviewPage({ initialTab = "unknown" }: { initialTab?: ReviewTab 
                 closeRuleBuilder();
               }
             }}
+            className={cn(
+              "tt-transition-action rounded-md px-3 py-1 text-sm font-medium outline-none focus-visible:ring-2 focus-visible:ring-primary/30",
+              activeTab === tab.id
+                ? "bg-card text-foreground"
+                : "text-secondary-foreground hover:text-foreground",
+            )}
           >
             {tab.label}
-          </Button>
+          </button>
         ))}
       </nav>
 
@@ -1481,7 +1511,7 @@ export function ReviewPage({ initialTab = "unknown" }: { initialTab?: ReviewTab 
                   return (
                     <article
                       key={group.groupKey}
-                      className="rounded-xl border border-border bg-card p-5"
+                      className="tt-glass-card rounded-xl border border-border p-5"
                     >
                       <div className="flex flex-wrap items-start justify-between gap-4">
                         <div>
@@ -1491,7 +1521,7 @@ export function ReviewPage({ initialTab = "unknown" }: { initialTab?: ReviewTab 
                             </h2>
                             <StatusBadge
                               tone="neutral"
-                              label={`${group.matchField}: ${group.pattern}`}
+                              label={`${MATCH_FIELD_LABELS[group.matchField] ?? group.matchField}: ${group.pattern}`}
                             />
                           </div>
                           <p className="mt-1 text-xs text-muted-foreground tabular-nums">
@@ -1654,8 +1684,8 @@ export function ReviewPage({ initialTab = "unknown" }: { initialTab?: ReviewTab 
                           <td className="py-2.5 pr-3 font-medium text-foreground">
                             {cp?.displayName ?? `#${rule.counterpartyId}`}
                           </td>
-                          <td className="py-2.5 pr-3 text-xs text-secondary-foreground">
-                            {rule.matchField}: <code>{rule.pattern}</code>
+                          <td className="py-2 pr-3 text-xs text-secondary-foreground">
+                            {MATCH_FIELD_LABELS[rule.matchField] ?? rule.matchField}: <code>{rule.pattern}</code>
                           </td>
                           <td className="py-2.5 pr-3 text-right text-xs text-foreground tabular-nums">
                             <div className="flex flex-col items-end gap-0.5">
@@ -1774,7 +1804,7 @@ export function ReviewPage({ initialTab = "unknown" }: { initialTab?: ReviewTab 
                   <div>
                     <div className="font-medium text-foreground">{cp.displayName}</div>
                     <div className="text-xs text-muted-foreground">
-                      {cp.kind} · {cp.defaultEntryKind ?? "auto"}
+                      {cp.kind} · {cp.defaultEntryKind ? (ENTRY_KIND_DISPLAY[cp.defaultEntryKind] ?? cp.defaultEntryKind) : "Auto"}
                     </div>
                   </div>
                   <StatusBadge tone="ok" label="Active" />

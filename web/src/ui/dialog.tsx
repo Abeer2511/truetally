@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, type ReactNode, type RefObject } from "react";
+import { createPortal } from "react-dom";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { X } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -85,7 +86,7 @@ export function Dialog({
 
   useOverlayFocusAndEscape(open, onClose, returnFocusRef, initialFocusRef, closeButtonRef);
 
-  return (
+  const content = (
     <AnimatePresence>
       {open ? (
         <div
@@ -116,7 +117,7 @@ export function Dialog({
             }
             transition={{ duration: reducedMotion ? 0 : TT_DURATION_DISCLOSURE_S, ease: TT_EASE }}
             className={cn(
-              "relative z-10 flex max-h-full w-full flex-col overflow-hidden rounded-xl border border-border bg-card",
+              "tt-glass-strong relative z-10 flex max-h-full w-full flex-col overflow-hidden rounded-xl border border-border",
               size === "wide" ? "max-w-page" : "max-w-dialog",
               className,
             )}
@@ -150,13 +151,15 @@ export function Dialog({
               {children}
             </div>
             {footer ? (
-              <footer className="border-t border-border bg-card px-5 py-4">{footer}</footer>
+              <footer className="border-t border-border bg-surface-raised px-5 py-4">{footer}</footer>
             ) : null}
           </motion.div>
         </div>
       ) : null}
     </AnimatePresence>
   );
+
+  return typeof document !== "undefined" ? createPortal(content, document.body) : content;
 }
 
 interface DrawerProps extends OverlayBaseProps {
@@ -185,7 +188,7 @@ export function Drawer({
 
   useOverlayFocusAndEscape(open, onClose, returnFocusRef, initialFocusRef, closeButtonRef);
 
-  return (
+  const content = (
     <AnimatePresence>
       {open ? (
         <div
@@ -219,7 +222,7 @@ export function Drawer({
             }
             transition={{ duration: reducedMotion ? 0 : TT_DURATION_DISCLOSURE_S, ease: TT_EASE }}
             className={cn(
-              "relative z-10 flex h-full w-full max-w-drawer flex-col bg-card",
+              "tt-glass-strong relative z-10 flex h-full w-full max-w-drawer flex-col",
               side === "right" ? "border-l border-border" : "border-r border-border",
               className,
             )}
@@ -253,11 +256,13 @@ export function Drawer({
               {children}
             </div>
             {footer ? (
-              <footer className="border-t border-border bg-card px-5 py-4">{footer}</footer>
+              <footer className="border-t border-border bg-surface-raised px-5 py-4">{footer}</footer>
             ) : null}
           </motion.aside>
         </div>
       ) : null}
     </AnimatePresence>
   );
+
+  return typeof document !== "undefined" ? createPortal(content, document.body) : content;
 }

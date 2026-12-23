@@ -8,6 +8,7 @@ import { Bar } from "@visx/shape";
 import { AlertCircle, CheckCircle2, Clock, LockKeyhole, Play, Square } from "lucide-react";
 import { useSelectedMonth } from "@/app/MonthContext";
 import { MonthYearPicker } from "@/app/MonthYearPicker";
+import { useInsideShell } from "@/app/ShellContext";
 import {
   addCoverageExemption,
   closeMonth,
@@ -52,6 +53,7 @@ function accountStatusTone(status: "covered" | "gap" | "exempt"): StatusTone {
 }
 
 export function MonthsPage() {
+  const insideShell = useInsideShell();
   const queryClient = useQueryClient();
   const { selectedMonth, setSelectedMonth } = useSelectedMonth();
 
@@ -218,7 +220,9 @@ export function MonthsPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-3">
-          <MonthYearPicker value={selectedMonth} onChange={setSelectedMonth} />
+          {!insideShell ? (
+            <MonthYearPicker value={selectedMonth} onChange={setSelectedMonth} />
+          ) : null}
           {activeSession ? (
             <div className="flex items-center gap-3 rounded-lg border border-border bg-card px-3 py-2 text-xs">
               <Clock className="size-icon-sm text-primary" aria-hidden="true" />
@@ -273,7 +277,7 @@ export function MonthsPage() {
       ) : null}
 
       {/* Closing checklist for selectedMonth */}
-      <section className="rounded-xl border border-border bg-card p-5">
+      <section className="tt-glass-card rounded-xl border border-border p-5">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
             <div className="flex flex-wrap items-center gap-2">
@@ -373,7 +377,7 @@ export function MonthsPage() {
                                 [acc.accountId]: e.target.value,
                               }))
                             }
-                            className="w-32 rounded-md border border-border bg-background px-2 py-1 text-xs text-foreground"
+                            className="w-32 rounded-md border border-border bg-input-bg px-2 py-1 text-xs text-foreground"
                           />
                           <Button
                             type="button"
@@ -402,7 +406,7 @@ export function MonthsPage() {
 
       <div className="grid gap-6 lg:grid-cols-2">
         {/* Account Coverage */}
-        <section className="rounded-xl border border-border bg-card p-5">
+        <section className="tt-glass-card rounded-xl border border-border p-5">
           <h2 className="text-base font-medium text-foreground">Account coverage</h2>
           <div className="mt-3 overflow-x-auto">
             <table className="w-full border-collapse text-left text-sm">
@@ -416,16 +420,18 @@ export function MonthsPage() {
               <tbody>
                 {coverage.map((c) => (
                   <tr key={c.accountId} className="border-b border-border last:border-b-0">
-                    <td className="py-2.5 pr-3 font-medium text-foreground">
+                    <td className="py-2 pr-3 font-medium text-foreground">
                       {c.accountName}
                       {c.isSpendingAccount ? (
-                        <span className="ml-2 text-xs text-muted-foreground">Spending</span>
+                        <span className="ml-2 rounded-sm bg-surface-raised px-2 py-0 text-xs font-normal text-secondary-foreground">
+                          Spending
+                        </span>
                       ) : null}
                     </td>
-                    <td className="py-2.5 pr-3 text-xs tabular-nums text-foreground">
+                    <td className="py-2 pr-3 text-xs tabular-nums text-foreground">
                       {formatDateOnly(c.coveredTo, "None")}
                     </td>
-                    <td className="py-2.5 text-xs text-muted-foreground">
+                    <td className="py-2 text-xs text-muted-foreground">
                       {c.nextDueHint ?? "—"}
                     </td>
                   </tr>
@@ -436,7 +442,7 @@ export function MonthsPage() {
         </section>
 
         {/* Months history */}
-        <section className="rounded-xl border border-border bg-card p-5">
+        <section className="tt-glass-card rounded-xl border border-border p-5">
           <h2 className="text-base font-medium text-foreground">Tracked months</h2>
           <div className="mt-3 flex flex-col gap-2">
             {months.map((m) => (
@@ -473,7 +479,7 @@ export function MonthsPage() {
               Monthly session duration trend
             </h2>
             <p className="mt-1 text-xs text-muted-foreground">
-              Target 30 minutes per monthly close session (D-080).
+              Target 30 minutes per monthly close session.
             </p>
           </div>
         </div>

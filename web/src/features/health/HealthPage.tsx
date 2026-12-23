@@ -479,13 +479,13 @@ export function HealthPage() {
               return (
                 <li
                   key={component.name}
-                  className="flex flex-col justify-between gap-2 rounded-lg border border-border bg-background p-4"
+                  className="tt-glass-card flex h-full flex-col justify-between gap-2 rounded-xl border border-border p-4"
                 >
                   <div className="flex flex-col gap-2">
                     <div className="flex items-start justify-between gap-2">
-                      <div className="flex items-center gap-2">
+                      <div className="flex min-w-0 items-center gap-2">
                         <span
-                          className={`inline-flex shrink-0 items-center justify-center rounded-md p-1.5 ${iconContainerTone}`}
+                          className={`inline-flex shrink-0 items-center justify-center rounded-md p-2 ${iconContainerTone}`}
                         >
                           <Icon className="h-icon-sm w-icon-sm" strokeWidth={1.5} aria-hidden="true" />
                         </span>
@@ -780,7 +780,7 @@ export function HealthPage() {
       </section>
 
       {/* Reset imports */}
-      <section aria-labelledby="reset-imports-heading" className="rounded-lg border border-border bg-card p-5">
+      <section aria-labelledby="reset-imports-heading" className="tt-glass-card rounded-xl border border-destructive/45 p-5">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="max-w-page">
             <h2 id="reset-imports-heading" className="text-base font-medium text-foreground">

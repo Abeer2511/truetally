@@ -31,7 +31,7 @@ function renderInlineMarkdown(text: string): ReactNode[] {
       return (
         <code
           key={idx}
-          className="rounded-sm bg-surface-raised px-1 py-0.5 font-mono text-xs text-foreground"
+          className="rounded-sm bg-surface-raised px-1 py-0 font-mono text-xs text-foreground"
         >
           {part.slice(1, -1)}
         </code>
@@ -41,7 +41,7 @@ function renderInlineMarkdown(text: string): ReactNode[] {
     if (part.startsWith("**") && part.endsWith("**") && part.length >= 4) {
       return (
         <strong key={idx} className="font-semibold text-foreground">
-          {part.slice(2, -2)}
+          {renderInlineMarkdown(part.slice(2, -2))}
         </strong>
       );
     }
@@ -270,7 +270,7 @@ export function KbChatDrawer({
         }}
       />
 
-      <aside className="tt-transition-disclosure relative z-10 flex h-full w-full max-w-drawer flex-col border-l border-border bg-card">
+      <aside className="tt-glass-strong tt-transition-disclosure relative z-10 flex h-full w-full max-w-drawer flex-col border-l border-border">
         <header className="flex min-h-topbar items-center justify-between gap-2 border-b border-border px-4 py-2">
           <div className="flex items-center gap-2 min-w-0">
             <MessageSquareText className="size-icon-sm shrink-0 text-primary" strokeWidth={1.5} aria-hidden="true" />
@@ -409,7 +409,7 @@ export function KbChatDrawer({
           <div ref={endRef} />
         </div>
 
-        <form onSubmit={handleFormSubmit} className="border-t border-border bg-card p-3">
+        <form onSubmit={handleFormSubmit} className="border-t border-border bg-surface-raised p-4">
           <div className="flex items-end gap-2">
             <label htmlFor="kb-chat-input" className="sr-only">
               Ask the knowledge base
@@ -421,20 +421,28 @@ export function KbChatDrawer({
               value={draft}
               onChange={(event) => setDraft(event.target.value)}
               onKeyDown={handleInputKeyDown}
-              placeholder="Ask about labelling, transfers, deposits..."
-              disabled={chatMutation.isPending}
-              className="min-h-nav-row flex-1 resize-none rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/30"
+              placeholder={
+                settingsQuery.isSuccess && !isConfigured
+                  ? "Configure Vector Store ID in Settings first..."
+                  : "Ask about labelling, transfers, deposits..."
+              }
+              disabled={chatMutation.isPending || (settingsQuery.isSuccess && !isConfigured)}
+              className="min-h-nav-row flex-1 resize-none rounded-md border border-input bg-card px-3 py-2 text-sm text-foreground placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/30 disabled:bg-surface-raised disabled:text-muted-foreground"
             />
             <Button
               type="submit"
               size="icon"
               aria-label="Send question"
-              disabled={chatMutation.isPending || draft.trim().length === 0}
+              disabled={
+                chatMutation.isPending
+                || draft.trim().length === 0
+                || (settingsQuery.isSuccess && !isConfigured)
+              }
             >
               <Send className="size-icon-sm" strokeWidth={1.5} aria-hidden="true" />
             </Button>
           </div>
-          <p className="mt-1.5 text-xs text-muted-foreground">
+          <p className="mt-2 text-xs text-muted-foreground">
             Press Enter to send, Shift+Enter for a new line. Chat resets on page refresh.
           </p>
         </form>
