@@ -1,12 +1,37 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ChevronDown, Plus, RotateCcw, X } from "lucide-react";
-import type { Account } from "@/api/client";
+import type { Account, Category } from "@/api/client";
 import type { PolarityFilter, SearchClauseItem } from "@/app/LedgerFilterContext";
 import { filterAccountOptions } from "@/lib/accountPickers";
 import { cn } from "@/lib/utils";
 import { Button } from "@/ui/button";
 
 export type LabelStateFilter = "any" | "unlabelled" | "ruled" | "manual" | "decide_later";
+
+const ENTRY_KIND_FILTER_OPTIONS = [
+  { value: "", label: "All types" },
+  { value: "unclassified", label: "Unclassified" },
+  { value: "spend", label: "Spend" },
+  { value: "income", label: "Income" },
+  { value: "transfer", label: "Transfer" },
+  { value: "card_payment", label: "Card payment" },
+  { value: "investment", label: "Investment" },
+  { value: "refund", label: "Refund" },
+] as const;
+
+const BUCKET_FILTER_OPTIONS = [
+  { value: "", label: "All buckets" },
+  { value: "need", label: "Need" },
+  { value: "want", label: "Want" },
+  { value: "none", label: "None" },
+] as const;
+
+const CATEGORY_GROUP_ORDER: ReadonlyArray<{ kind: Category["kind"]; label: string }> = [
+  { kind: "expense", label: "Expenses" },
+  { kind: "income", label: "Income" },
+  { kind: "tax", label: "Taxes" },
+  { kind: "equity", label: "Equity & savings" },
+];
 
 interface LineFilterBarProps {
   accounts: Account[];
@@ -28,6 +53,15 @@ interface LineFilterBarProps {
   showLabelState?: boolean;
   labelState?: LabelStateFilter;
   onLabelStateChange?: (value: LabelStateFilter) => void;
+  showClassification?: boolean;
+  categories?: Category[];
+  entryKind?: string;
+  onEntryKindChange?: (value: string) => void;
+  categoryId?: number | "";
+  onCategoryIdChange?: (value: number | "") => void;
+  bucket?: string;
+  onBucketChange?: (value: string) => void;
+  layout?: "horizontal" | "sidebar";
   ariaLabel?: string;
 }
 
@@ -74,8 +108,18 @@ export function LineFilterBar({
   showLabelState = false,
   labelState = "any",
   onLabelStateChange,
+  showClassification = false,
+  categories = [],
+  entryKind = "",
+  onEntryKindChange,
+  categoryId = "",
+  onCategoryIdChange,
+  bucket = "",
+  onBucketChange,
+  layout = "horizontal",
   ariaLabel = "Filter statement lines",
 }: LineFilterBarProps) {
+  const isSidebar = layout === "sidebar";
   const [accountsOpen, setAccountsOpen] = useState(false);
   const [showAllAccounts, setShowAllAccounts] = useState(false);
   const accountsRef = useRef<HTMLDivElement | null>(null);
@@ -135,6 +179,14 @@ export function LineFilterBar({
     }
   }
 
+  const groupedCategories = useMemo(() => {
+    const active = categories.filter((c) => !c.archived);
+    return CATEGORY_GROUP_ORDER.map((group) => ({
+      ...group,
+      items: active.filter((c) => c.kind === group.kind),
+    })).filter((group) => group.items.length > 0);
+  }, [categories]);
+
   function addSearchClause() {
     onSearchClausesChange([
       ...searchClauses,
@@ -160,12 +212,29 @@ export function LineFilterBar({
   return (
     <section
       aria-label={ariaLabel}
-      className="flex flex-col gap-3 rounded-xl border border-border bg-card p-4"
+      className={cn(
+        "tt-glass-card flex flex-col gap-3 rounded-xl border border-border p-4",
+        isSidebar && "w-full shrink-0 xl:sticky xl:top-20 xl:w-filter-rail",
+      )}
     >
+      {isSidebar ? (
+        <div className="flex items-center justify-between gap-2 border-b border-border pb-2">
+          <span className="text-sm font-medium text-foreground">Filters</span>
+          <Button type="button" variant="ghost" size="xs" onClick={onReset}>
+            <RotateCcw className="size-icon-sm" aria-hidden="true" />
+            Reset
+          </Button>
+        </div>
+      ) : null}
+
       <div
         className={cn(
-          "grid grid-cols-1 gap-3 sm:grid-cols-2",
-          showLabelState ? "lg:grid-cols-7" : "lg:grid-cols-6",
+          "grid grid-cols-1 gap-3",
+          isSidebar
+            ? "sm:grid-cols-2 xl:grid-cols-1"
+            : showLabelState
+              ? "sm:grid-cols-2 lg:grid-cols-7"
+              : "sm:grid-cols-2 lg:grid-cols-6",
         )}
       >
         <div ref={accountsRef} className="relative flex flex-col gap-1">
@@ -186,7 +255,7 @@ export function LineFilterBar({
             <div
               role="dialog"
               aria-label="Select accounts"
-              className="absolute top-full left-0 z-30 mt-1 w-64 rounded-lg border border-border bg-card p-3"
+              className="tt-glass-strong absolute top-full left-0 z-30 mt-1 w-64 max-w-full rounded-lg border border-border p-3"
             >
               <div className="mb-2 flex items-center justify-between border-b border-border pb-2 text-xs">
                 <span className="font-medium text-secondary-foreground">Accounts</span>
@@ -297,36 +366,111 @@ export function LineFilterBar({
           />
         </div>
 
-        <div className="flex flex-col gap-1">
-          <label htmlFor={`${ariaLabel}-min-amount`} className="text-xs font-medium text-secondary-foreground">
-            Min amount
-          </label>
-          <input
-            id={`${ariaLabel}-min-amount`}
-            type="text"
-            inputMode="decimal"
-            placeholder="0.00"
-            value={minAmount}
-            onChange={(event) => onMinAmountChange(event.target.value)}
-            className="h-nav-row rounded-md border border-input bg-input-bg px-3 text-sm text-foreground tabular-nums"
-          />
-        </div>
+        <div className={cn("grid gap-2", isSidebar ? "grid-cols-2" : "contents")}>
+          <div className="flex min-w-0 flex-col gap-1">
+            <label htmlFor={`${ariaLabel}-min-amount`} className="text-xs font-medium text-secondary-foreground">
+              Min amount
+            </label>
+            <input
+              id={`${ariaLabel}-min-amount`}
+              type="text"
+              inputMode="decimal"
+              placeholder="0.00"
+              value={minAmount}
+              onChange={(event) => onMinAmountChange(event.target.value)}
+              className="h-nav-row w-full rounded-md border border-input bg-input-bg px-3 text-sm text-foreground tabular-nums"
+            />
+          </div>
 
-        <div className="flex flex-col gap-1">
-          <label htmlFor={`${ariaLabel}-max-amount`} className="text-xs font-medium text-secondary-foreground">
-            Max amount
-          </label>
-          <input
-            id={`${ariaLabel}-max-amount`}
-            type="text"
-            inputMode="decimal"
-            placeholder="Any"
-            value={maxAmount}
-            onChange={(event) => onMaxAmountChange(event.target.value)}
-            className="h-nav-row rounded-md border border-input bg-input-bg px-3 text-sm text-foreground tabular-nums"
-          />
+          <div className="flex min-w-0 flex-col gap-1">
+            <label htmlFor={`${ariaLabel}-max-amount`} className="text-xs font-medium text-secondary-foreground">
+              Max amount
+            </label>
+            <input
+              id={`${ariaLabel}-max-amount`}
+              type="text"
+              inputMode="decimal"
+              placeholder="Any"
+              value={maxAmount}
+              onChange={(event) => onMaxAmountChange(event.target.value)}
+              className="h-nav-row w-full rounded-md border border-input bg-input-bg px-3 text-sm text-foreground tabular-nums"
+            />
+          </div>
         </div>
       </div>
+
+      {showClassification ? (
+        <div className="flex flex-col gap-2 border-t border-border pt-3">
+          <span className="text-xs font-medium text-secondary-foreground">Classification</span>
+          <div
+            className={cn(
+              "grid gap-2",
+              isSidebar ? "grid-cols-1 sm:grid-cols-3 xl:grid-cols-1" : "grid-cols-1 sm:grid-cols-3",
+            )}
+          >
+            <div className="flex min-w-0 flex-col gap-1">
+              <label htmlFor={`${ariaLabel}-kind`} className="text-xs font-medium text-muted-foreground">
+                Classification type
+              </label>
+              <select
+                id={`${ariaLabel}-kind`}
+                value={entryKind}
+                onChange={(event) => onEntryKindChange?.(event.target.value)}
+                className="h-nav-row w-full rounded-md border border-input bg-input-bg px-3 text-sm text-foreground"
+              >
+                {ENTRY_KIND_FILTER_OPTIONS.map((opt) => (
+                  <option key={opt.value || "all"} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="flex min-w-0 flex-col gap-1">
+              <label htmlFor={`${ariaLabel}-category`} className="text-xs font-medium text-muted-foreground">
+                Category filter
+              </label>
+              <select
+                id={`${ariaLabel}-category`}
+                value={categoryId}
+                onChange={(event) =>
+                  onCategoryIdChange?.(event.target.value ? Number(event.target.value) : "")
+                }
+                className="h-nav-row w-full rounded-md border border-input bg-input-bg px-3 text-sm text-foreground"
+              >
+                <option value="">All categories</option>
+                {groupedCategories.map((group) => (
+                  <optgroup key={group.kind} label={group.label}>
+                    {group.items.map((cat) => (
+                      <option key={cat.id} value={cat.id}>
+                        {cat.name}
+                      </option>
+                    ))}
+                  </optgroup>
+                ))}
+              </select>
+            </div>
+
+            <div className="flex min-w-0 flex-col gap-1">
+              <label htmlFor={`${ariaLabel}-bucket`} className="text-xs font-medium text-muted-foreground">
+                Bucket filter
+              </label>
+              <select
+                id={`${ariaLabel}-bucket`}
+                value={bucket}
+                onChange={(event) => onBucketChange?.(event.target.value)}
+                className="h-nav-row w-full rounded-md border border-input bg-input-bg px-3 text-sm text-foreground"
+              >
+                {BUCKET_FILTER_OPTIONS.map((opt) => (
+                  <option key={opt.value || "all"} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+        </div>
+      ) : null}
 
       <div className="flex flex-col gap-2 border-t border-border pt-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -334,14 +478,16 @@ export function LineFilterBar({
             Narration / VPA contains
           </span>
           <div className="flex items-center gap-2">
-            <Button type="button" variant="outline" size="sm" onClick={addSearchClause}>
+            <Button type="button" variant="outline" size="xs" onClick={addSearchClause}>
               <Plus className="size-icon-sm" aria-hidden="true" />
               Add contains term
             </Button>
-            <Button type="button" variant="ghost" size="sm" onClick={onReset}>
-              <RotateCcw className="size-icon-sm" aria-hidden="true" />
-              Reset
-            </Button>
+            {!isSidebar ? (
+              <Button type="button" variant="ghost" size="xs" onClick={onReset}>
+                <RotateCcw className="size-icon-sm" aria-hidden="true" />
+                Reset
+              </Button>
+            ) : null}
           </div>
         </div>
 
@@ -368,7 +514,10 @@ export function LineFilterBar({
                 placeholder="Contains narration, VPA, or ref..."
                 value={clause.term}
                 onChange={(event) => updateClause(idx, { term: event.target.value })}
-                className="h-nav-row min-w-48 flex-1 rounded-md border border-input bg-input-bg px-3 text-sm text-foreground"
+                className={cn(
+                  "h-nav-row flex-1 rounded-md border border-input bg-input-bg px-3 text-sm text-foreground",
+                  isSidebar ? "min-w-0" : "min-w-48",
+                )}
               />
 
               {searchClauses.length > 1 ? (

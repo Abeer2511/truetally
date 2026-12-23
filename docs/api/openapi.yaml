@@ -520,6 +520,15 @@ paths:
         - name: labelState
           in: query
           schema: { type: string, enum: [any, unlabelled, ruled, manual, decide_later], default: any }
+        - name: entryKind
+          in: query
+          schema: { $ref: '#/components/schemas/EntryKind' }
+        - name: categoryId
+          in: query
+          schema: { type: integer }
+        - name: bucket
+          in: query
+          schema: { $ref: '#/components/schemas/Bucket' }
         - { name: search, in: query, schema: { type: string, maxLength: 500 } }
         - { name: searchClauses, in: query, schema: { type: string, maxLength: 2000 }, description: 'JSON array of { term, join? } clauses chained with and/or' }
         - name: sortBy
@@ -528,6 +537,7 @@ paths:
         - name: sortDir
           in: query
           schema: { type: string, enum: [asc, desc], default: desc }
+        - { name: page, in: query, schema: { type: integer, minimum: 1 } }
         - { name: cursor, in: query, schema: { type: string } }
         - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 500, default: 100 } }
       responses:
@@ -543,6 +553,9 @@ paths:
                     type: array
                     items: { $ref: '#/components/schemas/Line' }
                   nextCursor: { type: [string, 'null'] }
+                  totalCount: { type: integer }
+                  page: { type: [integer, 'null'] }
+                  pageSize: { type: integer }
         '401': { $ref: '#/components/responses/Problem' }
   /api/lines/{accountId}/{lineKey}/label:
     parameters:

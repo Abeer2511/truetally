@@ -1459,4 +1459,150 @@ describe("LinesPage", () => {
     expect(optgroup).not.toBeNull();
     expect(within(optgroup as HTMLElement).getByRole("option", { name: "Rahul" })).toBeInTheDocument();
   });
+
+  it("supports classification filters and numbered page pagination", async () => {
+    const lineKey = "c".repeat(64);
+    const seenUrls: string[] = [];
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = typeof input === "string" ? input : input instanceof Request ? input.url : String(input);
+        if (url.includes("/api/accounts")) {
+          return jsonResponse([
+            {
+              id: 10,
+              kind: "savings",
+              name: "SBI Savings",
+              institution: "sbi",
+              maskedIdentifier: "5951",
+              currency: "INR",
+              openingDate: "2026-04-01",
+              openingBalance: "10000.00",
+              balance: "9500.00",
+              balanceAsOf: "2026-10-31",
+              coveredTo: "2026-10-31",
+              isSpendingAccount: true,
+              statementDueDay: null,
+              archived: false,
+            },
+          ]);
+        }
+        if (url.endsWith("/api/categories")) {
+          return jsonResponse([
+            { id: 11, kind: "expense", name: "Groceries", parentId: null, defaultBucket: "need", isSystem: false, archived: false },
+            { id: 22, kind: "expense", name: "Dining out", parentId: null, defaultBucket: "want", isSystem: false, archived: false },
+          ]);
+        }
+        if (url.includes("/api/lines?")) {
+          seenUrls.push(url);
+          const parsed = new URL(url, "http://localhost");
+          const requestedPage = Number(parsed.searchParams.get("page") ?? "1");
+          const requestedLimit = Number(parsed.searchParams.get("limit") ?? "25");
+          const entryKind = parsed.searchParams.get("entryKind");
+          const categoryId = parsed.searchParams.get("categoryId");
+
+          const makeItem = (idx: number, kind: "unclassified" | "spend") => ({
+            accountId: 10,
+            lineKey: `${idx}`.padStart(64, "0"),
+            postingDate: "2026-10-15",
+            amount: "120.00",
+            direction: "D" as const,
+            reference: `REF${idx}`,
+            description: kind === "spend" ? `CAFE ITEM ${idx}` : `UNKNOWN ITEM ${idx}`,
+            runningBalance: "9500.00",
+            channel: "upi" as const,
+            upiKind: "P2M" as const,
+            counterpartyName: "Merchant",
+            counterpartyVpa: "merchant@oksbi",
+            labelSource: kind === "spend" ? ("manual" as const) : ("none" as const),
+            ruleId: null,
+            entryKind: kind,
+            counterpartyId: null,
+            categoryId: kind === "spend" ? (categoryId ? Number(categoryId) : 22) : null,
+            bucket: kind === "spend" ? ("want" as const) : null,
+            note: null,
+            decideLater: false,
+            splits: [],
+            entryId: 2000 + idx,
+            transferState: null,
+            sourceDocumentId: null,
+            sourceFilename: null,
+          });
+
+          if (entryKind === "spend") {
+            return jsonResponse({
+              items: [makeItem(99, "spend")],
+              nextCursor: null,
+              totalCount: 1,
+              page: 1,
+              pageSize: requestedLimit,
+            });
+          }
+
+          const total = 30;
+          const startIdx = (requestedPage - 1) * requestedLimit;
+          const countOnPage = Math.max(0, Math.min(requestedLimit, total - startIdx));
+          const items = Array.from({ length: countOnPage }, (_, i) =>
+            makeItem(startIdx + i + 1, "unclassified"),
+          );
+          if (requestedPage === 1 && items.length > 0) {
+            items[0].lineKey = lineKey;
+          }
+          return jsonResponse({
+            items,
+            nextCursor: startIdx + countOnPage < total ? "next" : null,
+            totalCount: total,
+            page: requestedPage,
+            pageSize: requestedLimit,
+          });
+        }
+        throw new Error(`Unexpected request: ${url}`);
+      }),
+    );
+
+    render(
+      <QueryClientProvider client={createAppQueryClient()}>
+        <MemoryRouter>
+          <LedgerFilterProvider>
+            <LinesPage initialLabelState="unlabelled" />
+          </LedgerFilterProvider>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByText("Showing 1–25 of 30 lines")).toBeInTheDocument();
+    expect(screen.getByText("Page 1 of 2")).toBeInTheDocument();
+    expect(screen.getByText("UNKNOWN ITEM 1")).toBeInTheDocument();
+
+    // Navigate to page 2
+    fireEvent.click(screen.getByRole("button", { name: "Next page" }));
+    expect(await screen.findByText("UNKNOWN ITEM 26")).toBeInTheDocument();
+    expect(screen.getByText("Showing 26–30 of 30 lines")).toBeInTheDocument();
+    expect(screen.getByText("Page 2 of 2")).toBeInTheDocument();
+    expect(seenUrls[seenUrls.length - 1]).toContain("page=2");
+
+    // Selecting Spend automatically switches Label state from unlabelled -> any, resets page=1, and passes classification filters.
+    fireEvent.change(screen.getByLabelText("Classification type"), { target: { value: "spend" } });
+    fireEvent.change(screen.getByLabelText("Category filter"), { target: { value: "22" } });
+    fireEvent.change(screen.getByLabelText("Bucket filter"), { target: { value: "want" } });
+
+    expect(await screen.findByText("CAFE ITEM 99")).toBeInTheDocument();
+    expect((screen.getByLabelText("Label state") as HTMLSelectElement).value).toBe("any");
+    const lastUrl = seenUrls[seenUrls.length - 1];
+    expect(lastUrl).toContain("entryKind=spend");
+    expect(lastUrl).toContain("categoryId=22");
+    expect(lastUrl).toContain("bucket=want");
+    expect(lastUrl).toContain("labelState=any");
+    expect(lastUrl).toContain("page=1");
+
+    // Reset clears classification filters and restores initial unlabelled state.
+    fireEvent.click(screen.getByRole("button", { name: "Reset" }));
+    await waitFor(() => {
+      expect((screen.getByLabelText("Label state") as HTMLSelectElement).value).toBe("unlabelled");
+      expect((screen.getByLabelText("Classification type") as HTMLSelectElement).value).toBe("");
+      expect((screen.getByLabelText("Category filter") as HTMLSelectElement).value).toBe("");
+      expect((screen.getByLabelText("Bucket filter") as HTMLSelectElement).value).toBe("");
+    });
+  });
 });

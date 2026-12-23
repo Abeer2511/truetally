@@ -29,7 +29,11 @@ public sealed record ListLinesQuery(
     string SortBy,
     string SortDir,
     string? Cursor,
-    int Limit);
+    int Limit,
+    string? EntryKind = null,
+    int? CategoryId = null,
+    string? Bucket = null,
+    int? Page = null);
 
 public sealed record ListEntriesQuery(
     int? AccountId,
@@ -62,18 +66,19 @@ public sealed partial class LineLabelService(
         IReadOnlyList<ParsedSplit> Splits,
         int? TargetAccountId = null);
 
-    public async Task<PagedResultDto<LineDto>> ListLinesAsync(
+    public async Task<LinesPagedResultDto> ListLinesAsync(
         ListLinesQuery query,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(query);
 
         var isDefaultSort = query.SortBy == "date" && query.SortDir == "desc";
+        var ascending = query.SortDir == "asc";
         DateOnly? cursorDate = null;
         long cursorId = 0;
         var cursorOffset = 0;
 
-        if (!string.IsNullOrWhiteSpace(query.Cursor))
+        if (query.Page is null && !string.IsNullOrWhiteSpace(query.Cursor))
         {
             if (isDefaultSort)
             {
@@ -117,74 +122,69 @@ public sealed partial class LineLabelService(
             _ => throw new LineLabelProblemException(400, "validation_failed", "Validation failed", "Please choose a valid label state filter."),
         };
 
-        if (isDefaultSort)
-        {
-            if (cursorDate is DateOnly cDate)
-            {
-                linesQuery = linesQuery.Where(l =>
-                    l.PostingDate < cDate || (l.PostingDate == cDate && l.Id < cursorId));
-            }
+        var needsClassificationFilter = query.EntryKind is not null
+            || query.CategoryId is not null
+            || query.Bucket is not null;
+        var needsRuledFilter = query.LabelState is "ruled" or "unlabelled";
+        var needsMappedSort = query.SortBy is "account" or "classification";
 
-            List<StatementLineEntity> rows;
-            if (query.LabelState is "ruled" or "unlabelled")
+        // Fast SQL path when neither rule evaluation, classification filtering, nor mapped sorting is needed.
+        if (!needsClassificationFilter && !needsRuledFilter && !needsMappedSort && isDefaultSort)
+        {
+            var totalCount = await linesQuery.CountAsync(cancellationToken).ConfigureAwait(false);
+            var orderedQuery = linesQuery
+                .OrderByDescending(static l => l.PostingDate)
+                .ThenByDescending(static l => l.Id);
+
+            List<StatementLineEntity> pageEntities;
+            if (query.Page is int fastPage)
             {
-                var ctx = await EffectiveClassificationResolver.LoadContextAsync(db, cancellationToken).ConfigureAwait(false);
-                var candidateRows = await linesQuery
-                    .OrderByDescending(static l => l.PostingDate)
-                    .ThenByDescending(static l => l.Id)
+                pageEntities = await orderedQuery
+                    .Skip((fastPage - 1) * query.Limit)
+                    .Take(query.Limit + 1)
                     .ToListAsync(cancellationToken)
                     .ConfigureAwait(false);
-
-                var filtered = new List<StatementLineEntity>(Math.Min(candidateRows.Count, query.Limit + 1));
-                foreach (var row in candidateRows)
-                {
-                    var isAutoClassified = EffectiveClassificationResolver.IsAutoClassifiedByRuleOrParser(row, ctx);
-
-                    if (query.LabelState == "ruled" ? isAutoClassified : !isAutoClassified)
-                    {
-                        filtered.Add(row);
-                        if (filtered.Count > query.Limit)
-                        {
-                            break;
-                        }
-                    }
-                }
-
-                rows = filtered;
             }
             else
             {
-                rows = await linesQuery
-                    .OrderByDescending(static l => l.PostingDate)
-                    .ThenByDescending(static l => l.Id)
+                var cursorFiltered = cursorDate is DateOnly cDate
+                    ? linesQuery
+                        .Where(l => l.PostingDate < cDate || (l.PostingDate == cDate && l.Id < cursorId))
+                        .OrderByDescending(static l => l.PostingDate)
+                        .ThenByDescending(static l => l.Id)
+                    : orderedQuery;
+
+                pageEntities = await cursorFiltered
                     .Take(query.Limit + 1)
                     .ToListAsync(cancellationToken)
                     .ConfigureAwait(false);
             }
 
-            string? nextCursor = null;
-            if (rows.Count > query.Limit)
+            var fastHasMore = pageEntities.Count > query.Limit;
+            if (fastHasMore)
             {
-                rows = rows.Take(query.Limit).ToList();
-                var last = rows[^1];
-                nextCursor = LineDtoMapper.EncodeDateIdCursor(last.PostingDate, last.Id);
+                pageEntities = pageEntities.Take(query.Limit).ToList();
             }
 
-            var items = await MapLineDtosAsync(db, rows, cancellationToken).ConfigureAwait(false);
-            return new PagedResultDto<LineDto>(items, nextCursor);
+            var fastNextCursor = fastHasMore && pageEntities.Count > 0
+                ? LineDtoMapper.EncodeDateIdCursor(pageEntities[^1].PostingDate, pageEntities[^1].Id)
+                : null;
+
+            var fastItems = await MapLineDtosAsync(db, pageEntities, cancellationToken).ConfigureAwait(false);
+            var resolvedPage = query.Page ?? (query.Cursor is null ? 1 : (int?)null);
+            return new LinesPagedResultDto(fastItems, fastNextCursor, totalCount, resolvedPage, query.Limit);
         }
 
-        // Custom sorting path with offset cursor.
-        var allCandidates = await linesQuery
+        var candidates = await linesQuery
             .OrderByDescending(static l => l.PostingDate)
             .ThenByDescending(static l => l.Id)
             .ToListAsync(cancellationToken)
             .ConfigureAwait(false);
 
-        if (query.LabelState is "ruled" or "unlabelled")
+        if (needsRuledFilter)
         {
             var ctx = await EffectiveClassificationResolver.LoadContextAsync(db, cancellationToken).ConfigureAwait(false);
-            allCandidates = allCandidates
+            candidates = candidates
                 .Where(row =>
                 {
                     var isAutoClassified = EffectiveClassificationResolver.IsAutoClassifiedByRuleOrParser(row, ctx);
@@ -193,67 +193,164 @@ public sealed partial class LineLabelService(
                 .ToList();
         }
 
-        var ascending = query.SortDir == "asc";
-        if (query.SortBy is "date" or "description" or "amount")
+        if (!needsClassificationFilter && !needsMappedSort)
         {
-            IEnumerable<StatementLineEntity> sortedEntities = query.SortBy switch
-            {
-                "date" => ascending
-                    ? allCandidates.OrderBy(static l => l.PostingDate).ThenBy(static l => l.Id)
-                    : allCandidates.OrderByDescending(static l => l.PostingDate).ThenByDescending(static l => l.Id),
-                "description" => ascending
-                    ? allCandidates.OrderBy(static l => l.Description, StringComparer.OrdinalIgnoreCase).ThenByDescending(static l => l.PostingDate).ThenByDescending(static l => l.Id)
-                    : allCandidates.OrderByDescending(static l => l.Description, StringComparer.OrdinalIgnoreCase).ThenByDescending(static l => l.PostingDate).ThenByDescending(static l => l.Id),
-                "amount" => ascending
-                    ? allCandidates.OrderBy(static l => l.Direction == LineDirections.Debit ? -l.Amount : l.Amount).ThenByDescending(static l => l.PostingDate).ThenByDescending(static l => l.Id)
-                    : allCandidates.OrderByDescending(static l => l.Direction == LineDirections.Debit ? -l.Amount : l.Amount).ThenByDescending(static l => l.PostingDate).ThenByDescending(static l => l.Id),
-                _ => allCandidates,
-            };
+            var sortedEntities = SortEntities(candidates, query.SortBy, ascending);
+            var entityTotal = sortedEntities.Count;
+            var offset = query.Page is int p ? (p - 1) * query.Limit : cursorOffset;
 
-            var pageSlice = sortedEntities.Skip(cursorOffset).Take(query.Limit + 1).ToList();
+            IEnumerable<StatementLineEntity> window = isDefaultSort && query.Page is null && cursorDate is DateOnly cDate
+                ? sortedEntities.Where(l => l.PostingDate < cDate || (l.PostingDate == cDate && l.Id < cursorId))
+                : sortedEntities.Skip(offset);
+
+            var pageSlice = window.Take(query.Limit + 1).ToList();
             var hasMore = pageSlice.Count > query.Limit;
             if (hasMore)
             {
                 pageSlice = pageSlice.Take(query.Limit).ToList();
             }
 
+            string? entityNextCursor = null;
+            if (hasMore && pageSlice.Count > 0)
+            {
+                entityNextCursor = isDefaultSort
+                    ? LineDtoMapper.EncodeDateIdCursor(pageSlice[^1].PostingDate, pageSlice[^1].Id)
+                    : LineDtoMapper.EncodeOffsetCursor(offset + query.Limit);
+            }
+
             var pageDtos = await MapLineDtosAsync(db, pageSlice, cancellationToken).ConfigureAwait(false);
-            var offsetNextCursor = hasMore ? LineDtoMapper.EncodeOffsetCursor(cursorOffset + query.Limit) : null;
-            return new PagedResultDto<LineDto>(pageDtos, offsetNextCursor);
+            var resolvedPage = query.Page ?? (query.Cursor is null ? 1 : (int?)null);
+            return new LinesPagedResultDto(pageDtos, entityNextCursor, entityTotal, resolvedPage, query.Limit);
         }
 
-        // Sorting by account name or effective classification requires mapped metadata.
-        var allMapped = await MapLineDtosAsync(db, allCandidates, cancellationToken).ConfigureAwait(false);
-        IReadOnlyDictionary<int, string> accountNames = await db.Accounts
-            .AsNoTracking()
-            .ToDictionaryAsync(static a => a.Id, static a => a.Name, cancellationToken)
-            .ConfigureAwait(false);
-        IReadOnlyDictionary<int, string> categoryNames = await db.Categories
-            .AsNoTracking()
-            .ToDictionaryAsync(static c => c.Id, static c => c.Name, cancellationToken)
-            .ConfigureAwait(false);
-
-        IEnumerable<LineDto> sortedMapped = query.SortBy switch
+        // Full classification filter and/or mapped sort path.
+        var entityLookup = candidates.ToDictionary(static l => (l.AccountId, l.LineKey), static l => (l.PostingDate, l.Id));
+        var allMapped = await MapLineDtosAsync(db, candidates, cancellationToken).ConfigureAwait(false);
+        if (needsClassificationFilter)
         {
-            "account" => ascending
-                ? allMapped.OrderBy(l => accountNames.GetValueOrDefault(l.AccountId, string.Empty), StringComparer.OrdinalIgnoreCase)
-                : allMapped.OrderByDescending(l => accountNames.GetValueOrDefault(l.AccountId, string.Empty), StringComparer.OrdinalIgnoreCase),
-            "classification" => ascending
-                ? allMapped.OrderBy(l => FormatClassificationSortKey(l, categoryNames), StringComparer.OrdinalIgnoreCase)
-                : allMapped.OrderByDescending(l => FormatClassificationSortKey(l, categoryNames), StringComparer.OrdinalIgnoreCase),
-            _ => allMapped,
-        };
+            allMapped = allMapped.Where(d => MatchesClassificationFilter(d, query)).ToList();
+        }
 
-        var mappedSlice = sortedMapped.Skip(cursorOffset).Take(query.Limit + 1).ToList();
+        var mappedTotal = allMapped.Count;
+        IReadOnlyDictionary<int, string> accountNames = query.SortBy == "account"
+            ? await db.Accounts.AsNoTracking().ToDictionaryAsync(static a => a.Id, static a => a.Name, cancellationToken).ConfigureAwait(false)
+            : new Dictionary<int, string>();
+        IReadOnlyDictionary<int, string> categoryNames = query.SortBy == "classification"
+            ? await db.Categories.AsNoTracking().ToDictionaryAsync(static c => c.Id, static c => c.Name, cancellationToken).ConfigureAwait(false)
+            : new Dictionary<int, string>();
+
+        var sortedMapped = SortMappedDtos(allMapped, query.SortBy, ascending, accountNames, categoryNames);
+        var mappedOffset = query.Page is int mappedPage ? (mappedPage - 1) * query.Limit : cursorOffset;
+
+        IEnumerable<LineDto> mappedWindow = isDefaultSort && query.Page is null && cursorDate is DateOnly mappedCursorDate
+            ? sortedMapped.Where(d =>
+            {
+                var meta = entityLookup[(d.AccountId, d.LineKey)];
+                return meta.PostingDate < mappedCursorDate || (meta.PostingDate == mappedCursorDate && meta.Id < cursorId);
+            })
+            : sortedMapped.Skip(mappedOffset);
+
+        var mappedSlice = mappedWindow.Take(query.Limit + 1).ToList();
         var mappedHasMore = mappedSlice.Count > query.Limit;
         if (mappedHasMore)
         {
             mappedSlice = mappedSlice.Take(query.Limit).ToList();
         }
 
-        var mappedCursor = mappedHasMore ? LineDtoMapper.EncodeOffsetCursor(cursorOffset + query.Limit) : null;
-        return new PagedResultDto<LineDto>(mappedSlice, mappedCursor);
+        string? mappedNextCursor = null;
+        if (mappedHasMore && mappedSlice.Count > 0)
+        {
+            if (isDefaultSort)
+            {
+                var lastMeta = entityLookup[(mappedSlice[^1].AccountId, mappedSlice[^1].LineKey)];
+                mappedNextCursor = LineDtoMapper.EncodeDateIdCursor(lastMeta.PostingDate, lastMeta.Id);
+            }
+            else
+            {
+                mappedNextCursor = LineDtoMapper.EncodeOffsetCursor(mappedOffset + query.Limit);
+            }
+        }
+
+        var finalPage = query.Page ?? (query.Cursor is null ? 1 : (int?)null);
+        return new LinesPagedResultDto(mappedSlice, mappedNextCursor, mappedTotal, finalPage, query.Limit);
     }
+
+    private static bool MatchesClassificationFilter(LineDto dto, ListLinesQuery query)
+    {
+        if (query.EntryKind is not null
+            && !string.Equals(dto.EntryKind, query.EntryKind, StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        if (query.CategoryId is int catId
+            && dto.CategoryId != catId
+            && !dto.Splits.Any(s => s.CategoryId == catId))
+        {
+            return false;
+        }
+
+        if (query.Bucket is not null
+            && !string.Equals(dto.Bucket, query.Bucket, StringComparison.Ordinal)
+            && !dto.Splits.Any(s => string.Equals(s.Bucket, query.Bucket, StringComparison.Ordinal)))
+        {
+            return false;
+        }
+
+        return true;
+    }
+
+    private static List<StatementLineEntity> SortEntities(
+        List<StatementLineEntity> candidates,
+        string sortBy,
+        bool ascending) =>
+        (sortBy switch
+        {
+            "date" => ascending
+                ? candidates.OrderBy(static l => l.PostingDate).ThenBy(static l => l.Id)
+                : candidates.OrderByDescending(static l => l.PostingDate).ThenByDescending(static l => l.Id),
+            "description" => ascending
+                ? candidates.OrderBy(static l => l.Description, StringComparer.OrdinalIgnoreCase).ThenByDescending(static l => l.PostingDate).ThenByDescending(static l => l.Id)
+                : candidates.OrderByDescending(static l => l.Description, StringComparer.OrdinalIgnoreCase).ThenByDescending(static l => l.PostingDate).ThenByDescending(static l => l.Id),
+            "amount" => ascending
+                ? candidates.OrderBy(static l => l.Direction == LineDirections.Debit ? -l.Amount : l.Amount).ThenByDescending(static l => l.PostingDate).ThenByDescending(static l => l.Id)
+                : candidates.OrderByDescending(static l => l.Direction == LineDirections.Debit ? -l.Amount : l.Amount).ThenByDescending(static l => l.PostingDate).ThenByDescending(static l => l.Id),
+            _ => candidates.AsEnumerable(),
+        }).ToList();
+
+    private static List<LineDto> SortMappedDtos(
+        List<LineDto> items,
+        string sortBy,
+        bool ascending,
+        IReadOnlyDictionary<int, string> accountNames,
+        IReadOnlyDictionary<int, string> categoryNames) =>
+        (sortBy switch
+        {
+            "date" => ascending
+                ? items.OrderBy(static l => l.PostingDate, StringComparer.Ordinal)
+                : items.OrderByDescending(static l => l.PostingDate, StringComparer.Ordinal),
+            "description" => ascending
+                ? items.OrderBy(static l => l.Description, StringComparer.OrdinalIgnoreCase)
+                : items.OrderByDescending(static l => l.Description, StringComparer.OrdinalIgnoreCase),
+            "amount" => ascending
+                ? items.OrderBy(static l =>
+                {
+                    var amt = Money.Parse(l.Amount).Amount;
+                    return l.Direction == LineDirections.Debit ? -amt : amt;
+                })
+                : items.OrderByDescending(static l =>
+                {
+                    var amt = Money.Parse(l.Amount).Amount;
+                    return l.Direction == LineDirections.Debit ? -amt : amt;
+                }),
+            "account" => ascending
+                ? items.OrderBy(l => accountNames.GetValueOrDefault(l.AccountId, string.Empty), StringComparer.OrdinalIgnoreCase)
+                : items.OrderByDescending(l => accountNames.GetValueOrDefault(l.AccountId, string.Empty), StringComparer.OrdinalIgnoreCase),
+            "classification" => ascending
+                ? items.OrderBy(l => FormatClassificationSortKey(l, categoryNames), StringComparer.OrdinalIgnoreCase)
+                : items.OrderByDescending(l => FormatClassificationSortKey(l, categoryNames), StringComparer.OrdinalIgnoreCase),
+            _ => items.AsEnumerable(),
+        }).ToList();
 
     private static string FormatClassificationSortKey(LineDto line, IReadOnlyDictionary<int, string> categoryNames)
     {

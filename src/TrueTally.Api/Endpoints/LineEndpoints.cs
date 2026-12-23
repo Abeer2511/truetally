@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text.Json;
 using TrueTally.Api.Http;
 using TrueTally.Api.Ledger;
+using TrueTally.Core;
 
 namespace TrueTally.Api.Endpoints;
 
@@ -22,6 +23,9 @@ public static class LineEndpoints
         "asc", "desc",
     };
 
+    private static readonly HashSet<string> ValidEntryKinds = new(EntryKinds.All, StringComparer.Ordinal);
+    private static readonly HashSet<string> ValidBuckets = new(Buckets.All, StringComparer.Ordinal);
+
     public static IEndpointRouteBuilder MapLineEndpoints(this IEndpointRouteBuilder endpoints)
     {
         endpoints.MapGet("/api/lines", async (
@@ -33,10 +37,14 @@ public static class LineEndpoints
             string? maxAmount,
             string? direction,
             string? labelState,
+            string? entryKind,
+            int? categoryId,
+            string? bucket,
             string? search,
             string? searchClauses,
             string? sortBy,
             string? sortDir,
+            int? page,
             string? cursor,
             int? limit,
             LineLabelService service,
@@ -58,6 +66,23 @@ public static class LineEndpoints
                 return ApiMessages.ValidationProblem("Please select a valid label state filter.");
             }
 
+            var effectiveEntryKind = string.IsNullOrWhiteSpace(entryKind) ? null : entryKind.Trim();
+            if (effectiveEntryKind is not null && !ValidEntryKinds.Contains(effectiveEntryKind))
+            {
+                return ApiMessages.ValidationProblem("Please select a valid classification entry kind.");
+            }
+
+            if (categoryId is <= 0)
+            {
+                return ApiMessages.ValidationProblem("Please select a valid category.");
+            }
+
+            var effectiveBucket = string.IsNullOrWhiteSpace(bucket) ? null : bucket.Trim();
+            if (effectiveBucket is not null && !ValidBuckets.Contains(effectiveBucket))
+            {
+                return ApiMessages.ValidationProblem("Please select a valid bucket filter.");
+            }
+
             var effectiveSortBy = string.IsNullOrEmpty(sortBy) ? "date" : sortBy;
             if (!ValidSortFields.Contains(effectiveSortBy))
             {
@@ -68,6 +93,11 @@ public static class LineEndpoints
             if (!ValidSortDirs.Contains(effectiveSortDir))
             {
                 return ApiMessages.ValidationProblem("Sort direction must be ascending or descending.");
+            }
+
+            if (page is < 1)
+            {
+                return ApiMessages.ValidationProblem("Page number must be at least 1.");
             }
 
             var effectiveLimit = limit ?? 100;
@@ -89,7 +119,17 @@ public static class LineEndpoints
                     SearchClauses: StatementLineFilterHelper.ParseSearchClauses(search, searchClauses));
 
                 var result = await service.ListLinesAsync(
-                    new ListLinesQuery(filter, effectiveLabelState, effectiveSortBy, effectiveSortDir, cursor, effectiveLimit),
+                    new ListLinesQuery(
+                        filter,
+                        effectiveLabelState,
+                        effectiveSortBy,
+                        effectiveSortDir,
+                        cursor,
+                        effectiveLimit,
+                        effectiveEntryKind,
+                        categoryId,
+                        effectiveBucket,
+                        page),
                     cancellationToken).ConfigureAwait(false);
                 return Results.Ok(result);
             }

@@ -368,6 +368,94 @@ public sealed class LineLabelAndDeriverTests
         LogScan.AssertClean(harness.LogSink, ["NEFT/RD1/OCT", "NEFT/RD2/NOV"]);
     }
 
+    [Fact]
+    public async Task List_lines_filters_by_classification_including_splits_and_paginates_by_page_number()
+    {
+        await using var dbOwner = new TemporaryLocalDbDatabase();
+        await dbOwner.InitializeAsync();
+
+        var clock = new FakeTimeProvider(new DateTimeOffset(2026, 12, 10, 9, 0, 0, TimeSpan.Zero));
+        await using var harness = await ApiTestHostHarness.StartAsync(
+            connectionString: dbOwner.ConnectionString,
+            timeProvider: clock);
+        await harness.UnlockAsync();
+
+        var accountId = await CreateAccountAsync(harness.Client, "SBI Lines Paging", AccountKinds.Savings, Institutions.Sbi, "7712");
+
+        var pdfBytes = DocumentEndpointsTests.BuildSyntheticSbiPdf(
+            maskedAccount: "XXXXXXX7712",
+            opening: 10000.00m,
+            rows:
+            [
+                ("01-11-26", "UPI/DR/2001/STORE1/SBIN/s1@oksbi/Need", "-", 0m, 300.00m, 9700.00m),
+                ("02-11-26", "UPI/DR/2002/CAFE2/SBIN/c2@oksbi/Want", "-", 0m, 250.00m, 9450.00m),
+                ("03-11-26", "UPI/DR/2003/SPLIT3/SBIN/sp@oksbi/Mixed", "-", 0m, 500.00m, 8950.00m),
+                ("04-11-26", "NEFT/CR/2004/DIVIDEND/CORP", "-", 150.00m, 0m, 9100.00m),
+                ("05-11-26", "UPI/DR/2005/MYSTERY/SBIN/u@oksbi/Unknown", "-", 0m, 100.00m, 9000.00m),
+            ],
+            closingDate: "30-11-26",
+            closing: 9000.00m);
+
+        await UploadParseAndCommitAsync(harness, pdfBytes, "sbi-paging.pdf", accountId);
+
+        var allLines = (await harness.Client.GetFromJsonAsync<LinesPagedResultDto>($"/api/lines?accountId={accountId}&limit=2&page=1"))!;
+        allLines.TotalCount.ShouldBe(5);
+        allLines.Page.ShouldBe(1);
+        allLines.PageSize.ShouldBe(2);
+        allLines.Items.Count.ShouldBe(2);
+        allLines.NextCursor.ShouldNotBeNull();
+
+        var page3 = (await harness.Client.GetFromJsonAsync<LinesPagedResultDto>($"/api/lines?accountId={accountId}&limit=2&page=3"))!;
+        page3.TotalCount.ShouldBe(5);
+        page3.Page.ShouldBe(3);
+        page3.Items.Count.ShouldBe(1);
+        page3.NextCursor.ShouldBeNull();
+
+        var ordered = (await harness.Client.GetFromJsonAsync<LinesPagedResultDto>($"/api/lines?accountId={accountId}&sortBy=date&sortDir=asc"))!.Items;
+        var needLine = ordered[0];
+        var wantLine = ordered[1];
+        var splitLine = ordered[2];
+        var incomeLine = ordered[3];
+        var unknownLine = ordered[4];
+
+        // Label Store1 -> Groceries (11, need), Cafe2 -> Dining (23, want), Split3 -> Groceries (need) + Dining (want), Dividend -> income (4).
+        (await harness.Client.PutAsJsonAsync($"/api/lines/{accountId}/{needLine.LineKey}/label", new { entryKind = "spend", categoryId = 11, bucket = "need" }))
+            .StatusCode.ShouldBe(HttpStatusCode.OK);
+        (await harness.Client.PutAsJsonAsync($"/api/lines/{accountId}/{wantLine.LineKey}/label", new { entryKind = "spend", categoryId = 23, bucket = "want" }))
+            .StatusCode.ShouldBe(HttpStatusCode.OK);
+        (await harness.Client.PutAsJsonAsync($"/api/lines/{accountId}/{splitLine.LineKey}/label", new
+        {
+            entryKind = "spend",
+            splits = new object[]
+            {
+                new { categoryId = 11, amount = "300.00", bucket = "need" },
+                new { categoryId = 23, amount = "200.00", bucket = "want" },
+            },
+        })).StatusCode.ShouldBe(HttpStatusCode.OK);
+        (await harness.Client.PutAsJsonAsync($"/api/lines/{accountId}/{incomeLine.LineKey}/label", new { entryKind = "income", categoryId = 4 }))
+            .StatusCode.ShouldBe(HttpStatusCode.OK);
+
+        var spendOnly = (await harness.Client.GetFromJsonAsync<LinesPagedResultDto>($"/api/lines?accountId={accountId}&entryKind=spend"))!;
+        spendOnly.TotalCount.ShouldBe(3);
+
+        var groceriesOrSplit = (await harness.Client.GetFromJsonAsync<LinesPagedResultDto>($"/api/lines?accountId={accountId}&categoryId=11"))!;
+        groceriesOrSplit.Items.Select(static l => l.LineKey).ShouldBe([needLine.LineKey, splitLine.LineKey], ignoreOrder: true);
+
+        var wantOrSplit = (await harness.Client.GetFromJsonAsync<LinesPagedResultDto>($"/api/lines?accountId={accountId}&bucket=want"))!;
+        wantOrSplit.Items.Select(static l => l.LineKey).ShouldBe([wantLine.LineKey, splitLine.LineKey], ignoreOrder: true);
+
+        var unclassifiedOnly = (await harness.Client.GetFromJsonAsync<LinesPagedResultDto>($"/api/lines?accountId={accountId}&entryKind=unclassified"))!;
+        unclassifiedOnly.Items.Select(static l => l.LineKey).ShouldBe([unknownLine.LineKey]);
+
+        var badEntryKind = await harness.Client.GetAsync($"/api/lines?accountId={accountId}&entryKind=bogus");
+        badEntryKind.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+
+        var badPage = await harness.Client.GetAsync($"/api/lines?accountId={accountId}&page=0");
+        badPage.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+
+        LogScan.AssertClean(harness.LogSink, ["STORE1", "CAFE2", "SPLIT3", "DIVIDEND", "MYSTERY"]);
+    }
+
     private static async Task<int> CreateAccountAsync(
         HttpClient client,
         string name,

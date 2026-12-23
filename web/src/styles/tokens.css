@@ -66,6 +66,7 @@
 
   /* Layout & component dimensions (docs/design-system.md) */
   --sidebar-width: 256px;
+  --filter-rail-width: 264px;
   --topbar-height: 56px;
   --content-max-width: 1440px;
   --unlock-panel-width: 400px;
@@ -73,6 +74,8 @@
   --nav-row-height: 36px;
   --table-row-height: 44px;
   --table-row-dense-height: 36px;
+  --lines-table-height: 520px;
+  --review-panel-min-height: 560px;
   --icon-sm: 16px;
   --icon-md: 18px;
   --icon-box: 20px;

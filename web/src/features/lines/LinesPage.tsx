@@ -1,6 +1,17 @@
 import { Fragment, useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertCircle, CheckCircle2, Link2, Plus, Scissors, Trash2 } from "lucide-react";
+import {
+  AlertCircle,
+  CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
+  ChevronsLeft,
+  ChevronsRight,
+  Link2,
+  Plus,
+  Scissors,
+  Trash2,
+} from "lucide-react";
 import {
   bulkLabelLines,
   clearLineLabel,
@@ -58,6 +69,26 @@ interface DraftSplitRow {
 
 function lineRefId(line: Pick<LineItem, "accountId" | "lineKey">): string {
   return `${line.accountId}:${line.lineKey}`;
+}
+
+function buildVisiblePages(currentPage: number, totalPages: number): Array<number | "ellipsis-left" | "ellipsis-right"> {
+  if (totalPages <= 7) {
+    return Array.from({ length: totalPages }, (_, idx) => idx + 1);
+  }
+  const pages: Array<number | "ellipsis-left" | "ellipsis-right"> = [1];
+  const windowStart = Math.max(2, currentPage - 1);
+  const windowEnd = Math.min(totalPages - 1, currentPage + 1);
+  if (windowStart > 2) {
+    pages.push("ellipsis-left");
+  }
+  for (let p = windowStart; p <= windowEnd; p += 1) {
+    pages.push(p);
+  }
+  if (windowEnd < totalPages - 1) {
+    pages.push("ellipsis-right");
+  }
+  pages.push(totalPages);
+  return pages;
 }
 
 function compatibleCategories(
@@ -239,10 +270,13 @@ export function LinesPage({
   } = useLedgerFilters();
 
   const [labelStateFilter, setLabelStateFilter] = useState<LabelStateFilter>(initialLabelState);
+  const [filterEntryKind, setFilterEntryKind] = useState<string>("");
+  const [filterCategoryId, setFilterCategoryId] = useState<number | "">("");
+  const [filterBucket, setFilterBucket] = useState<string>("");
   const [sortBy, setSortBy] = useState<LineSortField>("date");
   const [sortDir, setSortDir] = useState<SortDirection>("desc");
-  const [cursor, setCursor] = useState<string | undefined>(undefined);
-  const [loadedExtraPages, setLoadedExtraPages] = useState<LineItem[]>([]);
+  const [page, setPage] = useState<number>(1);
+  const [pageSize, setPageSize] = useState<25 | 50 | 100>(25);
   const [previewSource, setPreviewSource] = useState<ImportPreviewSource | null>(null);
 
   const [selectedRefs, setSelectedRefs] = useState<Set<string>>(new Set());
@@ -309,11 +343,14 @@ export function LinesPage({
       maxAmount: normalizedMaxAmount,
       direction: filters.direction !== "any" ? filters.direction : undefined,
       labelState: labelStateFilter,
+      entryKind: (filterEntryKind || undefined) as LinesQuery["entryKind"],
+      categoryId: typeof filterCategoryId === "number" ? filterCategoryId : undefined,
+      bucket: (filterBucket || undefined) as LinesQuery["bucket"],
       searchClauses: serializedSearchClauses,
       sortBy: sortBy !== "date" || sortDir !== "desc" ? sortBy : undefined,
       sortDir: sortBy !== "date" || sortDir !== "desc" ? sortDir : undefined,
-      cursor,
-      limit: 50,
+      page,
+      limit: pageSize,
     }),
     [
       filters.accountIds,
@@ -323,10 +360,14 @@ export function LinesPage({
       normalizedMaxAmount,
       filters.direction,
       labelStateFilter,
+      filterEntryKind,
+      filterCategoryId,
+      filterBucket,
       serializedSearchClauses,
       sortBy,
       sortDir,
-      cursor,
+      page,
+      pageSize,
     ],
   );
 
@@ -468,19 +509,7 @@ export function LinesPage({
       });
     }
 
-    const pageItems = linesQuery.data?.items ?? [];
-    if (cursor === undefined) {
-      return pageItems;
-    }
-
-    const merged = new Map<string, LineItem>();
-    for (const item of loadedExtraPages) {
-      merged.set(lineRefId(item), item);
-    }
-    for (const item of pageItems) {
-      merged.set(lineRefId(item), item);
-    }
-    return Array.from(merged.values());
+    return linesQuery.data?.items ?? [];
   }, [
     externalLines,
     sortBy,
@@ -488,9 +517,29 @@ export function LinesPage({
     accountById,
     categoryById,
     linesQuery.data?.items,
-    loadedExtraPages,
-    cursor,
   ]);
+
+  const activeDataPage =
+    !isExternal && linesQuery.isPlaceholderData && linesQuery.data?.page
+      ? linesQuery.data.page
+      : page;
+  const totalCount = isExternal
+    ? lines.length
+    : (linesQuery.data?.totalCount ??
+      (linesQuery.data?.nextCursor
+        ? activeDataPage * pageSize + 1
+        : (activeDataPage - 1) * pageSize + lines.length));
+  const totalPages = Math.max(1, Math.ceil(totalCount / pageSize));
+  const rangeStart = totalCount === 0 ? 0 : (activeDataPage - 1) * pageSize + 1;
+  const rangeEnd =
+    totalCount === 0 ? 0 : Math.min((activeDataPage - 1) * pageSize + lines.length, totalCount);
+  const visiblePages = useMemo(() => buildVisiblePages(page, totalPages), [page, totalPages]);
+
+  useEffect(() => {
+    if (!isExternal && !linesQuery.isPlaceholderData && page > totalPages) {
+      setPage(totalPages);
+    }
+  }, [isExternal, linesQuery.isPlaceholderData, page, totalPages]);
 
   const selectedLines = useMemo(
     () => lines.filter((l) => selectedRefs.has(lineRefId(l))),
@@ -723,8 +772,7 @@ export function LinesPage({
   }
 
   function clearPagingAndSelection() {
-    setCursor(undefined);
-    setLoadedExtraPages([]);
+    setPage(1);
     setSelectedRefs(new Set());
     setLastBulkUpdatedLines([]);
   }
@@ -732,6 +780,9 @@ export function LinesPage({
   function resetFilters() {
     resetSharedFilters();
     setLabelStateFilter(initialLabelState);
+    setFilterEntryKind("");
+    setFilterCategoryId("");
+    setFilterBucket("");
     clearPagingAndSelection();
   }
 
@@ -1414,7 +1465,7 @@ export function LinesPage({
     lines.length > 0 && lines.every((l) => selectedRefs.has(lineRefId(l)));
 
   return (
-    <div className="tt-reveal flex flex-col gap-6">
+    <div className={cn(!embedded && "tt-reveal", "flex flex-col gap-6")}>
       {!embedded ? (
         <header>
           <h1 className="text-title font-medium text-foreground">Lines &amp; labelling</h1>
@@ -1424,55 +1475,84 @@ export function LinesPage({
         </header>
       ) : null}
 
-      {!isExternal ? (
-        <LineFilterBar
-          accounts={visibleAccounts}
-          accountIds={filters.accountIds}
-          onAccountIdsChange={(ids) => {
-            setAccountIds(ids);
-            clearPagingAndSelection();
-          }}
-          from={filters.from}
-          onFromChange={(value) => {
-            setFrom(value);
-            clearPagingAndSelection();
-          }}
-          to={filters.to}
-          onToChange={(value) => {
-            setTo(value);
-            clearPagingAndSelection();
-          }}
-          minAmount={filters.minAmount}
-          onMinAmountChange={(value) => {
-            setMinAmount(value);
-            clearPagingAndSelection();
-          }}
-          maxAmount={filters.maxAmount}
-          onMaxAmountChange={(value) => {
-            setMaxAmount(value);
-            clearPagingAndSelection();
-          }}
-          direction={filters.direction}
-          onDirectionChange={(value) => {
-            setDirection(value);
-            clearPagingAndSelection();
-          }}
-          searchClauses={filters.searchClauses}
-          onSearchClausesChange={(clauses) => {
-            setSearchClauses(clauses);
-            clearPagingAndSelection();
-          }}
-          onReset={resetFilters}
-          showLabelState
-          labelState={labelStateFilter}
-          onLabelStateChange={(value) => {
-            setLabelStateFilter(value);
-            clearPagingAndSelection();
-          }}
-        />
-      ) : null}
+      <div className={cn(!isExternal && "flex flex-col gap-5 xl:flex-row xl:items-start")}>
+        {!isExternal ? (
+          <LineFilterBar
+            layout="sidebar"
+            accounts={visibleAccounts}
+            accountIds={filters.accountIds}
+            onAccountIdsChange={(ids) => {
+              setAccountIds(ids);
+              clearPagingAndSelection();
+            }}
+            from={filters.from}
+            onFromChange={(value) => {
+              setFrom(value);
+              clearPagingAndSelection();
+            }}
+            to={filters.to}
+            onToChange={(value) => {
+              setTo(value);
+              clearPagingAndSelection();
+            }}
+            minAmount={filters.minAmount}
+            onMinAmountChange={(value) => {
+              setMinAmount(value);
+              clearPagingAndSelection();
+            }}
+            maxAmount={filters.maxAmount}
+            onMaxAmountChange={(value) => {
+              setMaxAmount(value);
+              clearPagingAndSelection();
+            }}
+            direction={filters.direction}
+            onDirectionChange={(value) => {
+              setDirection(value);
+              clearPagingAndSelection();
+            }}
+            searchClauses={filters.searchClauses}
+            onSearchClausesChange={(clauses) => {
+              setSearchClauses(clauses);
+              clearPagingAndSelection();
+            }}
+            onReset={resetFilters}
+            showLabelState
+            labelState={labelStateFilter}
+            onLabelStateChange={(value) => {
+              setLabelStateFilter(value);
+              clearPagingAndSelection();
+            }}
+            showClassification
+            categories={categories}
+            entryKind={filterEntryKind}
+            onEntryKindChange={(value) => {
+              setFilterEntryKind(value);
+              if (value !== "" && value !== "unclassified" && labelStateFilter === "unlabelled") {
+                setLabelStateFilter("any");
+              }
+              clearPagingAndSelection();
+            }}
+            categoryId={filterCategoryId}
+            onCategoryIdChange={(value) => {
+              setFilterCategoryId(value);
+              if (value !== "" && labelStateFilter === "unlabelled") {
+                setLabelStateFilter("any");
+              }
+              clearPagingAndSelection();
+            }}
+            bucket={filterBucket}
+            onBucketChange={(value) => {
+              setFilterBucket(value);
+              if (value !== "" && labelStateFilter === "unlabelled") {
+                setLabelStateFilter("any");
+              }
+              clearPagingAndSelection();
+            }}
+          />
+        ) : null}
 
-      {actionError ? (
+        <div className="flex min-w-0 flex-1 flex-col gap-4">
+          {actionError ? (
         <div
           role="alert"
           className="flex items-start gap-2 rounded-lg border border-destructive bg-destructive-soft p-4 text-sm text-destructive"
@@ -1516,8 +1596,7 @@ export function LinesPage({
                 onClick={() => {
                   const refsToRestore = new Set(lastBulkUpdatedLines.map(lineRefId));
                   setLabelStateFilter("any");
-                  setCursor(undefined);
-                  setLoadedExtraPages([]);
+                  setPage(1);
                   setSelectedRefs(refsToRestore);
                   setLastBulkUpdatedLines([]);
                 }}
@@ -1549,7 +1628,7 @@ export function LinesPage({
       {selectedRefs.size > 0 ? (
         <section
           aria-label="Bulk label selected lines"
-          className="flex flex-wrap items-end gap-3 rounded-lg border border-border bg-surface-raised p-3"
+          className="tt-glass-card flex flex-wrap items-end gap-3 rounded-xl border border-border p-3"
         >
           <div className="flex items-center gap-2 self-center">
             <span className="text-sm font-medium text-foreground">
@@ -1580,7 +1659,7 @@ export function LinesPage({
                   setShowAllBulkTransferTargets(false);
                 }
               }}
-              className="h-8 rounded-md border border-input bg-card px-2 text-xs text-foreground"
+              className="h-8 rounded-md border border-input bg-input-bg px-2 text-xs text-foreground"
             >
               <option value="spend">Spend</option>
               <option value="income">Income</option>
@@ -1603,7 +1682,7 @@ export function LinesPage({
                 onChange={(event) =>
                   setBulkCategoryId(event.target.value ? Number(event.target.value) : "")
                 }
-                className="h-8 rounded-md border border-input bg-card px-2 text-xs text-foreground"
+                className="h-8 rounded-md border border-input bg-input-bg px-2 text-xs text-foreground"
               >
                 {bulkCategories.map((cat) => (
                   <option key={cat.id} value={cat.id}>
@@ -1636,7 +1715,7 @@ export function LinesPage({
                 onChange={(event) =>
                   setBulkTargetAccountId(event.target.value ? Number(event.target.value) : "")
                 }
-                className="h-8 rounded-md border border-input bg-card px-2 text-xs text-foreground"
+                className="h-8 rounded-md border border-input bg-input-bg px-2 text-xs text-foreground"
               >
                 <option value="">Transfers in transit (default)</option>
                 <GroupedAccountOptions
@@ -1658,7 +1737,7 @@ export function LinesPage({
                 id="bulk-bucket"
                 value={bulkBucket}
                 onChange={(event) => setBulkBucket(event.target.value as "" | "need" | "want")}
-                className="h-8 rounded-md border border-input bg-card px-2 text-xs text-foreground"
+                className="h-8 rounded-md border border-input bg-input-bg px-2 text-xs text-foreground"
               >
                 <option value="">Category default</option>
                 <option value="need">Need</option>
@@ -1727,104 +1806,153 @@ export function LinesPage({
         </section>
       ) : null}
 
-      <section className={isExternal ? "flex flex-col gap-3" : "rounded-lg border border-border bg-card p-5"}>
-        {!isExternal && linesQuery.isLoading ? (
-          <p className="text-sm text-muted-foreground">Loading statement lines...</p>
-        ) : !isExternal && linesQuery.isError ? (
-          <p className="text-sm text-destructive" role="alert">
-            {toDisplayErrorMessage(linesQuery.error, "Could not load statement lines.")}
-          </p>
-        ) : lines.length === 0 ? (
-          <p className="text-sm text-muted-foreground">
-            {emptyMessage ?? "No statement lines match the current filter. Import a statement or adjust filters."}
-          </p>
-        ) : (
-          <div className="flex flex-col gap-4">
-            <div className={isExternal ? "overflow-x-auto rounded-lg border border-border bg-card px-4 py-2" : "overflow-x-auto"}>
-              <table className="w-full border-collapse text-left text-sm">
-                <thead>
-                  <tr className="h-table-row-dense border-b border-border text-xs text-muted-foreground">
-                    <th className="py-2 pr-3">
-                      <input
-                        type="checkbox"
-                        aria-label="Select all visible lines"
-                        checked={allVisibleSelected}
-                        onChange={(event) => {
-                          setLastBulkUpdatedLines([]);
-                          if (event.target.checked) {
-                            setSelectedRefs(new Set(lines.map(lineRefId)));
-                          } else {
-                            setSelectedRefs(new Set());
-                          }
-                        }}
-                      />
-                    </th>
-                    <th className="py-2 pr-4">
-                      <SortableHeader
-                        label="Date"
-                        active={sortBy === "date"}
-                        direction={sortDir}
-                        onToggle={() => toggleSort("date")}
-                      />
-                    </th>
-                    <th className="py-2 pr-4">
-                      <SortableHeader
-                        label="Account"
-                        active={sortBy === "account"}
-                        direction={sortDir}
-                        onToggle={() => toggleSort("account")}
-                      />
-                    </th>
-                    <th className="py-2 pr-4">
-                      <SortableHeader
-                        label="Description"
-                        active={sortBy === "description"}
-                        direction={sortDir}
-                        onToggle={() => toggleSort("description")}
-                      />
-                    </th>
-                    <th className="py-2 pr-4 text-right">
-                      <SortableHeader
-                        label="Amount"
-                        align="right"
-                        active={sortBy === "amount"}
-                        direction={sortDir}
-                        onToggle={() => toggleSort("amount")}
-                      />
-                    </th>
-                    <th className="py-2 pr-4">
-                      <SortableHeader
-                        label="Classification"
-                        active={sortBy === "classification"}
-                        direction={sortDir}
-                        onToggle={() => toggleSort("classification")}
-                      />
-                    </th>
-                    <th className="py-2 text-right font-medium">Actions</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-border">
-                  {lines.map((line) => {
-                    const key = lineRefId(line);
-                    const account = accountById.get(line.accountId);
-                    const category =
-                      line.categoryId !== null ? categoryById.get(line.categoryId) : undefined;
-                    const isChecked = selectedRefs.has(key);
-                    const isEditing = editingLine !== null && lineRefId(editingLine) === key;
-                    const isStagedForPair =
-                      !isExternal && stagedPairLines.some((s) => lineRefId(s) === key);
-                    const isUnclassified = line.entryKind === "unclassified";
-                    const isPaired = line.transferState === "confirmed";
-                    const hasMoneyLentSplit = line.splits.some(
-                      (s) => s.accountId !== null && s.accountId !== undefined && moneyLentAccountIds.has(s.accountId),
-                    );
-                    const isLabelled =
-                      line.labelSource !== "none" || line.entryKind !== "unclassified";
+      <section
+        className={
+          isExternal
+            ? "flex flex-col gap-3"
+            : "tt-glass-card flex flex-col overflow-hidden rounded-xl border border-border"
+        }
+      >
+        {!isExternal ? (
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-surface-raised px-4 py-2 text-xs">
+            <span className="font-medium text-secondary-foreground tabular-nums">
+              {linesQuery.isLoading
+                ? "Loading statement lines..."
+                : totalCount === 0
+                  ? "0 lines matching filters"
+                  : `Showing ${rangeStart}–${rangeEnd} of ${totalCount} line${totalCount === 1 ? "" : "s"}`}
+            </span>
+            <div className="flex items-center gap-2">
+              <label htmlFor="lines-page-size" className="text-muted-foreground">
+                Rows
+              </label>
+              <select
+                id="lines-page-size"
+                value={pageSize}
+                onChange={(event) => {
+                  const nextSize = Number(event.target.value) as 25 | 50 | 100;
+                  setPageSize(nextSize);
+                  setPage(1);
+                }}
+                className="h-6 rounded-sm border border-input bg-input-bg px-2 text-xs text-foreground tabular-nums"
+              >
+                <option value={25}>25</option>
+                <option value={50}>50</option>
+                <option value={100}>100</option>
+              </select>
+            </div>
+          </div>
+        ) : null}
 
-                    return (
-                      <Fragment key={key}>
-                        <tr className="h-table-row">
-                          <td className="py-2.5 pr-3">
+        <div
+          className={cn(
+            isExternal
+              ? "overflow-x-auto rounded-lg border border-border bg-card px-4 py-2"
+              : "h-lines-table min-h-lines-table max-h-lines-table overflow-auto tt-rubberband-scroll",
+          )}
+        >
+          {!isExternal && linesQuery.isLoading ? (
+            <div className="flex h-full items-center justify-center p-6 text-sm text-muted-foreground">
+              Loading statement lines...
+            </div>
+          ) : !isExternal && linesQuery.isError ? (
+            <div className="flex h-full items-center justify-center p-6 text-sm text-destructive" role="alert">
+              {toDisplayErrorMessage(linesQuery.error, "Could not load statement lines.")}
+            </div>
+          ) : lines.length === 0 ? (
+            <div className="flex h-full items-center justify-center p-6 text-sm text-muted-foreground">
+              {emptyMessage ?? "No statement lines match the current filter. Import a statement or adjust filters."}
+            </div>
+          ) : (
+            <table className="w-full border-collapse text-left text-sm">
+              <thead className={cn(!isExternal && "sticky top-0 z-10 bg-surface-raised")}>
+                <tr className="h-table-row-dense border-b border-border text-xs text-muted-foreground">
+                  <th className={cn("py-2 pr-3", !isExternal && "pl-4")}>
+                    <input
+                      type="checkbox"
+                      aria-label="Select all visible lines"
+                      checked={allVisibleSelected}
+                      onChange={(event) => {
+                        setLastBulkUpdatedLines([]);
+                        if (event.target.checked) {
+                          setSelectedRefs(new Set(lines.map(lineRefId)));
+                        } else {
+                          setSelectedRefs(new Set());
+                        }
+                      }}
+                    />
+                  </th>
+                  <th className="py-2 pr-4">
+                    <SortableHeader
+                      label="Date"
+                      active={sortBy === "date"}
+                      direction={sortDir}
+                      onToggle={() => toggleSort("date")}
+                    />
+                  </th>
+                  <th className="py-2 pr-4">
+                    <SortableHeader
+                      label="Account"
+                      active={sortBy === "account"}
+                      direction={sortDir}
+                      onToggle={() => toggleSort("account")}
+                    />
+                  </th>
+                  <th className="py-2 pr-4">
+                    <SortableHeader
+                      label="Description"
+                      active={sortBy === "description"}
+                      direction={sortDir}
+                      onToggle={() => toggleSort("description")}
+                    />
+                  </th>
+                  <th className="py-2 pr-4 text-right">
+                    <SortableHeader
+                      label="Amount"
+                      align="right"
+                      active={sortBy === "amount"}
+                      direction={sortDir}
+                      onToggle={() => toggleSort("amount")}
+                    />
+                  </th>
+                  <th className="py-2 pr-4">
+                    <SortableHeader
+                      label="Classification"
+                      active={sortBy === "classification"}
+                      direction={sortDir}
+                      onToggle={() => toggleSort("classification")}
+                    />
+                  </th>
+                  <th className={cn("py-2 text-right font-medium", !isExternal && "pr-4")}>Actions</th>
+                </tr>
+              </thead>
+              <tbody
+                className={cn(
+                  "divide-y divide-border transition-opacity",
+                  !isExternal && linesQuery.isPlaceholderData && "opacity-60",
+                )}
+              >
+                {lines.map((line) => {
+                  const key = lineRefId(line);
+                  const account = accountById.get(line.accountId);
+                  const category =
+                    line.categoryId !== null ? categoryById.get(line.categoryId) : undefined;
+                  const isChecked = selectedRefs.has(key);
+                  const isEditing = editingLine !== null && lineRefId(editingLine) === key;
+                  const isStagedForPair =
+                    !isExternal && stagedPairLines.some((s) => lineRefId(s) === key);
+                  const isUnclassified = line.entryKind === "unclassified";
+                  const isPaired = line.transferState === "confirmed";
+                  const hasMoneyLentSplit = line.splits.some(
+                    (s) => s.accountId !== null && s.accountId !== undefined && moneyLentAccountIds.has(s.accountId),
+                  );
+                  const isLabelled =
+                    line.labelSource !== "none" || line.entryKind !== "unclassified";
+
+                  return (
+                    <Fragment key={key}>
+                      <tr className="h-table-row">
+                        <td className={cn("py-2 pr-3", !isExternal && "pl-4")}>
                             <input
                               type="checkbox"
                               aria-label={`Select line ${line.description}`}
@@ -1843,13 +1971,13 @@ export function LinesPage({
                               }}
                             />
                           </td>
-                          <td className="py-2.5 pr-4 whitespace-nowrap text-secondary-foreground tabular-nums">
+                          <td className="py-2 pr-4 whitespace-nowrap text-secondary-foreground tabular-nums">
                             {formatDateOnly(line.postingDate)}
                           </td>
-                          <td className="py-2.5 pr-4 whitespace-nowrap text-secondary-foreground">
+                          <td className="py-2 pr-4 whitespace-nowrap text-secondary-foreground">
                             {account?.name ?? `#${line.accountId}`}
                           </td>
-                          <td className="py-2.5 pr-4">
+                          <td className="py-2 pr-4">
                             <div className="font-medium text-foreground">{line.description}</div>
                             <div className="text-xs text-muted-foreground">
                               {formatChannelLabel(line.channel)}
@@ -1860,15 +1988,15 @@ export function LinesPage({
                           </td>
                           <td
                             className={cn(
-                              "py-2.5 pr-4 text-right font-medium whitespace-nowrap tabular-nums",
+                              "py-2 pr-4 text-right font-medium whitespace-nowrap tabular-nums",
                               line.direction === "D" ? "text-foreground" : "text-positive",
                             )}
                           >
                             {line.direction === "D" ? "-" : "+"}
                             {formatInr(line.amount)}
                           </td>
-                          <td className="py-2.5 pr-4">
-                            <div className="flex flex-wrap items-center gap-1.5">
+                          <td className="py-2 pr-4">
+                            <div className="flex flex-wrap items-center gap-2">
                               <StatusBadge
                                 tone={
                                   line.entryKind === "unclassified"
@@ -1877,7 +2005,7 @@ export function LinesPage({
                                       ? "ok"
                                       : "warn"
                                 }
-                                label={line.entryKind}
+                                label={line.entryKind.replace(/_/g, " ")}
                               />
                               {line.splits.length > 0 ? (
                                 <span className="text-xs text-secondary-foreground">
@@ -1899,7 +2027,7 @@ export function LinesPage({
                               ) : null}
                             </div>
                           </td>
-                          <td className="py-2.5 text-right whitespace-nowrap">
+                          <td className={cn("py-2 text-right whitespace-nowrap", !isExternal && "pr-4")}>
                             <div className="flex justify-end gap-2">
                               {!isExternal ? (
                                 <Button
@@ -1997,25 +2125,87 @@ export function LinesPage({
                   })}
                 </tbody>
               </table>
-            </div>
+            )}
+        </div>
 
-            {!isExternal && linesQuery.data?.nextCursor ? (
-              <div className="flex justify-center">
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={() => {
-                    setLoadedExtraPages(lines);
-                    setCursor(linesQuery.data!.nextCursor!);
-                  }}
-                >
-                  Load more lines
-                </Button>
-              </div>
-            ) : null}
-          </div>
-        )}
+        {!isExternal ? (
+          <nav
+            aria-label="Statement lines pagination"
+            className="flex flex-wrap items-center justify-between gap-2 border-t border-border bg-surface-raised px-4 py-2 text-xs"
+          >
+            <span className="text-muted-foreground tabular-nums">
+              Page {page} of {totalPages}
+            </span>
+            <div className="flex flex-wrap items-center gap-1">
+              <Button
+                type="button"
+                variant="outline"
+                size="xs"
+                aria-label="First page"
+                disabled={page <= 1 || linesQuery.isFetching}
+                onClick={() => setPage(1)}
+              >
+                <ChevronsLeft className="size-icon-sm" aria-hidden="true" />
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="xs"
+                aria-label="Previous page"
+                disabled={page <= 1 || linesQuery.isFetching}
+                onClick={() => setPage((p) => Math.max(1, p - 1))}
+              >
+                <ChevronLeft className="size-icon-sm" aria-hidden="true" />
+                <span>Prev</span>
+              </Button>
+              {visiblePages.map((item) =>
+                typeof item === "number" ? (
+                  <Button
+                    key={item}
+                    type="button"
+                    variant={item === page ? "default" : "outline"}
+                    size="xs"
+                    aria-label={`Page ${item}`}
+                    aria-current={item === page ? "page" : undefined}
+                    disabled={linesQuery.isFetching}
+                    onClick={() => setPage(item)}
+                    className="tabular-nums"
+                  >
+                    {item}
+                  </Button>
+                ) : (
+                  <span key={item} className="px-1 text-muted-foreground" aria-hidden="true">
+                    ...
+                  </span>
+                ),
+              )}
+              <Button
+                type="button"
+                variant="outline"
+                size="xs"
+                aria-label="Next page"
+                disabled={page >= totalPages || linesQuery.isFetching}
+                onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+              >
+                <span>Next</span>
+                <ChevronRight className="size-icon-sm" aria-hidden="true" />
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="xs"
+                aria-label="Last page"
+                disabled={page >= totalPages || linesQuery.isFetching}
+                onClick={() => setPage(totalPages)}
+              >
+                <ChevronsRight className="size-icon-sm" aria-hidden="true" />
+              </Button>
+            </div>
+          </nav>
+        ) : null}
       </section>
+      </div>
+      </div>
 
       <ImportPreviewDialog
         source={previewSource}

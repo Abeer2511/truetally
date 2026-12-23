@@ -39,6 +39,13 @@ public sealed record PagedResultDto<T>(
     [property: JsonPropertyName("items")] IReadOnlyList<T> Items,
     [property: JsonPropertyName("nextCursor")] string? NextCursor);
 
+public sealed record LinesPagedResultDto(
+    [property: JsonPropertyName("items")] IReadOnlyList<LineDto> Items,
+    [property: JsonPropertyName("nextCursor")] string? NextCursor,
+    [property: JsonPropertyName("totalCount")] int TotalCount,
+    [property: JsonPropertyName("page")] int? Page,
+    [property: JsonPropertyName("pageSize")] int PageSize);
+
 public sealed record BulkLabelResultDto(
     [property: JsonPropertyName("updated")] int Updated,
     [property: JsonPropertyName("items")] IReadOnlyList<LineDto> Items);

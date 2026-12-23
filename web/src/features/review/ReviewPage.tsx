@@ -1380,15 +1380,19 @@ export function ReviewPage({ initialTab = "unknown" }: { initialTab?: ReviewTab 
 
       <nav
         aria-label="Review sections"
-        className="inline-flex w-fit flex-wrap gap-1 rounded-lg border border-border bg-surface-raised p-1"
+        className="inline-flex w-fit max-w-full flex-wrap gap-1 rounded-lg border border-border bg-surface-raised p-1"
       >
         {(
           [
-            { id: "unknown", label: `Unknown payees (${unknownGroups.length})` },
-            { id: "transfers", label: "Transfers & loans" },
-            { id: "decide_later", label: "Decide later" },
-            { id: "rules", label: `Rules & counterparties (${rules.filter((r) => !r.retired).length})` },
-            { id: "lines", label: "All lines" },
+            { id: "unknown", label: "Unknown payees", count: unknownGroups.length },
+            { id: "transfers", label: "Transfers & loans", count: null },
+            { id: "decide_later", label: "Decide later", count: null },
+            {
+              id: "rules",
+              label: "Rules & counterparties",
+              count: rules.filter((r) => !r.retired).length,
+            },
+            { id: "lines", label: "All lines", count: null },
           ] as const
         ).map((tab) => (
           <button
@@ -1409,13 +1413,16 @@ export function ReviewPage({ initialTab = "unknown" }: { initialTab?: ReviewTab 
               }
             }}
             className={cn(
-              "tt-transition-action rounded-md px-3 py-1 text-sm font-medium outline-none focus-visible:ring-2 focus-visible:ring-primary/30",
+              "tt-transition-action inline-flex shrink-0 items-center gap-1 rounded-md px-3 py-1 text-sm font-medium whitespace-nowrap outline-none focus-visible:ring-2 focus-visible:ring-primary/30",
               activeTab === tab.id
                 ? "bg-card text-foreground"
                 : "text-secondary-foreground hover:text-foreground",
             )}
           >
-            {tab.label}
+            <span>{tab.label}</span>
+            {tab.count !== null ? (
+              <span className="tabular-nums text-xs text-muted-foreground">({tab.count})</span>
+            ) : null}
           </button>
         ))}
       </nav>
@@ -1440,9 +1447,11 @@ export function ReviewPage({ initialTab = "unknown" }: { initialTab?: ReviewTab 
         </div>
       ) : null}
 
+      <div className="min-h-review-panel">
       {activeTab === "unknown" ? (
-        <div className="flex flex-col gap-4">
+        <div className="flex flex-col gap-5 xl:flex-row xl:items-start">
           <LineFilterBar
+            layout="sidebar"
             ariaLabel="Filter unknown payees"
             accounts={visibleAccounts}
             accountIds={filters.accountIds}
@@ -1462,133 +1471,164 @@ export function ReviewPage({ initialTab = "unknown" }: { initialTab?: ReviewTab 
             onReset={resetSharedFilters}
           />
 
-          {unknownQuery.isLoading ? (
-            <p className="text-sm text-muted-foreground">Grouping unlabelled payees...</p>
-          ) : (
-            <div className="flex flex-col gap-3">
-              {editingGroupKey !== null &&
-              editingGroupKey !== STANDALONE_RULE_KEY &&
-              editingGroupSnapshot !== null &&
-              !unknownGroups.some((g) => g.groupKey === editingGroupKey) ? (
-                <article className="rounded-xl border border-border bg-card p-5">
-                  <div className="flex flex-wrap items-start justify-between gap-4">
-                    <div>
-                      <div className="flex flex-wrap items-center gap-2">
-                        <h2 className="text-base font-medium text-foreground">
-                          {editingGroupSnapshot.displayGuess}
-                        </h2>
-                        <StatusBadge tone="ok" label="All lines labelled" />
-                      </div>
-                      <p className="mt-1 text-xs text-muted-foreground">
-                        All transactions in this group are now labelled. Click Save rule below if you still want this rule for future imports.
-                      </p>
+          <div className="flex min-w-0 flex-1 flex-col gap-3">
+            {editingGroupKey !== null &&
+            editingGroupKey !== STANDALONE_RULE_KEY &&
+            editingGroupSnapshot !== null &&
+            !unknownGroups.some((g) => g.groupKey === editingGroupKey) ? (
+              <article className="tt-glass-card rounded-xl border border-border p-5">
+                <div className="flex flex-wrap items-start justify-between gap-4">
+                  <div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h2 className="text-base font-medium text-foreground">
+                        {editingGroupSnapshot.displayGuess}
+                      </h2>
+                      <StatusBadge tone="ok" label="All lines labelled" />
                     </div>
-                    {renderRuleToggleButton(true, () => {})}
+                    <p className="mt-1 text-xs text-muted-foreground">
+                      All transactions in this group are now labelled. Click Save rule below if you still want this rule for future imports.
+                    </p>
                   </div>
-                  {ruleBuilderPanel}
-                </article>
-              ) : null}
-
-              {unknownGroups.length === 0 ? (
-                <div className="flex flex-col gap-4 rounded-xl border border-border bg-card p-6 text-sm text-secondary-foreground">
-                  <div className="flex flex-wrap items-center justify-between gap-4">
-                    <div className="flex items-center gap-4">
-                      <MascotIllustration size="sm" />
-                      <span>
-                        No unknown payee groups right now. Everything imported is either labelled, matched by a rule, or marked Decide later.
-                      </span>
-                    </div>
-                    {renderRuleToggleButton(
-                      editingGroupKey === STANDALONE_RULE_KEY,
-                      openStandaloneRuleBuilder,
-                    )}
-                  </div>
-                  {editingGroupKey === STANDALONE_RULE_KEY ? ruleBuilderPanel : null}
+                  {renderRuleToggleButton(true, () => {})}
                 </div>
-              ) : (
-                unknownGroups.map((group) => {
-                  const isEditing = editingGroupKey === group.groupKey;
-                  return (
-                    <article
-                      key={group.groupKey}
-                      className="tt-glass-card rounded-xl border border-border p-5"
-                    >
-                      <div className="flex flex-wrap items-start justify-between gap-4">
-                        <div>
-                          <div className="flex flex-wrap items-center gap-2">
-                            <h2 className="text-base font-medium text-foreground">
+                {ruleBuilderPanel}
+              </article>
+            ) : null}
+
+            {unknownQuery.isLoading ? (
+              <div className="tt-glass-card rounded-xl border border-border p-6 text-sm text-muted-foreground">
+                Grouping unlabelled payees...
+              </div>
+            ) : unknownGroups.length === 0 ? (
+              <div className="tt-glass-card flex flex-col gap-4 rounded-xl border border-border p-6 text-sm text-secondary-foreground">
+                <div className="flex flex-wrap items-center justify-between gap-4">
+                  <div className="flex items-center gap-4">
+                    <MascotIllustration size="sm" />
+                    <span>
+                      No unknown payee groups right now. Everything imported is either labelled, matched by a rule, or marked Decide later.
+                    </span>
+                  </div>
+                  {renderRuleToggleButton(
+                    editingGroupKey === STANDALONE_RULE_KEY,
+                    openStandaloneRuleBuilder,
+                  )}
+                </div>
+                {editingGroupKey === STANDALONE_RULE_KEY ? ruleBuilderPanel : null}
+              </div>
+            ) : (
+              <section
+                aria-label="Unknown payee groups"
+                className="tt-glass-card overflow-hidden rounded-xl border border-border"
+              >
+                <div className="hidden grid-cols-12 gap-3 border-b border-border bg-surface-raised px-4 py-2 text-xs font-medium text-muted-foreground lg:grid">
+                  <span className="col-span-3">Payee &amp; match rule</span>
+                  <span className="col-span-2">Activity</span>
+                  <span className="col-span-4">Sample transactions</span>
+                  <span className="col-span-3 text-right">Actions</span>
+                </div>
+                <div className="divide-y divide-border">
+                  {unknownGroups.map((group) => {
+                    const isEditing = editingGroupKey === group.groupKey;
+                    const hasOut = group.totalOut !== "0.00";
+                    const hasIn = group.totalIn !== "0.00";
+                    return (
+                      <article key={group.groupKey} className="px-4 py-3">
+                        <div className="grid grid-cols-1 gap-3 lg:grid-cols-12 lg:items-center">
+                          <div className="flex min-w-0 flex-col gap-1 lg:col-span-3">
+                            <h2 className="truncate text-sm font-medium text-foreground">
                               {group.displayGuess}
                             </h2>
                             <StatusBadge
                               tone="neutral"
                               label={`${MATCH_FIELD_LABELS[group.matchField] ?? group.matchField}: ${group.pattern}`}
+                              className="max-w-full truncate"
                             />
                           </div>
-                          <p className="mt-1 text-xs text-muted-foreground tabular-nums">
-                            {group.lineCount} line{group.lineCount === 1 ? "" : "s"} · Out{" "}
-                            {formatInr(group.totalOut)} · In {formatInr(group.totalIn)}
-                          </p>
-                        </div>
 
-                        <div className="flex flex-wrap items-center gap-2">
-                          {renderRuleToggleButton(isEditing, () => openRuleBuilderForGroup(group))}
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant="outline"
-                            disabled={decideLaterMutation.isPending}
-                            onClick={() => decideLaterMutation.mutate(group)}
-                          >
-                            Decide later
-                          </Button>
-                        </div>
-                      </div>
-
-                      <ul className="mt-3 flex flex-col gap-1 border-t border-border pt-3 text-xs text-secondary-foreground">
-                        {group.sample.map((sample) => (
-                          <li
-                            key={`${sample.accountId}:${sample.lineKey}`}
-                            className="flex flex-wrap items-center justify-between gap-2"
-                          >
-                            <span className="truncate">
-                              {formatDateOnly(sample.postingDate)} · {sample.description}
+                          <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-xs tabular-nums lg:col-span-2 lg:flex-col lg:gap-y-0">
+                            <span className="font-medium text-foreground">
+                              {group.lineCount} line{group.lineCount === 1 ? "" : "s"}
                             </span>
-                            <span className="flex items-center gap-2 font-medium text-foreground tabular-nums">
-                              <span>
-                                {sample.direction === "D" ? "-" : "+"}
-                                {formatInr(sample.amount)}
+                            {hasOut ? (
+                              <span className="text-secondary-foreground">
+                                Out {formatInr(group.totalOut)}
                               </span>
-                              <LineSourceInfo
-                                sourceDocumentId={sample.sourceDocumentId}
-                                sourceFilename={sample.sourceFilename}
-                                onOpenPreview={() => {
-                                  if (sample.sourceDocumentId !== null && sample.sourceFilename) {
-                                    setPreviewSource({
-                                      documentId: sample.sourceDocumentId,
-                                      filename: sample.sourceFilename,
-                                      accountId: sample.accountId,
-                                      highlightLine: {
-                                        postingDate: sample.postingDate,
-                                        amount: sample.amount,
-                                        direction: sample.direction,
-                                        description: sample.description,
-                                      },
-                                    });
-                                  }
-                                }}
-                              />
-                            </span>
-                          </li>
-                        ))}
-                      </ul>
+                            ) : null}
+                            {hasIn ? (
+                              <span className="text-positive">
+                                In {formatInr(group.totalIn)}
+                              </span>
+                            ) : null}
+                            {!hasOut && !hasIn ? (
+                              <span className="text-muted-foreground">₹0.00</span>
+                            ) : null}
+                          </div>
 
-                      {isEditing ? ruleBuilderPanel : null}
-                    </article>
-                  );
-                })
-              )}
-            </div>
-          )}
+                          <ul className="flex min-w-0 flex-col gap-1 text-xs text-secondary-foreground lg:col-span-4">
+                            {group.sample.map((sample) => (
+                              <li
+                                key={`${sample.accountId}:${sample.lineKey}`}
+                                className="flex items-center justify-between gap-2"
+                              >
+                                <span className="min-w-0 truncate">
+                                  <span className="tabular-nums text-muted-foreground">
+                                    {formatDateOnly(sample.postingDate)}
+                                  </span>{" "}
+                                  · {sample.description}
+                                </span>
+                                <span className="flex shrink-0 items-center gap-1 font-medium text-foreground tabular-nums">
+                                  <span>
+                                    {sample.direction === "D" ? "-" : "+"}
+                                    {formatInr(sample.amount)}
+                                  </span>
+                                  <LineSourceInfo
+                                    sourceDocumentId={sample.sourceDocumentId}
+                                    sourceFilename={sample.sourceFilename}
+                                    onOpenPreview={() => {
+                                      if (sample.sourceDocumentId !== null && sample.sourceFilename) {
+                                        setPreviewSource({
+                                          documentId: sample.sourceDocumentId,
+                                          filename: sample.sourceFilename,
+                                          accountId: sample.accountId,
+                                          highlightLine: {
+                                            postingDate: sample.postingDate,
+                                            amount: sample.amount,
+                                            direction: sample.direction,
+                                            description: sample.description,
+                                          },
+                                        });
+                                      }
+                                    }}
+                                  />
+                                </span>
+                              </li>
+                            ))}
+                          </ul>
+
+                          <div className="flex flex-wrap items-center gap-2 lg:col-span-3 lg:justify-end">
+                            {renderRuleToggleButton(isEditing, () => openRuleBuilderForGroup(group))}
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              disabled={decideLaterMutation.isPending}
+                              onClick={() => decideLaterMutation.mutate(group)}
+                            >
+                              Decide later
+                            </Button>
+                          </div>
+                        </div>
+
+                        {isEditing ? (
+                          <div className="mt-3 border-t border-border pt-3">{ruleBuilderPanel}</div>
+                        ) : null}
+                      </article>
+                    );
+                  })}
+                </div>
+              </section>
+            )}
+          </div>
         </div>
       ) : null}
 
@@ -1598,7 +1638,7 @@ export function ReviewPage({ initialTab = "unknown" }: { initialTab?: ReviewTab 
 
       {activeTab === "rules" ? (
         <section className="flex flex-col gap-6">
-          <div className="rounded-xl border border-border bg-card p-5">
+          <div className="tt-glass-card rounded-xl border border-border p-5">
             <div className="flex flex-wrap items-start justify-between gap-4">
               <div>
                 <h2 className="text-base font-medium text-foreground">Counterparty rules</h2>
@@ -1729,7 +1769,7 @@ export function ReviewPage({ initialTab = "unknown" }: { initialTab?: ReviewTab 
           </div>
 
           {retiredRules.length > 0 ? (
-            <div className="rounded-xl border border-border bg-card p-5">
+            <div className="tt-glass-card rounded-xl border border-border p-5">
               <button
                 type="button"
                 aria-expanded={showRetiredRules}
@@ -1793,7 +1833,7 @@ export function ReviewPage({ initialTab = "unknown" }: { initialTab?: ReviewTab 
             </div>
           ) : null}
 
-          <div className="rounded-xl border border-border bg-card p-5">
+          <div className="tt-glass-card rounded-xl border border-border p-5">
             <h2 className="text-base font-medium text-foreground">Counterparties ({activeCounterparties.length})</h2>
             <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
               {activeCounterparties.map((cp) => (
@@ -1816,6 +1856,7 @@ export function ReviewPage({ initialTab = "unknown" }: { initialTab?: ReviewTab 
       ) : null}
 
       {activeTab === "lines" ? <LinesPage initialLabelState="unlabelled" embedded /> : null}
+      </div>
 
       <ImportPreviewDialog
         source={previewSource}

@@ -341,6 +341,11 @@ public sealed class LlmGatewayTests
             capturedPaths.ShouldBe(["https://api.openai.com/v1/responses"]);
             using var wireDoc = JsonDocument.Parse(capturedBodies[0]);
             wireDoc.RootElement.GetProperty("store").GetBoolean().ShouldBeFalse();
+            var instructions = wireDoc.RootElement.GetProperty("instructions").GetString() ?? string.Empty;
+            instructions.ShouldContain("outside TrueTally's scope");
+            instructions.ShouldContain("politely decline");
+            instructions.ShouldContain("UI-aware actionable steps");
+            instructions.ShouldContain("file_search");
             var tool = wireDoc.RootElement.GetProperty("tools")[0];
             tool.GetProperty("type").GetString().ShouldBe("file_search");
             tool.GetProperty("vector_store_ids")[0].GetString().ShouldBe("vs_test_kb_123");

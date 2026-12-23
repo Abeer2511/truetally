@@ -2963,11 +2963,15 @@ export interface operations {
                 maxAmount?: components["schemas"]["Money"];
                 direction?: "any" | "D" | "C";
                 labelState?: "any" | "unlabelled" | "ruled" | "manual" | "decide_later";
+                entryKind?: components["schemas"]["EntryKind"];
+                categoryId?: number;
+                bucket?: components["schemas"]["Bucket"];
                 search?: string;
                 /** @description JSON array of { term, join? } clauses chained with and/or */
                 searchClauses?: string;
                 sortBy?: "date" | "account" | "description" | "amount" | "classification";
                 sortDir?: "asc" | "desc";
+                page?: number;
                 cursor?: string;
                 limit?: number;
             };
@@ -2986,6 +2990,9 @@ export interface operations {
                     "application/json": {
                         items: components["schemas"]["Line"][];
                         nextCursor: string | null;
+                        totalCount?: number;
+                        page?: number | null;
+                        pageSize?: number;
                     };
                 };
             };

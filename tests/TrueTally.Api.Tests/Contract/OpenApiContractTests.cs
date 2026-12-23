@@ -558,7 +558,7 @@ public sealed class OpenApiContractTests
                         new { accountId = createdAccountId!.Value });
                     recommit.EnsureSuccessStatusCode();
 
-                    var response = await harness.Client.GetAsync($"/api/lines?accountId={createdAccountId!.Value}");
+                    var response = await harness.Client.GetAsync($"/api/lines?accountId={createdAccountId!.Value}&page=1&limit=20");
                     if (response.StatusCode == HttpStatusCode.OK)
                     {
                         using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
@@ -568,6 +568,16 @@ public sealed class OpenApiContractTests
                     }
 
                     return response;
+                },
+                async () =>
+                {
+                    await harness.UnlockAsync();
+                    return await harness.Client.GetAsync($"/api/lines?accountId={createdAccountId!.Value}&entryKind=unclassified&page=1");
+                },
+                async () =>
+                {
+                    await harness.UnlockAsync();
+                    return await harness.Client.GetAsync($"/api/lines?accountId={createdAccountId!.Value}&categoryId=11&bucket=need");
                 },
             ],
             ["setLabel"] =
