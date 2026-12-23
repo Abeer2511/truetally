@@ -237,7 +237,9 @@ public static class NetWorthEndpoints
                 Id: v.Id,
                 AccountId: v.AccountId,
                 InstrumentId: v.InstrumentId,
-                InstrumentName: v.InstrumentId is int iid ? instrumentsById.GetValueOrDefault(iid)?.Name : null,
+                InstrumentName: v.InstrumentId is int iid && instrumentsById.TryGetValue(iid, out var inst)
+                    ? (InstrumentNameCleaner.CleanDisplayName(inst.Name) is { Length: > 0 } cleaned ? cleaned : inst.Name)
+                    : null,
                 InstrumentKind: v.InstrumentId is int iid2 ? instrumentsById.GetValueOrDefault(iid2)?.Kind : null,
                 Isin: v.InstrumentId is int iid3 ? instrumentsById.GetValueOrDefault(iid3)?.Isin : null,
                 Symbol: v.InstrumentId is int iid4 ? instrumentsById.GetValueOrDefault(iid4)?.Symbol : null,

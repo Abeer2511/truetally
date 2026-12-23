@@ -148,7 +148,9 @@ public sealed partial class DocumentImportService
 
         var byKindAndName = existingInstruments
             .Where(static i => string.IsNullOrWhiteSpace(i.Isin))
-            .GroupBy(static i => $"{i.Kind}|{i.Name}", StringComparer.OrdinalIgnoreCase)
+            .GroupBy(
+                static i => $"{i.Kind}|{InstrumentNameCleaner.CleanDisplayName(i.Name)}",
+                StringComparer.OrdinalIgnoreCase)
             .ToDictionary(static g => g.Key, static g => g.First(), StringComparer.OrdinalIgnoreCase);
 
         var existingSnapshots = await writeDb.ValuationSnapshots
@@ -165,13 +167,18 @@ public sealed partial class DocumentImportService
         foreach (var row in cas.Holdings)
         {
             totalValueInr += row.ValueInr;
+            var cleanName = InstrumentNameCleaner.CleanDisplayName(row.Name);
+            var effectiveName = Truncate(
+                !string.IsNullOrEmpty(cleanName) ? cleanName : row.Name,
+                150);
+
             InstrumentEntity? instrument = null;
 
             if (row.Isin is not null && byIsin.TryGetValue(row.Isin, out var isinMatch))
             {
                 instrument = isinMatch;
             }
-            else if (row.Isin is null && byKindAndName.TryGetValue($"{row.Kind}|{row.Name}", out var nameMatch))
+            else if (row.Isin is null && byKindAndName.TryGetValue($"{row.Kind}|{effectiveName}", out var nameMatch))
             {
                 instrument = nameMatch;
             }
@@ -183,7 +190,7 @@ public sealed partial class DocumentImportService
                     Kind = row.Kind,
                     Symbol = row.Symbol,
                     Isin = row.Isin,
-                    Name = Truncate(row.Name, 150),
+                    Name = effectiveName,
                     Currency = "INR",
                     CreatedAt = now,
                     UpdatedAt = now,
@@ -197,13 +204,26 @@ public sealed partial class DocumentImportService
                 }
                 else
                 {
-                    byKindAndName[$"{row.Kind}|{row.Name}"] = instrument;
+                    byKindAndName[$"{row.Kind}|{effectiveName}"] = instrument;
                 }
             }
-            else if (string.IsNullOrWhiteSpace(instrument.Symbol) && !string.IsNullOrWhiteSpace(row.Symbol))
+            else
             {
-                instrument.Symbol = row.Symbol;
-                instrument.UpdatedAt = now;
+                if (string.IsNullOrWhiteSpace(instrument.Symbol) && !string.IsNullOrWhiteSpace(row.Symbol))
+                {
+                    instrument.Symbol = row.Symbol;
+                    instrument.UpdatedAt = now;
+                }
+
+                // Heal previously saved noisy CAS corporate-action strings automatically on re-import.
+                var existingCleaned = InstrumentNameCleaner.CleanDisplayName(instrument.Name);
+                if (!string.IsNullOrEmpty(existingCleaned)
+                    && !string.Equals(instrument.Name, existingCleaned, StringComparison.Ordinal)
+                    && string.Equals(existingCleaned, effectiveName, StringComparison.OrdinalIgnoreCase))
+                {
+                    instrument.Name = effectiveName;
+                    instrument.UpdatedAt = now;
+                }
             }
 
             var valueInr2 = decimal.Round(row.ValueInr, 2, MidpointRounding.AwayFromZero);

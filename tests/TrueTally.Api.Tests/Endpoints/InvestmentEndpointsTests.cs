@@ -285,6 +285,45 @@ public sealed class InvestmentEndpointsTests
             delResp.StatusCode.ShouldBe(HttpStatusCode.NoContent);
         }
 
+        // Legacy instruments containing CDSL corporate-action strings are returned cleanly by both Investments and Net Worth endpoints.
+        await using (var db = await dbFactory.CreateDbContextAsync())
+        {
+            var splitStock = new InstrumentEntity
+            {
+                Kind = InstrumentKinds.StockIn,
+                Isin = "INE999Z01099",
+                Symbol = "ACMEFIN",
+                Name = "EQUITY SHARES WITH FACE VALUE RE. 1/- AFTER ACME FINANCE LIMITED#NEW",
+                Currency = "INR",
+            };
+            db.Instruments.Add(splitStock);
+            await db.SaveChangesAsync();
+
+            db.ValuationSnapshots.Add(new ValuationSnapshotEntity
+            {
+                AccountId = cdslId,
+                InstrumentId = splitStock.Id,
+                AsOf = new DateOnly(2026, 12, 1),
+                Units = 10m,
+                Price = 500m,
+                Value = 5000m,
+                Currency = "INR",
+                ValueInr = 5000m,
+                Origin = ValuationOrigins.Statement,
+            });
+            await db.SaveChangesAsync();
+
+            var refreshed = await harness.Client.GetFromJsonAsync<List<InvestmentHoldingDto>>("/api/investments");
+            var splitHolding = refreshed!.Single(h => h.InstrumentId == splitStock.Id);
+            splitHolding.Name.ShouldBe("Acme Finance Limited");
+
+            var detail = await harness.Client.GetFromJsonAsync<InvestmentDetailDto>($"/api/investments/{splitStock.Id}");
+            detail!.Holding.Name.ShouldBe("Acme Finance Limited");
+
+            var netWorth = await harness.Client.GetFromJsonAsync<NetWorthSummaryDto>("/api/net-worth?asOf=2026-12-05");
+            netWorth!.Snapshots.Single(s => s.InstrumentId == splitStock.Id).InstrumentName.ShouldBe("Acme Finance Limited");
+        }
+
         LogScan.AssertClean(harness.LogSink);
     }
 }

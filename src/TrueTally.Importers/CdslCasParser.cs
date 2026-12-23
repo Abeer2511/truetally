@@ -243,7 +243,10 @@ public static class CdslCasParser
 
             var isin = NormalizeIsin(ReadString(row, "isin"));
             var amfi = TruncateNullable(ReadString(row, "amfi"), 20);
-            var name = Truncate(ReadString(row, "name") ?? isin ?? "Mutual Fund", 150);
+            var cleanedName = InstrumentNameCleaner.CleanDisplayName(ReadString(row, "name"));
+            var name = Truncate(
+                !string.IsNullOrEmpty(cleanedName) ? cleanedName : (isin ?? "Mutual Fund"),
+                150);
             var price = ReadDecimal(row, "nav");
             var totalCost = ReadDecimal(row, "total_cost");
             if (totalCost is null && ReadDecimal(row, "avg_cost") is decimal avgCost && units is decimal u && u > 0m)
@@ -286,7 +289,10 @@ public static class CdslCasParser
 
             var isin = NormalizeIsin(ReadString(row, "isin"));
             var symbol = TruncateNullable(ReadString(row, "symbol"), 20);
-            var name = Truncate(ReadString(row, "name") ?? symbol ?? isin ?? "Equity", 150);
+            var cleanedName = InstrumentNameCleaner.CleanDisplayName(ReadString(row, "name"));
+            var name = Truncate(
+                !string.IsNullOrEmpty(cleanedName) ? cleanedName : (symbol ?? isin ?? "Equity"),
+                150);
             var price = ReadDecimal(row, "price");
 
             target.Add(new CdslCasHoldingRow(
@@ -323,7 +329,10 @@ public static class CdslCasParser
             }
 
             var isin = NormalizeIsin(ReadString(row, "isin"));
-            var name = Truncate(ReadString(row, "name") ?? isin ?? "Bond", 150);
+            var cleanedName = InstrumentNameCleaner.CleanDisplayName(ReadString(row, "name"));
+            var name = Truncate(
+                !string.IsNullOrEmpty(cleanedName) ? cleanedName : (isin ?? "Bond"),
+                150);
             var price = ReadDecimal(row, "market_price") ?? ReadDecimal(row, "face_value");
 
             target.Add(new CdslCasHoldingRow(
@@ -359,7 +368,8 @@ public static class CdslCasParser
                 continue;
             }
 
-            var schemeName = ReadString(row, "scheme") ?? "NPS Scheme";
+            var cleanedScheme = InstrumentNameCleaner.CleanDisplayName(ReadString(row, "scheme"));
+            var schemeName = !string.IsNullOrEmpty(cleanedScheme) ? cleanedScheme : "NPS Scheme";
             var tier = TruncateNullable(ReadString(row, "tier"), 20);
             var price = ReadDecimal(row, "nav");
 

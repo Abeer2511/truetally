@@ -159,6 +159,62 @@ public sealed class CdslCasParserTests
         preview.Sections[0].Lines[0].Description.ShouldContain("Cost ₹10960.00");
     }
 
+    [Fact]
+    public void Cleans_corporate_action_suffixes_and_wrapped_equity_prefixes_during_cas_parse()
+    {
+        const string json = """
+            {
+              "file_type": "CDSL",
+              "statement_period": { "from": "01-Nov-2026", "to": "30-Nov-2026" },
+              "accounts": [
+                {
+                  "type": "cdsl",
+                  "equities": [
+                    {
+                      "isin": "INE111A01011",
+                      "symbol": "ACMEFIN",
+                      "name": "ACME FINANCE LIMITED#NEW EQUITY SHARES WITH FACE VALUE RE.1/- AFTER SUB",
+                      "num_shares": "12",
+                      "price": "1500.00",
+                      "value": "18000.00"
+                    },
+                    {
+                      "isin": "INE222A01022",
+                      "symbol": "NORTHBNK",
+                      "name": "EQUITY SHARES WITH FACE VALUE RE. 1/- AFTER NORTHERN BANK LIMITED#NEW",
+                      "num_shares": "20",
+                      "price": "900.00",
+                      "value": "18000.00"
+                    },
+                    {
+                      "isin": "INE333A01033",
+                      "symbol": "COATINGS",
+                      "name": "SPECTRUM COATINGS LIMITED # NEW EQUITY SHARES OF RE.1/- AFTER SUB DIVISION",
+                      "num_shares": "5",
+                      "price": "2400.00",
+                      "value": "12000.00"
+                    }
+                  ],
+                  "mutual_funds": [],
+                  "bonds": []
+                }
+              ]
+            }
+            """;
+
+        var cas = CdslCasParser.ParseBridgeJson(json);
+        cas.Holdings.Select(static h => h.Name).ToArray().ShouldBe(
+        [
+            "Acme Finance Limited",
+            "Northern Bank Limited",
+            "Spectrum Coatings Limited",
+        ]);
+
+        var parsed = CdslCasParser.ToParsedStatement(cas);
+        parsed.Sections[0].Lines[0].Description.ShouldContain("Acme Finance Limited");
+        parsed.Sections[0].Lines[0].Description.ShouldNotContain("#NEW");
+    }
+
     [Theory]
     [InlineData("")]
     [InlineData("{not json")]

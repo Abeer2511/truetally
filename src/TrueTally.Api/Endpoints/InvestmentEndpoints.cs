@@ -658,12 +658,13 @@ public static class InvestmentEndpoints
 
         var accountName = accounts.TryGetValue(latest.AccountId, out var acc) ? acc.Name : $"Account #{latest.AccountId}";
 
+        var cleanedName = InstrumentNameCleaner.CleanDisplayName(instrument.Name);
         return new InvestmentHoldingDto(
             InstrumentId: instrument.Id,
             Kind: instrument.Kind,
             Symbol: instrument.Symbol,
             Isin: instrument.Isin,
-            Name: instrument.Name,
+            Name: string.IsNullOrEmpty(cleanedName) ? instrument.Name : cleanedName,
             Currency: latest.Currency,
             AccountId: latest.AccountId,
             AccountName: accountName,
@@ -770,7 +771,7 @@ public static class InvestmentEndpoints
             }).ToList();
 
             var instrumentName = instruments.TryGetValue(sip.InstrumentId, out var inst)
-                ? inst.Name
+                ? (InstrumentNameCleaner.CleanDisplayName(inst.Name) is { Length: > 0 } cleaned ? cleaned : inst.Name)
                 : $"Instrument #{sip.InstrumentId}";
             var sourceName = sip.SourceAccountId is int saId && accounts.TryGetValue(saId, out var sa)
                 ? sa.Name
