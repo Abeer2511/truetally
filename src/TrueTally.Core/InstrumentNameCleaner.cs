@@ -10,48 +10,60 @@ namespace TrueTally.Core;
 /// </summary>
 public static partial class InstrumentNameCleaner
 {
-    private static readonly TimeSpan RegexTimeout = TimeSpan.FromMilliseconds(100);
+    private static readonly Regex MultiWhitespaceRegex = CreateMultiWhitespaceRegex();
+    private static readonly Regex LeadingCorporateActionPrefixRegex = CreateLeadingCorporateActionPrefixRegex();
+    private static readonly Regex LeadingFaceValuePrefixRegex = CreateLeadingFaceValuePrefixRegex();
+    private static readonly Regex TrailingHashActionRegex = CreateTrailingHashActionRegex();
+    private static readonly Regex TrailingEquityActionRegex = CreateTrailingEquityActionRegex();
+    private static readonly Regex TrailingFaceValueRegex = CreateTrailingFaceValueRegex();
+    private static readonly Regex TrailingCorporateEventRegex = CreateTrailingCorporateEventRegex();
+    private static readonly Regex TrailingParenTagRegex = CreateTrailingParenTagRegex();
 
-    private static readonly Regex MultiWhitespaceRegex = new(
-        @"\s+",
-        RegexOptions.Compiled | RegexOptions.CultureInvariant,
-        RegexTimeout);
+    [GeneratedRegex(@"\s+", RegexOptions.CultureInvariant, 2000)]
+    private static partial Regex CreateMultiWhitespaceRegex();
 
     // Matches wrapped second lines that pdfplumber/casparser occasionally prepends ahead of the company name.
-    private static readonly Regex LeadingCorporateActionPrefixRegex = new(
+    [GeneratedRegex(
         @"^(?:(?:NEW|OLD)\s+)?EQUITY\s+SHARES(?:\s+(?:(?:WITH|OF)\s+)?FACE\s+VALUE|\s+OF\s+(?:FACE\s+VALUE|(?:RS|RE|INR)\.?\s*[\d.,]+(?:\s*/-)?)|\s+(?:WITH|AFTER|POST)\b)(?:\s+(?:FACE\s+VALUE|OF|EACH|(?:RS|RE|INR)\.?\s*[\d.,]+(?:\s*/-)?|AFTER|POST|ON|SUB[\s-]*DIVISION|SUB|DIVISION|SPLIT|BONUS|CONSOLIDATION|MERGER|DEMERGER|#))*\s*",
-        RegexOptions.Compiled | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant,
-        RegexTimeout);
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant,
+        2000)]
+    private static partial Regex CreateLeadingCorporateActionPrefixRegex();
 
-    private static readonly Regex LeadingFaceValuePrefixRegex = new(
+    [GeneratedRegex(
         @"^(?:WITH\s+)?FACE\s+VALUE\s+(?:OF\s+)?(?:RS|RE|INR)\.?\s*[\d.,]+(?:\s*/-)?(?:\s+EACH)?(?:\s+(?:AFTER|POST|ON)\b(?:\s+(?:SUB[\s-]*DIVISION|SUB|DIVISION|SPLIT|BONUS|CONSOLIDATION|MERGER|DEMERGER))?)?[\s:,-]+",
-        RegexOptions.Compiled | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant,
-        RegexTimeout);
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant,
+        2000)]
+    private static partial Regex CreateLeadingFaceValuePrefixRegex();
 
-    private static readonly Regex TrailingHashActionRegex = new(
+    [GeneratedRegex(
         @"\s*#\s*(?:NEW|OLD|EQ(?:UITY)?|SHARES|FACE\s+VALUE|FV\b|RS\.|RE\.|SUB[\s-]*DIV|SPLIT|BONUS|CONSOLIDAT|$).*$",
-        RegexOptions.Compiled | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant,
-        RegexTimeout);
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant,
+        2000)]
+    private static partial Regex CreateTrailingHashActionRegex();
 
-    private static readonly Regex TrailingEquityActionRegex = new(
+    [GeneratedRegex(
         @"\s*[-–,]?\s*(?:(?:NEW|OLD)\s+)?EQUITY\s+SHARES\s+(?:(?:WITH|OF)\s+(?:FACE\s+VALUE|(?:RS|RE|INR)\.)|(?:RS|RE|INR)\.?\s*[\d.,]+|AFTER\b|POST\b|EACH\b).*$",
-        RegexOptions.Compiled | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant,
-        RegexTimeout);
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant,
+        2000)]
+    private static partial Regex CreateTrailingEquityActionRegex();
 
-    private static readonly Regex TrailingFaceValueRegex = new(
+    [GeneratedRegex(
         @"\s*[-–,]?\s*(?:(?:WITH|OF)\s+)?FACE\s+VALUE\s+(?:OF\s+)?(?:RS|RE|INR)\.?\s*[\d.,]+\s*(?:/-)?(?:\s+EACH)?(?:\s+(?:AFTER|POST)\b.*)?$",
-        RegexOptions.Compiled | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant,
-        RegexTimeout);
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant,
+        2000)]
+    private static partial Regex CreateTrailingFaceValueRegex();
 
-    private static readonly Regex TrailingCorporateEventRegex = new(
+    [GeneratedRegex(
         @"\s*[-–,]?\s*(?:AFTER|POST)\s+(?:SUB[\s-]*DIVISION|SPLIT|CONSOLIDATION|BONUS|MERGER|DEMERGER|NAME\s+CHANGE)\b.*$",
-        RegexOptions.Compiled | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant,
-        RegexTimeout);
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant,
+        2000)]
+    private static partial Regex CreateTrailingCorporateEventRegex();
 
-    private static readonly Regex TrailingParenTagRegex = new(
+    [GeneratedRegex(
         @"\s*\((?:NEW|OLD|AFTER\s+SUB[\s-]*DIVISION|AFTER\s+SPLIT)\)\s*$",
-        RegexOptions.Compiled | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant,
-        RegexTimeout);
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant,
+        2000)]
+    private static partial Regex CreateTrailingParenTagRegex();
 
     private static readonly HashSet<string> PreservedUpperAcronyms = new(StringComparer.OrdinalIgnoreCase)
     {

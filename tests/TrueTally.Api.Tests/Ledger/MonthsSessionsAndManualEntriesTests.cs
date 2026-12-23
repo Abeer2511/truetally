@@ -11,6 +11,8 @@ using TrueTally.Api.Tests.Documents;
 using TrueTally.Api.Tests.Logging;
 using TrueTally.Api.Tests.TestSupport;
 using TrueTally.Core;
+using TrueTally.Data;
+using TrueTally.Data.Entities;
 using TrueTally.Jobs;
 
 namespace TrueTally.Api.Tests.Ledger;
@@ -296,6 +298,131 @@ public sealed class MonthsSessionsAndManualEntriesTests
         LogScan.AssertClean(
             harness.LogSink,
             ["COFFEE", "Market produce", "Weekly veggie basket", "Cash refund note", "Counter return"]);
+    }
+
+    [Fact]
+    public async Task List_months_ignores_2023_opening_balances_and_non_spending_account_periods()
+    {
+        await using var dbOwner = new TemporaryLocalDbDatabase();
+        await dbOwner.InitializeAsync();
+
+        var clock = new FakeTimeProvider(new DateTimeOffset(2026, 12, 15, 10, 0, 0, TimeSpan.Zero));
+        await using var harness = await ApiTestHostHarness.StartAsync(
+            connectionString: dbOwner.ConnectionString,
+            timeProvider: clock);
+        await harness.UnlockAsync();
+
+        // Spending account created with an earlier 2023 opening date & balance.
+        int sbiId;
+        using (var resp = await harness.Client.PostAsJsonAsync("/api/accounts", new
+        {
+            kind = AccountKinds.Savings,
+            name = "Legacy Opening Savings",
+            institution = Institutions.Sbi,
+            maskedIdentifier = "9012",
+            currency = "INR",
+            openingDate = "2023-03-01",
+            openingBalance = "25000.00",
+        }))
+        {
+            resp.StatusCode.ShouldBe(HttpStatusCode.Created);
+            using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync());
+            sbiId = doc.RootElement.GetProperty("id").GetInt32();
+        }
+
+        // Non-spending US broker account with 2023 opening date + multi-year statement period from 2023.
+        int brokerId;
+        using (var resp = await harness.Client.PostAsJsonAsync("/api/accounts", new
+        {
+            kind = AccountKinds.UsBroker,
+            name = "US Broker Legacy",
+            institution = Institutions.Indmoney,
+            currency = "USD",
+            openingDate = "2023-04-01",
+            openingBalance = "0.00",
+        }))
+        {
+            resp.StatusCode.ShouldBe(HttpStatusCode.Created);
+            using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync());
+            brokerId = doc.RootElement.GetProperty("id").GetInt32();
+        }
+
+        var dbFactory = harness.Services.GetRequiredService<IDbContextFactory<TrueTallyDbContext>>();
+        await using (var db = await dbFactory.CreateDbContextAsync())
+        {
+            var now = clock.GetUtcNow();
+            var doc = new SourceDocumentEntity
+            {
+                Sha256 = new byte[32],
+                DocType = DocTypes.IndmoneyWallet,
+                AccountId = brokerId,
+                OriginalFilename = "us-wallet.xlsx",
+                SizeBytes = 1024,
+                Status = DocumentStatuses.Committed,
+                ReceivedAt = now,
+                CommittedAt = now,
+                CreatedAt = now,
+                UpdatedAt = now,
+            };
+            db.SourceDocuments.Add(doc);
+            await db.SaveChangesAsync();
+
+            db.StatementPeriods.Add(new StatementPeriodEntity
+            {
+                AccountId = brokerId,
+                DocumentId = doc.Id,
+                PeriodStart = new DateOnly(2023, 6, 1),
+                PeriodEnd = new DateOnly(2026, 11, 30),
+                OpeningBalance = 0m,
+                ClosingBalance = 5000m,
+                CreatedAt = now,
+            });
+
+            var feeCatId = await db.Categories
+                .Where(static c => c.Kind == CategoryKinds.Expense)
+                .Select(static c => c.Id)
+                .FirstAsync();
+
+            var nonSpendingEntry = new EntryEntity
+            {
+                EntryDate = new DateOnly(2023, 7, 15),
+                Kind = EntryKinds.Spend,
+                Origin = EntryOrigins.Manual,
+                Description = "Historical broker wire fee",
+                Posted = false,
+                CreatedAt = now,
+                UpdatedAt = now,
+            };
+            db.Entries.Add(nonSpendingEntry);
+            await db.SaveChangesAsync();
+
+            db.Postings.AddRange(
+                new PostingEntity { EntryId = nonSpendingEntry.Id, AccountId = brokerId, Amount = -500m, CreatedAt = now },
+                new PostingEntity { EntryId = nonSpendingEntry.Id, CategoryId = feeCatId, Amount = 500m, CreatedAt = now });
+            await db.SaveChangesAsync();
+
+            nonSpendingEntry.Posted = true;
+            nonSpendingEntry.PostedAt = now;
+            await db.SaveChangesAsync();
+        }
+
+        // Only Oct-Nov 2026 spending statement imported.
+        var octNovSbiPdf = DocumentEndpointsTests.BuildSyntheticSbiPdf(
+            maskedAccount: "XXXXXXX9012",
+            opening: 25000.00m,
+            rows:
+            [
+                ("28-10-26", "UPI/DR/700000000091/MART/SBIN/mart@oksbi/Food", "-", 0m, 400.00m, 24600.00m),
+                ("05-11-26", "UPI/DR/700000000092/CAFE/SBIN/cafe@oksbi/Cafe", "-", 0m, 100.00m, 24500.00m),
+            ],
+            closingDate: "30-11-26",
+            closing: 24500.00m);
+
+        await UploadParseAndCommitAsync(harness, octNovSbiPdf, "sbi-oct-nov.pdf", sbiId);
+
+        var months = await harness.Client.GetFromJsonAsync<List<MonthStateDto>>("/api/months");
+        months.ShouldNotBeNull();
+        months.Select(static m => m.YearMonth).ToArray().ShouldBe(["2026-12", "2026-11", "2026-10"]);
     }
 
     private static async Task<int> CreateAccountAsync(

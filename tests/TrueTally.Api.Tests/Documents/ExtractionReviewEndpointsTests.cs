@@ -103,10 +103,20 @@ public sealed class ExtractionReviewEndpointsTests
         created.SourcePages.Count.ShouldBe(1);
         created.SourcePages[0].Lines.ShouldContain(static l => l.Contains("Card XXXX4455", StringComparison.Ordinal));
 
-        // Document stays rejected with zero ledger postings while review is open.
+        // Document stays rejected with zero ledger postings while review is open,
+        // and diagnostics returns extracted JSON + visual source pages sent for parsing.
         var rejectedDoc = await harness.Client.GetFromJsonAsync<DocumentDto>($"/api/documents/{docId}");
         rejectedDoc!.Status.ShouldBe(DocumentStatuses.Rejected);
         rejectedDoc.RejectCode.ShouldBe("extraction_review_required");
+
+        var diagnostics = await harness.Client.GetFromJsonAsync<DocumentParseDiagnosticsDto>($"/api/documents/{docId}/diagnostics");
+        diagnostics.ShouldNotBeNull();
+        diagnostics.DocumentId.ShouldBe(docId);
+        diagnostics.ExtractionReviewId.ShouldBe(created.Id);
+        diagnostics.FailedCheck.ShouldBe("closing_balance");
+        diagnostics.ExtractedJson.ShouldNotBeNullOrWhiteSpace();
+        diagnostics.SourcePages.Count.ShouldBe(1);
+        diagnostics.SourcePages[0].Lines.ShouldContain(static l => l.Contains("Card XXXX4455", StringComparison.Ordinal));
 
         await using (var db = await dbFactory.CreateDbContextAsync())
         {

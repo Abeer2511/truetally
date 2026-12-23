@@ -11,6 +11,7 @@ import {
 import { toDisplayErrorMessage } from "@/lib/errors";
 import { cn } from "@/lib/utils";
 import { Button } from "@/ui/button";
+import { CopyButton } from "@/ui/copy-button";
 
 export interface ChatTurn {
   id: string;
@@ -376,10 +377,20 @@ export function KbChatDrawer({
                 ) : null}
               </div>
 
-              {turn.role === "assistant" && turn.costUsd ? (
-                <span className="px-1 text-xs tabular-nums text-muted-foreground">
-                  {turn.modelReturned ?? "AI"} · ${turn.costUsd}
-                </span>
+              {turn.role === "assistant" ? (
+                <div className="flex flex-wrap items-center gap-2 px-1 text-xs tabular-nums text-muted-foreground">
+                  <CopyButton
+                    value={turn.content}
+                    label="Copy answer"
+                    ariaLabel="Copy assistant answer"
+                    variant="ghost"
+                  />
+                  {turn.costUsd ? (
+                    <span>
+                      {turn.modelReturned ?? "AI"} · ${turn.costUsd}
+                    </span>
+                  ) : null}
+                </div>
               ) : null}
             </div>
           ))}

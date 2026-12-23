@@ -619,6 +619,51 @@ public sealed partial class DocumentImportService(
             BuildMismatchWarnings(doc, firstSection, accountsById));
     }
 
+    public async Task<DocumentParseDiagnosticsDto?> GetDocumentParseDiagnosticsAsync(
+        int documentId,
+        CancellationToken cancellationToken)
+    {
+        await using var db = await dbFactory.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
+
+        var doc = await db.SourceDocuments
+            .AsNoTracking()
+            .FirstOrDefaultAsync(d => d.Id == documentId, cancellationToken)
+            .ConfigureAwait(false);
+
+        if (doc is null)
+        {
+            return null;
+        }
+
+        var content = await db.SourceDocumentContents
+            .AsNoTracking()
+            .FirstOrDefaultAsync(c => c.SourceDocumentId == documentId, cancellationToken)
+            .ConfigureAwait(false);
+
+        var latestReview = await db.ExtractionReviews
+            .AsNoTracking()
+            .Where(r => r.DocumentId == documentId)
+            .OrderByDescending(static r => r.Id)
+            .FirstOrDefaultAsync(cancellationToken)
+            .ConfigureAwait(false);
+
+        var sourcePages = content is null
+            ? []
+            : ExtractionReviewService.ExtractSourcePages(content.Content);
+
+        return new DocumentParseDiagnosticsDto(
+            DocumentId: doc.Id,
+            DocType: doc.DocType,
+            Status: doc.Status,
+            RejectCode: doc.RejectCode,
+            RejectDetail: doc.RejectDetail,
+            ExtractionReviewId: latestReview?.Id,
+            FailedCheck: latestReview?.FailedCheck,
+            FailedDetail: latestReview?.FailedDetail,
+            ExtractedJson: latestReview?.ExtractedJson,
+            SourcePages: sourcePages);
+    }
+
     public async Task<ImportPreviewDto> GetImportPreviewAsync(
         int documentId,
         int? requestedSectionIndex,

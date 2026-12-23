@@ -279,6 +279,25 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/documents/{documentId}/diagnostics": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                documentId: components["parameters"]["DocumentId"];
+            };
+            cookie?: never;
+        };
+        /** @description Visual page text extracted from the uploaded file and any latest extraction-review JSON payload for diagnosing a parse failure. */
+        get: operations["getDocumentParseDiagnostics"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/documents/{documentId}/preview": {
         parameters: {
             query?: never;
@@ -2035,6 +2054,18 @@ export interface components {
             /** @description Optional; for INDmoney holdings wallet-reconciliation gaps only, accepts missing older wallet trades while still enforcing 4-decimal holdings math. */
             acceptReconciliationGap?: boolean;
         };
+        DocumentParseDiagnostics: {
+            documentId: number;
+            docType: components["schemas"]["DocType"];
+            status: components["schemas"]["DocumentStatus"];
+            rejectCode: string | null;
+            rejectDetail: string | null;
+            extractionReviewId: number | null;
+            failedCheck: string | null;
+            failedDetail: string | null;
+            extractedJson: string | null;
+            sourcePages: components["schemas"]["ExtractionReviewPageText"][];
+        };
         /** @enum {string} */
         FixedDepositKind: "fd" | "rd";
         /** @enum {string} */
@@ -2958,6 +2989,30 @@ export interface operations {
             401: components["responses"]["Problem"];
             404: components["responses"]["Problem"];
             409: components["responses"]["Problem"];
+        };
+    };
+    getDocumentParseDiagnostics: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                documentId: components["parameters"]["DocumentId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Parse diagnostics */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DocumentParseDiagnostics"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
         };
     };
     getImportPreview: {

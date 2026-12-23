@@ -5,6 +5,7 @@ import { Link } from "react-router";
 import {
   commitImport,
   fetchAccounts,
+  fetchDocumentParseDiagnostics,
   fetchDocuments,
   fetchImportPreview,
   fetchJob,
@@ -26,6 +27,9 @@ import { describeOpenAiKeyStatus } from "@/lib/llmUsage";
 import { formatMoney, isNegativeMoney, sumMoneyStrings } from "@/lib/money";
 import { cn } from "@/lib/utils";
 import { Button } from "@/ui/button";
+import { CopyButton } from "@/ui/copy-button";
+import { JsonTreeViewer } from "@/ui/json-tree-viewer";
+import { SourcePagesViewer } from "@/ui/source-pages-viewer";
 import { StatusBadge } from "@/ui/status-badge";
 import { ExtractionReviewPanel } from "./ExtractionReviewPanel";
 import { ExtractedLinesTable } from "./ExtractedLinesTable";
@@ -292,6 +296,13 @@ export function ImportPage() {
     queryKey: ["import-preview", activeDoc?.id ?? null, activeSectionSelection ?? "default"],
     queryFn: () => fetchImportPreview(activeDoc!.id, activeSectionSelection),
     enabled: canPreviewActive,
+    retry: false,
+  });
+
+  const diagnosticsQuery = useQuery({
+    queryKey: ["document-diagnostics", activeDoc?.id ?? null],
+    queryFn: () => fetchDocumentParseDiagnostics(activeDoc!.id),
+    enabled: activeDoc?.status === "rejected",
     retry: false,
   });
 
@@ -856,29 +867,46 @@ export function ImportPage() {
             ) : activeDoc?.status === "rejected" && parsedRejection ? (
               <div
                 role="alert"
-                className="rounded-md border border-destructive bg-destructive-soft p-5 text-sm text-destructive"
+                className="min-w-0 max-w-full overflow-hidden rounded-md border border-destructive bg-destructive-soft p-5 text-sm text-destructive"
               >
                 <div className="flex flex-wrap items-center justify-between gap-3">
-                  <h2 className="text-base font-medium">
+                  <h2 className="min-w-0 break-words text-base font-medium">
                     Document #{activeDoc.id} ({activeDoc.originalFilename}) rejected (
                     {activeDoc.rejectCode ?? "rejected"})
                   </h2>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    disabled={retryMutation.isPending}
-                    onClick={() =>
-                      retryMutation.mutate({
-                        documentId: activeDoc.id,
-                        docType: retryDocType === "" ? null : retryDocType,
-                        accountId: retryAccountId === "" ? null : retryAccountId,
-                      })
-                    }
-                  >
-                    <RotateCcw className="h-icon-sm w-icon-sm" aria-hidden="true" />
-                    Retry parse
-                  </Button>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <CopyButton
+                      label="Copy error"
+                      ariaLabel={`Copy rejection details for ${activeDoc.originalFilename}`}
+                      value={[
+                        `Document #${activeDoc.id} (${activeDoc.originalFilename})`,
+                        `Status: ${activeDoc.rejectCode ?? "rejected"}`,
+                        `Check: ${parsedRejection.check}`,
+                        parsedRejection.location ? `Location: ${parsedRejection.location}` : "",
+                        parsedRejection.expected ? `Expected: ${parsedRejection.expected}` : "",
+                        parsedRejection.found ? `Found: ${parsedRejection.found}` : "",
+                        activeDoc.rejectDetail ? `Detail: ${activeDoc.rejectDetail}` : "",
+                      ]
+                        .filter(Boolean)
+                        .join("\n")}
+                    />
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={retryMutation.isPending}
+                      onClick={() =>
+                        retryMutation.mutate({
+                          documentId: activeDoc.id,
+                          docType: retryDocType === "" ? null : retryDocType,
+                          accountId: retryAccountId === "" ? null : retryAccountId,
+                        })
+                      }
+                    >
+                      <RotateCcw className="size-icon-sm" aria-hidden="true" />
+                      Retry parse
+                    </Button>
+                  </div>
                 </div>
                 {(activeDoc.mismatchWarnings ?? []).length > 0 ? (
                   <div className="mt-3 rounded-md border border-warning bg-warning-soft p-3 text-xs text-warning">
@@ -961,7 +989,27 @@ export function ImportPage() {
                   ) : null}
                 </dl>
                 {activeDoc.rejectDetail ? (
-                  <p className="mt-3 text-xs">{activeDoc.rejectDetail}</p>
+                  <p className="mt-3 break-words [overflow-wrap:anywhere] text-xs">{activeDoc.rejectDetail}</p>
+                ) : null}
+
+                {diagnosticsQuery.isLoading ? (
+                  <p className="mt-4 text-xs text-secondary-foreground">
+                    Loading pages sent for parsing...
+                  </p>
+                ) : diagnosticsQuery.data ? (
+                  <div className="mt-4 flex min-w-0 max-w-full flex-col gap-4">
+                    <SourcePagesViewer
+                      pages={diagnosticsQuery.data.sourcePages}
+                      title="Pages sent for parsing"
+                      emptyMessage="No extracted text pages could be read from this file."
+                    />
+                    {diagnosticsQuery.data.extractedJson ? (
+                      <JsonTreeViewer
+                        value={diagnosticsQuery.data.extractedJson}
+                        title="Extracted JSON"
+                      />
+                    ) : null}
+                  </div>
                 ) : null}
               </div>
             ) : !canPreviewActive ? (
@@ -1056,17 +1104,31 @@ export function ImportPage() {
                     </p>
                   </div>
 
-                  {activeDoc.status === "committed" ? (
-                    <Button
-                      type="button"
-                      variant="outline"
-                      disabled={undoMutation.isPending}
-                      onClick={() => undoMutation.mutate(activeDoc.id)}
-                    >
-                      <RotateCcw className="h-icon-sm w-icon-sm" aria-hidden="true" />
-                      {undoMutation.isPending ? "Undoing..." : "Undo import"}
-                    </Button>
-                  ) : null}
+                  <div className="flex flex-wrap items-center gap-2">
+                    {preview ? (
+                      <CopyButton
+                        label="Copy summary"
+                        ariaLabel={`Copy preview summary for ${activeDoc.originalFilename}`}
+                        value={[
+                          `${activeDoc.originalFilename} (${activeDoc.docType})`,
+                          `Period: ${formatDateOnly(preview.periodStart)} to ${formatDateOnly(preview.periodEnd)}`,
+                          `Opening: ${preview.openingBalance} · Closing: ${preview.closingBalance}`,
+                          `Lines: ${preview.newLines} new, ${preview.existingLines} existing (${preview.totalLines} total)`,
+                        ].join("\n")}
+                      />
+                    ) : null}
+                    {activeDoc.status === "committed" ? (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        disabled={undoMutation.isPending}
+                        onClick={() => undoMutation.mutate(activeDoc.id)}
+                      >
+                        <RotateCcw className="size-icon-sm" aria-hidden="true" />
+                        {undoMutation.isPending ? "Undoing..." : "Undo import"}
+                      </Button>
+                    ) : null}
+                  </div>
                 </div>
 
                 {previewQuery.isLoading ? (

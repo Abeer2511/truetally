@@ -46,7 +46,9 @@ export type MonthlySpending = components["schemas"]["MonthlySpending"];
 export type PeriodSpending = components["schemas"]["PeriodSpending"];
 export type SpendingTrendPoint = components["schemas"]["SpendingTrendPoint"];
 export type DocType = components["schemas"]["DocType"];
+export type DocumentParseDiagnostics = components["schemas"]["DocumentParseDiagnostics"];
 export type ExtractionReview = components["schemas"]["ExtractionReview"];
+export type ExtractionReviewPageText = components["schemas"]["ExtractionReviewPageText"];
 export type ExtractionReviewState = components["schemas"]["ExtractionReviewState"];
 export type ExtractionReviewUpdateInput = components["schemas"]["ExtractionReviewUpdateInput"];
 export type LlmUsage = components["schemas"]["LlmUsage"];
@@ -391,6 +393,15 @@ export async function fetchImportPreview(
       path: { documentId },
       query: sectionIndex === undefined ? undefined : { sectionIndex },
     },
+  });
+  return unwrap(result);
+}
+
+export async function fetchDocumentParseDiagnostics(
+  documentId: number,
+): Promise<DocumentParseDiagnostics> {
+  const result = await api.GET("/api/documents/{documentId}/diagnostics", {
+    params: { path: { documentId } },
   });
   return unwrap(result);
 }

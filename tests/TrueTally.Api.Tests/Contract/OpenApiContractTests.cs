@@ -482,6 +482,19 @@ public sealed class OpenApiContractTests
                     return await harness.Client.GetAsync("/api/documents/999999");
                 },
             ],
+            ["getDocumentParseDiagnostics"] =
+            [
+                async () =>
+                {
+                    await harness.UnlockAsync();
+                    return await harness.Client.GetAsync($"/api/documents/{uploadedDocumentId!.Value}/diagnostics");
+                },
+                async () =>
+                {
+                    await harness.UnlockAsync();
+                    return await harness.Client.GetAsync("/api/documents/999999/diagnostics");
+                },
+            ],
             ["retryDocument"] =
             [
                 async () =>

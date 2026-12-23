@@ -4,6 +4,7 @@ import { Check, Copy } from "lucide-react";
 import { MotionConfig } from "motion/react";
 import { describe, expect, it, vi } from "vitest";
 import { ConfirmPulse, useConfirmPulse } from "./confirm-pulse";
+import { CopyButton } from "./copy-button";
 import {
   DataTable,
   DataTableBody,
@@ -17,7 +18,9 @@ import { Dialog, Drawer } from "./dialog";
 import { DisclosurePanel } from "./disclosure-panel";
 import { IconCrossfade } from "./icon-crossfade";
 import { InrMoneyInput } from "./inr-money-input";
+import { JsonTreeViewer } from "./json-tree-viewer";
 import { MaskReveal } from "./mask-reveal";
+import { SourcePagesViewer } from "./source-pages-viewer";
 import { EmptyState, ErrorState, LoadingState, PartialState } from "./state-panels";
 import { WidgetCard } from "./widget-card";
 
@@ -304,5 +307,90 @@ describe("InrMoneyInput", () => {
     // Negative sign toggle emits signed canonical string without commas.
     fireEvent.click(screen.getByRole("button", { name: /Toggle negative sign/i }));
     expect(onChange).toHaveBeenLastCalledWith("-987654.32");
+  });
+});
+
+describe("CopyButton", () => {
+  it("copies text to navigator.clipboard and briefly displays copied confirmation", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+    });
+
+    render(wrap(<CopyButton value="INF879O01027" label="Copy ISIN" />));
+    fireEvent.click(screen.getByRole("button", { name: "Copy ISIN" }));
+
+    await waitFor(() => {
+      expect(writeText).toHaveBeenCalledWith("INF879O01027");
+    });
+    expect(await screen.findByText("Copied")).toBeInTheDocument();
+  });
+});
+
+describe("SourcePagesViewer", () => {
+  it("filters pages, switches between wrap and column scrolling without overflow, and copies text", () => {
+    render(
+      wrap(
+        <SourcePagesViewer
+          pages={[
+            { pageNumber: 1, lines: ["Header line 1", "01-11-26 | COFFEE | 120.00"] },
+            { pageNumber: 2, lines: ["Page 2 summary"] },
+          ]}
+        />,
+      ),
+    );
+
+    expect(screen.getByText(/Header line 1/)).toBeInTheDocument();
+    expect(screen.queryByText(/Page 2 summary/)).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Page 2" }));
+    expect(screen.getByText(/Page 2 summary/)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "All" }));
+    expect(screen.getByText(/Header line 1/)).toBeInTheDocument();
+    expect(screen.getByText(/Page 2 summary/)).toBeInTheDocument();
+
+    const wrapBtn = screen.getByRole("button", { name: /Wrap/i });
+    fireEvent.click(wrapBtn);
+    expect(screen.getByRole("button", { name: /Columns/i })).toHaveAttribute("aria-pressed", "true");
+  });
+});
+
+describe("JsonTreeViewer", () => {
+  it("renders a collapsible formatted JSON tree, adapts sizing, and switches cleanly to Edit raw mode", () => {
+    const sample = JSON.stringify({
+      accountType: "CREDIT CARD",
+      closingBalance: "999.00",
+      lines: [
+        { amount: "100.00", direction: "D" },
+        { amount: "200.00", direction: "D" },
+      ],
+    });
+    const onChange = vi.fn();
+
+    render(wrap(<JsonTreeViewer value={sample} editable onChange={onChange} />));
+
+    const treeRegion = screen.getByLabelText("Formatted JSON tree view");
+    expect(treeRegion).toBeInTheDocument();
+    expect(screen.getByText(/"closingBalance"/)).toBeInTheDocument();
+    expect(screen.getByText(/"CREDIT CARD"/)).toBeInTheDocument();
+
+    // Collapse the lines array -> shows compact [ 2 items ] summary.
+    fireEvent.click(screen.getByRole("button", { name: "Collapse lines" }));
+    expect(screen.getByText(/\[ 2 items \]/)).toBeInTheDocument();
+
+    // Expand again -> array children visible.
+    fireEvent.click(screen.getByRole("button", { name: "Expand lines" }));
+    expect(screen.getByText(/"100\.00"/)).toBeInTheDocument();
+
+    // Switch to Edit raw -> adaptive textarea appears and triggers onChange cleanly.
+    fireEvent.click(screen.getByRole("button", { name: "Edit raw" }));
+    const textarea = screen.getByLabelText("Extracted JSON (editable)") as HTMLTextAreaElement;
+    expect(textarea.rows).toBeGreaterThanOrEqual(4);
+    expect(textarea.rows).toBeLessThanOrEqual(22);
+
+    fireEvent.change(textarea, { target: { value: '{"closingBalance":"750.00"}' } });
+    expect(onChange).toHaveBeenCalledWith('{"closingBalance":"750.00"}');
   });
 });

@@ -37,6 +37,7 @@ import { filterAccountOptions } from "@/lib/accountPickers";
 import { GroupedAccountOptions } from "@/lib/GroupedAccountOptions";
 import { formatDateOnly } from "@/lib/dates";
 import { toDisplayErrorMessage } from "@/lib/errors";
+import { CopyButton } from "@/ui/copy-button";
 import {
   formatInr,
   formatPaise,
@@ -999,11 +1000,32 @@ export function LinesPage({
       className="rounded-md border border-primary bg-surface-raised p-4"
     >
       <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <h2 className="text-sm font-medium text-foreground">
-            {editingLine.description}
-          </h2>
-          <p className="mt-0.5 text-xs text-muted-foreground tabular-nums">
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 className="text-sm font-medium text-foreground">
+              {editingLine.description}
+            </h2>
+            <CopyButton
+              value={editingLine.description}
+              label="Copy text"
+              ariaLabel="Copy statement line description"
+            />
+            {editingLine.counterpartyVpa ? (
+              <CopyButton
+                value={editingLine.counterpartyVpa}
+                label="Copy VPA"
+                ariaLabel={`Copy VPA ${editingLine.counterpartyVpa}`}
+              />
+            ) : null}
+            {editingLine.reference ? (
+              <CopyButton
+                value={editingLine.reference}
+                label="Copy ref"
+                ariaLabel={`Copy reference ${editingLine.reference}`}
+              />
+            ) : null}
+          </div>
+          <p className="mt-1 text-xs text-muted-foreground tabular-nums">
             {formatDateOnly(editingLine.postingDate)} ·{" "}
             {accountById.get(editingLine.accountId)?.name ?? `Account #${editingLine.accountId}`} ·{" "}
             {editingLine.direction === "D" ? "-" : "+"}

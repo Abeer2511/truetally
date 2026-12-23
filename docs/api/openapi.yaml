@@ -382,6 +382,21 @@ paths:
         '401': { $ref: '#/components/responses/Problem' }
         '404': { $ref: '#/components/responses/Problem' }
         '409': { $ref: '#/components/responses/Problem' }
+  /api/documents/{documentId}/diagnostics:
+    parameters:
+      - $ref: '#/components/parameters/DocumentId'
+    get:
+      tags: [documents]
+      operationId: getDocumentParseDiagnostics
+      description: Visual page text extracted from the uploaded file and any latest extraction-review JSON payload for diagnosing a parse failure.
+      responses:
+        '200':
+          description: Parse diagnostics
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DocumentParseDiagnostics' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
   /api/documents/{documentId}/preview:
     parameters:
       - $ref: '#/components/parameters/DocumentId'
@@ -2746,6 +2761,22 @@ components:
         acceptReconciliationGap:
           type: boolean
           description: Optional; for INDmoney holdings wallet-reconciliation gaps only, accepts missing older wallet trades while still enforcing 4-decimal holdings math.
+    DocumentParseDiagnostics:
+      type: object
+      required: [documentId, docType, status, rejectCode, rejectDetail, extractionReviewId, failedCheck, failedDetail, extractedJson, sourcePages]
+      properties:
+        documentId: { type: integer }
+        docType: { $ref: '#/components/schemas/DocType' }
+        status: { $ref: '#/components/schemas/DocumentStatus' }
+        rejectCode: { type: [string, 'null'] }
+        rejectDetail: { type: [string, 'null'] }
+        extractionReviewId: { type: [integer, 'null'] }
+        failedCheck: { type: [string, 'null'] }
+        failedDetail: { type: [string, 'null'] }
+        extractedJson: { type: [string, 'null'] }
+        sourcePages:
+          type: array
+          items: { $ref: '#/components/schemas/ExtractionReviewPageText' }
 
     FixedDepositKind:
       type: string

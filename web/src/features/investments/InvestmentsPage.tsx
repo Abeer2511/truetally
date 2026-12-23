@@ -35,6 +35,7 @@ import {
 import { cn } from "@/lib/utils";
 import { Button } from "@/ui/button";
 import { ConfirmPulse, useConfirmPulse } from "@/ui/confirm-pulse";
+import { CopyButton } from "@/ui/copy-button";
 import {
   DataTable,
   DataTableBody,
@@ -876,13 +877,25 @@ export function InvestmentsPage() {
                         />
                       ) : null}
                       {detailQuery.data.holding.isin ? (
-                        <span className="font-mono text-xs text-muted-foreground">
-                          {detailQuery.data.holding.isin}
+                        <span className="inline-flex items-center gap-1 font-mono text-xs text-muted-foreground">
+                          <span>{detailQuery.data.holding.isin}</span>
+                          <CopyButton
+                            value={detailQuery.data.holding.isin}
+                            variant="ghost"
+                            size="xs"
+                            ariaLabel={`Copy ISIN ${detailQuery.data.holding.isin}`}
+                          />
                         </span>
                       ) : null}
                       {detailQuery.data.holding.symbol ? (
-                        <span className="font-mono text-xs text-muted-foreground">
-                          {detailQuery.data.holding.symbol}
+                        <span className="inline-flex items-center gap-1 font-mono text-xs text-muted-foreground">
+                          <span>{detailQuery.data.holding.symbol}</span>
+                          <CopyButton
+                            value={detailQuery.data.holding.symbol}
+                            variant="ghost"
+                            size="xs"
+                            ariaLabel={`Copy symbol ${detailQuery.data.holding.symbol}`}
+                          />
                         </span>
                       ) : null}
                     </div>
@@ -1325,9 +1338,17 @@ export function InvestmentsPage() {
                                   Day {sip.debitDay}
                                 </span>
                               ) : null}
-                              <span className="text-muted-foreground">
-                                Match <code className="font-mono text-foreground">{sip.labelPattern}</code>
-                                {sip.matchExactAmount ? " (exact)" : ""}
+                              <span className="inline-flex items-center gap-1 text-muted-foreground">
+                                <span>
+                                  Match <code className="font-mono text-foreground">{sip.labelPattern}</code>
+                                  {sip.matchExactAmount ? " (exact)" : ""}
+                                </span>
+                                <CopyButton
+                                  value={sip.labelPattern}
+                                  variant="ghost"
+                                  size="xs"
+                                  ariaLabel={`Copy SIP pattern ${sip.labelPattern}`}
+                                />
                               </span>
                               {sip.sourceAccountName ? (
                                 <span className="text-muted-foreground">from {sip.sourceAccountName}</span>

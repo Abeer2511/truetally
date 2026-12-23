@@ -6,6 +6,7 @@ import { filterAccountOptions } from "@/lib/accountPickers";
 import { formatInr, parsePaise } from "@/lib/money";
 import { cn } from "@/lib/utils";
 import { Button } from "@/ui/button";
+import { CopyButton } from "@/ui/copy-button";
 import { InrMoneyInput } from "@/ui/inr-money-input";
 
 export type LabelStateFilter = "any" | "unlabelled" | "ruled" | "manual" | "decide_later";
@@ -550,9 +551,17 @@ export function LineFilterBar({
         </div>
 
         {booleanPreview ? (
-          <p className="text-xs text-muted-foreground">
-            Expression: <code className="text-foreground">{booleanPreview}</code>
-          </p>
+          <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+            <span>
+              Expression: <code className="text-foreground">{booleanPreview}</code>
+            </span>
+            <CopyButton
+              value={booleanPreview}
+              variant="ghost"
+              size="xs"
+              ariaLabel="Copy boolean search expression"
+            />
+          </div>
         ) : null}
       </div>
     </section>

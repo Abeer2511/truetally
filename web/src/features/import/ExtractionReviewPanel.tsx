@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertCircle, CheckCircle2 } from "lucide-react";
 import {
@@ -9,6 +9,9 @@ import {
 } from "@/api/client";
 import { toDisplayErrorMessage } from "@/lib/errors";
 import { Button } from "@/ui/button";
+import { CopyButton } from "@/ui/copy-button";
+import { JsonTreeViewer } from "@/ui/json-tree-viewer";
+import { SourcePagesViewer } from "@/ui/source-pages-viewer";
 import { StatusBadge } from "@/ui/status-badge";
 
 function formatPrettyJson(raw: string): string {
@@ -91,7 +94,24 @@ export function ExtractionReviewPanel({
     setEditedJson(formatPrettyJson(activeReview.extractedJson));
   }, [activeReview?.id, activeReview?.extractedJson]);
 
-  const summary = activeReview ? summarizeExtraction(editedJson) : null;
+  const summary = useMemo(() => (activeReview ? summarizeExtraction(editedJson) : null), [activeReview, editedJson]);
+
+  const summaryCopyText = useMemo(() => {
+    if (!activeReview || !summary) {
+      return "";
+    }
+    return [
+      `Review #${activeReview.id} · Document #${activeReview.documentId} (${activeReview.docType})`,
+      `Account: ${summary.maskedAccountNumber ?? "—"}`,
+      `Period: ${summary.periodStart && summary.periodEnd ? `${summary.periodStart} to ${summary.periodEnd}` : "—"}`,
+      `Opening -> Closing: ${summary.openingBalance ?? "—"} -> ${summary.closingBalance ?? "—"}`,
+      `Lines: ${summary.lineCount ?? "—"}`,
+      activeReview.failedCheck ? `Failed check: ${activeReview.failedCheck}` : "",
+      activeReview.failedDetail ? `Detail: ${activeReview.failedDetail}` : "",
+    ]
+      .filter(Boolean)
+      .join("\n");
+  }, [activeReview, summary]);
 
   const updateMutation = useMutation({
     mutationFn: ({
@@ -111,11 +131,13 @@ export function ExtractionReviewPanel({
         );
         void queryClient.invalidateQueries({ queryKey: ["extraction-reviews"] });
         void queryClient.invalidateQueries({ queryKey: ["documents"] });
+        void queryClient.invalidateQueries({ queryKey: ["document-diagnostics"] });
         onPromotedToStaged?.(updated.documentId);
       } else {
         setNotice(null);
-        setEditedJson(updated.extractedJson);
+        setEditedJson(formatPrettyJson(updated.extractedJson));
         void queryClient.invalidateQueries({ queryKey: ["extraction-reviews"] });
+        void queryClient.invalidateQueries({ queryKey: ["document-diagnostics"] });
       }
     },
     onError: (err) => {
@@ -131,6 +153,7 @@ export function ExtractionReviewPanel({
       setNotice(`Discarded extraction review #${discarded.id}.`);
       void queryClient.invalidateQueries({ queryKey: ["extraction-reviews"] });
       void queryClient.invalidateQueries({ queryKey: ["documents"] });
+      void queryClient.invalidateQueries({ queryKey: ["document-diagnostics"] });
     },
     onError: (err) => {
       setNotice(null);
@@ -143,15 +166,17 @@ export function ExtractionReviewPanel({
   }
 
   return (
-    <section className="rounded-lg border border-warning bg-card p-5">
+    <section
+      id="extraction-review-section"
+      className="tt-glass-card min-w-0 max-w-full overflow-hidden rounded-xl border border-warning p-5"
+    >
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
+        <div className="min-w-0">
           <h2 className="text-base font-medium text-foreground">
             Extraction reviews needing attention ({openReviews.length})
           </h2>
           <p className="mt-1 text-xs text-muted-foreground">
-            Nothing was posted to the ledger. Fix the extracted fields below against the source page
-            text and re-check to stage for preview.
+            Nothing was posted to the ledger. Compare extracted JSON against the source page text and re-check to stage for preview.
           </p>
         </div>
         {openReviews.length > 1 ? (
@@ -159,7 +184,7 @@ export function ExtractionReviewPanel({
             aria-label="Select extraction review"
             value={activeReview?.id ?? ""}
             onChange={(event) => setSelectedId(Number(event.target.value))}
-            className="h-nav-row rounded-md border border-input bg-card px-3 text-sm text-foreground"
+            className="h-nav-row rounded-md border border-input bg-input-bg px-3 text-sm text-foreground"
           >
             {openReviews.map((review) => (
               <option key={review.id} value={review.id}>
@@ -175,7 +200,7 @@ export function ExtractionReviewPanel({
           role="status"
           className="mt-3 flex items-center gap-2 rounded-md border border-positive bg-positive-soft px-3 py-2 text-xs text-positive"
         >
-          <CheckCircle2 className="h-icon-sm w-icon-sm shrink-0" aria-hidden="true" />
+          <CheckCircle2 className="size-icon-sm shrink-0" strokeWidth={1.5} aria-hidden="true" />
           <span>{notice}</span>
         </div>
       ) : null}
@@ -185,51 +210,57 @@ export function ExtractionReviewPanel({
           role="alert"
           className="mt-3 flex items-center gap-2 rounded-md border border-destructive bg-destructive-soft px-3 py-2 text-xs text-destructive"
         >
-          <AlertCircle className="h-icon-sm w-icon-sm shrink-0" aria-hidden="true" />
+          <AlertCircle className="size-icon-sm shrink-0" strokeWidth={1.5} aria-hidden="true" />
           <span>{errorText}</span>
         </div>
       ) : null}
 
       {activeReview ? (
-        <div className="mt-4 flex flex-col gap-4">
-          <div className="rounded-md border border-warning bg-warning-soft px-3 py-2 text-xs text-warning">
-            <div className="flex flex-wrap items-center gap-2">
-              <StatusBadge tone="warn" label={activeReview.failedCheck ?? "check_failed"} />
-              <span className="font-medium">
-                Document #{activeReview.documentId} ({activeReview.docType})
-              </span>
+        <div className="mt-4 flex min-w-0 max-w-full flex-col gap-4">
+          <div className="flex flex-wrap items-start justify-between gap-3 rounded-md border border-warning bg-warning-soft px-3 py-2 text-xs text-warning">
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <StatusBadge tone="warn" label={activeReview.failedCheck ?? "check_failed"} />
+                <span className="font-medium">
+                  Document #{activeReview.documentId} ({activeReview.docType})
+                </span>
+              </div>
+              {activeReview.failedDetail ? (
+                <p className="mt-1 break-words [overflow-wrap:anywhere] tabular-nums">
+                  {activeReview.failedDetail}
+                </p>
+              ) : null}
             </div>
             {activeReview.failedDetail ? (
-              <p className="mt-1 tabular-nums">{activeReview.failedDetail}</p>
+              <CopyButton
+                value={`${activeReview.failedCheck ?? "check_failed"}: ${activeReview.failedDetail}`}
+                label="Copy error"
+                ariaLabel="Copy extraction review failure detail"
+              />
             ) : null}
           </div>
 
-          <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-            <div className="flex flex-col gap-1.5">
-              <h3 className="text-xs font-medium text-secondary-foreground">Source document pages</h3>
-              <div className="tt-rubberband-scroll max-h-scroll-md overflow-y-auto rounded-md border border-border bg-background p-3 text-xs text-foreground">
-                {activeReview.sourcePages.length === 0 ? (
-                  <p className="text-muted-foreground">No extracted text pages stored for this file.</p>
-                ) : (
-                  <div className="space-y-3">
-                    {activeReview.sourcePages.map((page) => (
-                      <div key={page.pageNumber}>
-                        <p className="font-medium text-muted-foreground">Page {page.pageNumber}</p>
-                        <pre className="mt-1 whitespace-pre-wrap font-mono text-xs leading-relaxed">
-                          {page.lines.join("\n")}
-                        </pre>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
+          <div className="grid min-w-0 max-w-full grid-cols-1 gap-4 lg:grid-cols-2">
+            <div className="flex min-w-0 max-w-full flex-col gap-2">
+              <SourcePagesViewer
+                pages={activeReview.sourcePages}
+                title="Source document pages"
+                emptyMessage="No extracted text pages stored for this file."
+              />
             </div>
 
-            <div className="flex flex-col gap-2">
+            <div className="flex min-w-0 max-w-full flex-col gap-3">
               {summary ? (
-                <div className="rounded-md border border-border bg-background p-3 text-xs text-foreground">
-                  <p className="font-medium text-secondary-foreground">Extracted summary</p>
-                  <dl className="mt-2 grid grid-cols-2 gap-x-4 gap-y-1 tabular-nums">
+                <div className="min-w-0 rounded-lg border border-border bg-card p-3 text-xs text-foreground">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="font-medium text-secondary-foreground">Extracted summary</p>
+                    <CopyButton
+                      value={summaryCopyText}
+                      label="Copy summary"
+                      ariaLabel="Copy extracted statement summary"
+                    />
+                  </div>
+                  <dl className="mt-2 grid grid-cols-2 gap-x-4 gap-y-2 tabular-nums">
                     <div>
                       <dt className="text-muted-foreground">Card / Account</dt>
                       <dd className="font-medium">{summary.maskedAccountNumber ?? "—"}</dd>
@@ -256,26 +287,15 @@ export function ExtractionReviewPanel({
                 </div>
               ) : null}
 
-              <details className="rounded-md border border-border bg-background p-3">
-                <summary className="cursor-pointer select-none text-xs font-medium text-secondary-foreground">
-                  Extracted JSON (click to expand &amp; edit)
-                </summary>
-                <div className="mt-2 flex flex-col gap-1.5">
-                  <label
-                    htmlFor={`extraction-json-${activeReview.id}`}
-                    className="text-xs font-medium text-secondary-foreground"
-                  >
-                    Extracted JSON (editable)
-                  </label>
-                  <textarea
-                    id={`extraction-json-${activeReview.id}`}
-                    rows={12}
-                    value={editedJson}
-                    onChange={(event) => setEditedJson(event.target.value)}
-                    className="w-full rounded-md border border-input bg-card p-3 font-mono text-xs text-foreground"
-                  />
-                </div>
-              </details>
+              <JsonTreeViewer
+                key={activeReview.id}
+                value={editedJson}
+                editable
+                onChange={setEditedJson}
+                textareaId={`extraction-json-${activeReview.id}`}
+                title="Extracted JSON"
+              />
+
               <div className="flex flex-wrap justify-end gap-2">
                 <Button
                   type="button"

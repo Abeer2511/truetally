@@ -129,12 +129,25 @@ public sealed partial class MonthCoverageService(
             .Select(static e => (e.AccountId, e.YearMonth))
             .ToHashSet();
 
-        var entryDates = await db.Entries
-            .AsNoTracking()
-            .Where(static e => e.Posted)
-            .Select(static e => e.EntryDate)
-            .ToListAsync(cancellationToken)
-            .ConfigureAwait(false);
+        var spendingAccountIds = accounts
+            .Where(static a => a.IsSpendingAccount)
+            .Select(static a => a.Id)
+            .ToHashSet();
+        var spendingAccountIdList = spendingAccountIds.ToList();
+
+        // Exclude OpeningBalance anchors and non-spending investment/asset accounts (D-081)
+        // so historical 2023 account opening dates or LRS/wallet exports do not synthesize stale close months.
+        List<DateOnly> entryDates = spendingAccountIdList.Count == 0
+            ? []
+            : await db.Entries
+                .AsNoTracking()
+                .Where(e => e.Posted
+                    && e.Kind != EntryKinds.OpeningBalance
+                    && (db.Postings.Any(p => p.EntryId == e.Id && p.AccountId != null && spendingAccountIdList.Contains(p.AccountId.Value))
+                        || !db.Postings.Any(p => p.EntryId == e.Id && p.AccountId != null)))
+                .Select(static e => e.EntryDate)
+                .ToListAsync(cancellationToken)
+                .ConfigureAwait(false);
 
         var yearMonths = new HashSet<string>(monthCloses.Keys, StringComparer.Ordinal);
         var currentUtcDate = DateOnly.FromDateTime(timeProvider.GetUtcNow().UtcDateTime);
@@ -147,6 +160,11 @@ public sealed partial class MonthCoverageService(
 
         foreach (var period in periods)
         {
+            if (!spendingAccountIds.Contains(period.AccountId))
+            {
+                continue;
+            }
+
             foreach (var ym in EnumerateMonths(period.PeriodStart, period.PeriodEnd))
             {
                 yearMonths.Add(ym);

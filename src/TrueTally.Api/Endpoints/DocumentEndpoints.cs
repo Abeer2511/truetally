@@ -27,6 +27,18 @@ public sealed record DocumentDto(
     [property: JsonPropertyName("committedAt")] string? CommittedAt,
     [property: JsonPropertyName("jobId")] int? JobId);
 
+public sealed record DocumentParseDiagnosticsDto(
+    [property: JsonPropertyName("documentId")] int DocumentId,
+    [property: JsonPropertyName("docType")] string DocType,
+    [property: JsonPropertyName("status")] string Status,
+    [property: JsonPropertyName("rejectCode")] string? RejectCode,
+    [property: JsonPropertyName("rejectDetail")] string? RejectDetail,
+    [property: JsonPropertyName("extractionReviewId")] int? ExtractionReviewId,
+    [property: JsonPropertyName("failedCheck")] string? FailedCheck,
+    [property: JsonPropertyName("failedDetail")] string? FailedDetail,
+    [property: JsonPropertyName("extractedJson")] string? ExtractedJson,
+    [property: JsonPropertyName("sourcePages")] IReadOnlyList<ExtractionReviewPageTextDto> SourcePages);
+
 public sealed record UploadResultDto(
     [property: JsonPropertyName("fileName")] string FileName,
     [property: JsonPropertyName("outcome")] string Outcome,
@@ -360,6 +372,21 @@ public static partial class DocumentEndpoints
             }
 
             return Results.Ok(doc);
+        });
+
+        endpoints.MapGet("/api/documents/{documentId:int}/diagnostics", async (
+            int documentId,
+            DocumentImportService importService,
+            CancellationToken cancellationToken) =>
+        {
+            var diagnostics = await importService.GetDocumentParseDiagnosticsAsync(documentId, cancellationToken)
+                .ConfigureAwait(false);
+            if (diagnostics is null)
+            {
+                return TrueTallyProblem.Result(StatusCodes.Status404NotFound, "not_found", "Document not found");
+            }
+
+            return Results.Ok(diagnostics);
         });
 
         endpoints.MapGet("/api/documents/{documentId:int}/preview", async (

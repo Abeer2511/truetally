@@ -379,24 +379,31 @@ public sealed class ExtractionReviewService(
             CreatedAt: review.CreatedAt.ToString("O", CultureInfo.InvariantCulture),
             UpdatedAt: review.UpdatedAt.ToString("O", CultureInfo.InvariantCulture));
 
-    private static IReadOnlyList<ExtractionReviewPageTextDto> ExtractSourcePages(byte[] bytes)
+    internal static IReadOnlyList<ExtractionReviewPageTextDto> ExtractSourcePages(byte[] bytes)
     {
-        if (bytes.Length < 4 || bytes[0] != (byte)'%' || bytes[1] != (byte)'P' || bytes[2] != (byte)'D' || bytes[3] != (byte)'F')
+        if (bytes.Length >= 4 && bytes[0] == (byte)'%' && bytes[1] == (byte)'P' && bytes[2] == (byte)'D' && bytes[3] == (byte)'F')
         {
-            return [];
+            try
+            {
+                var doc = PdfWordReader.Read(bytes, allowEmptyPages: true);
+                return PdfVisualTextExtractor.ExtractPages(doc, columnSeparator: " | ")
+                    .Select(static p => new ExtractionReviewPageTextDto(p.PageNumber, p.Lines))
+                    .ToList();
+            }
+            catch (PdfWordReadException)
+            {
+                return [];
+            }
         }
 
-        try
+        if (bytes.Length >= 4 && bytes[0] == (byte)'P' && bytes[1] == (byte)'K')
         {
-            var doc = PdfWordReader.Read(bytes, allowEmptyPages: true);
-            return PdfVisualTextExtractor.ExtractPages(doc)
-                .Select(static p => new ExtractionReviewPageTextDto(p.PageNumber, p.Lines))
+            return WorkbookPreviewExtractor.ExtractPages(bytes)
+                .Select(static s => new ExtractionReviewPageTextDto(s.SheetNumber, s.Lines))
                 .ToList();
         }
-        catch (PdfWordReadException)
-        {
-            return [];
-        }
+
+        return [];
     }
 
     private static (bool Passed, string? FailedCheck, string? FailedDetail, ParsedStatement? StagedStatement) VerifyCardReview(

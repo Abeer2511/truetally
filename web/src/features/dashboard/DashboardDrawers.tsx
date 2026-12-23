@@ -22,6 +22,7 @@ import {
 } from "@/lib/money";
 import { cn } from "@/lib/utils";
 import { Button } from "@/ui/button";
+import { CopyButton } from "@/ui/copy-button";
 import {
   DataTable,
   DataTableBody,
@@ -580,34 +581,55 @@ export function EntryDetailDrawer({
     >
       {entry ? (
         <div className="flex flex-col gap-5">
-          <div className="flex flex-wrap items-center gap-2">
-            <StatusBadge
-              tone={
-                entry.kind === "income" || entry.kind === "refund"
-                  ? "ok"
-                  : entry.kind === "unclassified"
-                    ? "warn"
-                    : "neutral"
-              }
-              label={ENTRY_KIND_LABELS[entry.kind] ?? entry.kind}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <StatusBadge
+                tone={
+                  entry.kind === "income" || entry.kind === "refund"
+                    ? "ok"
+                    : entry.kind === "unclassified"
+                      ? "warn"
+                      : "neutral"
+                }
+                label={ENTRY_KIND_LABELS[entry.kind] ?? entry.kind}
+              />
+              <StatusBadge
+                tone="info"
+                label={entry.origin === "manual" ? "Manual" : "From statement"}
+              />
+              {entry.reversesEntryId ? (
+                onInspectEntryId ? (
+                  <button
+                    type="button"
+                    onClick={() => onInspectEntryId(entry.reversesEntryId!)}
+                    className="tt-transition-action inline-flex items-center rounded-sm border border-warning bg-warning-soft px-2 py-0 text-xs font-medium text-warning hover:bg-card focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/30"
+                  >
+                    Reverses #{entry.reversesEntryId} →
+                  </button>
+                ) : (
+                  <StatusBadge tone="warn" label={`Reverses #${entry.reversesEntryId}`} />
+                )
+              ) : null}
+            </div>
+
+            <CopyButton
+              label="Copy entry"
+              ariaLabel={`Copy entry #${entry.id} summary`}
+              value={() => {
+                const lines = entry.postings.map((p) => {
+                  const target =
+                    p.accountId !== null
+                      ? accountsById.get(p.accountId)?.name ?? `Account #${p.accountId}`
+                      : categoriesById.get(p.categoryId!)?.name ?? `Category #${p.categoryId}`;
+                  return `  ${target}: ${p.amount}`;
+                });
+                return [
+                  `Entry #${entry.id} (${formatDateOnly(entry.entryDate)}) · ${ENTRY_KIND_LABELS[entry.kind] ?? entry.kind}`,
+                  entry.description,
+                  ...lines,
+                ].join("\n");
+              }}
             />
-            <StatusBadge
-              tone="info"
-              label={entry.origin === "manual" ? "Manual" : "From statement"}
-            />
-            {entry.reversesEntryId ? (
-              onInspectEntryId ? (
-                <button
-                  type="button"
-                  onClick={() => onInspectEntryId(entry.reversesEntryId!)}
-                  className="tt-transition-action inline-flex items-center rounded-sm border border-warning bg-warning-soft px-2 py-0 text-xs font-medium text-warning hover:bg-card focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/30"
-                >
-                  Reverses #{entry.reversesEntryId} →
-                </button>
-              ) : (
-                <StatusBadge tone="warn" label={`Reverses #${entry.reversesEntryId}`} />
-              )
-            ) : null}
           </div>
 
           <div className="rounded-lg border border-border bg-surface-raised p-4">

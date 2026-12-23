@@ -280,6 +280,26 @@ describe("ImportPage", () => {
         });
       }
 
+      if (url.endsWith("/api/documents/2/diagnostics") && method === "GET") {
+        return jsonResponse({
+          documentId: 2,
+          docType: "sbi_statement",
+          status: "rejected",
+          rejectCode: "balance_check_failed",
+          rejectDetail: "running_balance at page 7, row 5: expected 26079.93, found 26099.93",
+          extractionReviewId: null,
+          failedCheck: null,
+          failedDetail: null,
+          extractedJson: null,
+          sourcePages: [
+            {
+              pageNumber: 7,
+              lines: ["05-11-26 | UPI/DR/MART | 120.00 | 26099.93"],
+            },
+          ],
+        });
+      }
+
       if (url.endsWith("/api/documents/2/retry") && method === "POST") {
         retriedDocumentId = 2;
         return jsonResponse({ jobId: 4 }, 202);
@@ -326,13 +346,14 @@ describe("ImportPage", () => {
 
     expect(await screen.findByText("sbi-oct.pdf")).toBeInTheDocument();
 
-    // Check rejection details display (check, location, expected, found) and retry parse action.
+    // Check rejection details display (check, location, expected, found), sent page text, and retry parse action.
     fireEvent.click(screen.getByRole("button", { name: "Details" }));
     expect(await screen.findByText("page 7, row 5")).toBeInTheDocument();
     expect(screen.getByText(/balance or total check on the statement did not add up/)).toBeInTheDocument();
     expect(screen.getByText("26079.93")).toBeInTheDocument();
     expect(screen.getByText("26099.93")).toBeInTheDocument();
     expect(screen.getByText(/Document #2 \(sbi-broken\.pdf\) rejected/)).toBeInTheDocument();
+    expect(await screen.findByText(/05-11-26 \| UPI\/DR\/MART/)).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Retry parse" }));
     await waitFor(() => {
@@ -878,7 +899,13 @@ describe("ImportPage", () => {
         reviewState = "fixed";
         reviewCheck = null;
         reviewDetail = "";
-        const body = JSON.parse(String(init?.body ?? "{}")) as { extractedJson: string };
+        const bodyText =
+          typeof init?.body === "string"
+            ? init.body
+            : input instanceof Request
+              ? await input.clone().text()
+              : "{}";
+        const body = JSON.parse(bodyText) as { extractedJson: string };
         reviewJson = body.extractedJson;
         return jsonResponse({
           id: 5,
@@ -941,10 +968,13 @@ describe("ImportPage", () => {
       await screen.findByText(/Extraction reviews needing attention \(1\)/),
     ).toBeInTheDocument();
     expect(screen.getByText(/Total Amount Due: 750\.00/)).toBeInTheDocument();
+    expect(screen.getByLabelText("Formatted JSON tree view")).toBeInTheDocument();
+    expect(screen.getByText(/"999\.00"/)).toBeInTheDocument();
 
+    // Switch cleanly from tree view to raw edit mode to fix balance.
+    fireEvent.click(screen.getByRole("button", { name: "Edit raw" }));
     const textarea = screen.getByLabelText("Extracted JSON (editable)") as HTMLTextAreaElement;
     expect(textarea.value).toContain('\n  "closingBalance"');
-    expect((textarea.closest("details") as HTMLDetailsElement).open).toBe(false);
     fireEvent.change(textarea, {
       target: { value: '{"openingBalance":"500.00","closingBalance":"750.00","lines":[]}' },
     });
@@ -1066,6 +1096,23 @@ describe("ImportPage", () => {
         );
       }
 
+      if (url.endsWith("/api/documents/40/diagnostics") && method === "GET") {
+        return jsonResponse({
+          documentId: 40,
+          docType: "sbi_card",
+          status: "rejected",
+          rejectCode: "extraction_review_required",
+          rejectDetail: "closing_balance at page 1, summary: expected 100.00, found 90.00",
+          extractionReviewId: 77,
+          failedCheck: "closing_balance",
+          failedDetail: "closing_balance at page 1, summary: expected 100.00, found 90.00",
+          extractedJson: '{"openingBalance":"0.00","closingBalance":"90.00"}',
+          sourcePages: [
+            { pageNumber: 1, lines: ["SBI Card Statement", "Total Outstanding: 100.00"] },
+          ],
+        });
+      }
+
       if (url.endsWith("/api/documents/40/retry") && method === "POST") {
         const bodyText =
           typeof init?.body === "string"
@@ -1131,11 +1178,13 @@ describe("ImportPage", () => {
       expect(uploadedFormAccountId).toBe("10");
     });
 
-    // Open rejected doc Details: sees mismatch warning & retries with corrected docType/accountId.
+    // Open rejected doc Details: sees mismatch warning, pages sent, formatted JSON tree, and retries cleanly.
     fireEvent.click(screen.getByRole("button", { name: "Details" }));
     expect(
       await screen.findByText("You selected axis_card, but this file looks like sbi_card."),
     ).toBeInTheDocument();
+    expect(await screen.findByText(/Total Outstanding: 100\.00/)).toBeInTheDocument();
+    expect(await screen.findByLabelText("Formatted JSON tree view")).toBeInTheDocument();
 
     fireEvent.change(screen.getByLabelText("Statement type for retry"), {
       target: { value: "sbi_card" },

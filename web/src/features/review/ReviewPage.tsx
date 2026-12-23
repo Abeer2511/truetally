@@ -37,6 +37,7 @@ import { toDisplayErrorMessage } from "@/lib/errors";
 import { formatInr, parsePaise } from "@/lib/money";
 import { cn } from "@/lib/utils";
 import { Button } from "@/ui/button";
+import { CopyButton } from "@/ui/copy-button";
 import { InrMoneyInput } from "@/ui/inr-money-input";
 import { MascotIllustration } from "@/ui/mascot";
 import { SortableHeader, type SortDirection } from "@/ui/sortable-header";
@@ -1538,11 +1539,19 @@ export function ReviewPage({ initialTab = "unknown" }: { initialTab?: ReviewTab 
                             <h2 className="truncate text-sm font-medium text-foreground">
                               {group.displayGuess}
                             </h2>
-                            <StatusBadge
-                              tone="neutral"
-                              label={`${MATCH_FIELD_LABELS[group.matchField] ?? group.matchField}: ${group.pattern}`}
-                              className="max-w-full truncate"
-                            />
+                            <div className="flex min-w-0 items-center gap-1">
+                              <StatusBadge
+                                tone="neutral"
+                                label={`${MATCH_FIELD_LABELS[group.matchField] ?? group.matchField}: ${group.pattern}`}
+                                className="max-w-full truncate"
+                              />
+                              <CopyButton
+                                value={group.pattern}
+                                variant="ghost"
+                                size="xs"
+                                ariaLabel={`Copy pattern ${group.pattern}`}
+                              />
+                            </div>
                           </div>
 
                           <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-xs tabular-nums lg:col-span-2 lg:flex-col lg:gap-y-0">
@@ -1725,7 +1734,17 @@ export function ReviewPage({ initialTab = "unknown" }: { initialTab?: ReviewTab 
                             {cp?.displayName ?? `#${rule.counterpartyId}`}
                           </td>
                           <td className="py-2 pr-3 text-xs text-secondary-foreground">
-                            {MATCH_FIELD_LABELS[rule.matchField] ?? rule.matchField}: <code>{rule.pattern}</code>
+                            <span className="inline-flex items-center gap-1">
+                              <span>
+                                {MATCH_FIELD_LABELS[rule.matchField] ?? rule.matchField}: <code>{rule.pattern}</code>
+                              </span>
+                              <CopyButton
+                                value={rule.pattern}
+                                variant="ghost"
+                                size="xs"
+                                ariaLabel={`Copy pattern ${rule.pattern}`}
+                              />
+                            </span>
                           </td>
                           <td className="py-2.5 pr-3 text-right text-xs text-foreground tabular-nums">
                             <div className="flex flex-col items-end gap-0.5">

@@ -38,6 +38,7 @@ import { describeDocumentError, toDisplayErrorMessage } from "@/lib/errors";
 import { downloadJsonFile } from "@/lib/download";
 import { describeOpenAiKeyStatus } from "@/lib/llmUsage";
 import { Button } from "@/ui/button";
+import { CopyButton } from "@/ui/copy-button";
 import { StatusBadge, type StatusTone } from "@/ui/status-badge";
 
 const COMPONENT_LABELS: Record<HealthComponent["name"], string> = {
@@ -318,6 +319,29 @@ export function HealthPage() {
   const backups = backupsQuery.data ?? [];
   const latestDoneBackup = backups.find((run) => run.status === "done") ?? null;
 
+  const statusCopySummary = useMemo(() => {
+    const components = healthQuery.data?.components ?? [];
+    const componentsText = components
+      .map((c) => `${COMPONENT_LABELS[c.name]}: ${STATUS_LABELS[c.status]}`)
+      .join(" · ");
+    const overall = components.some((c) => c.status === "down")
+      ? "down"
+      : components.some((c) => c.status === "warn")
+        ? "attention"
+        : components.length > 0
+          ? "ok"
+          : "unknown";
+    return [
+      `TrueTally v${healthQuery.data?.appVersion ?? "—"} (${overall})`,
+      componentsText,
+      latestDoneBackup
+        ? `Latest backup #${latestDoneBackup.id} (${formatTimestamp(latestDoneBackup.finishedAt ?? latestDoneBackup.startedAt)}, ${formatBytes(latestDoneBackup.sizeBytes)})`
+        : "No completed backup yet",
+    ]
+      .filter(Boolean)
+      .join("\n");
+  }, [healthQuery.data, latestDoneBackup]);
+
   return (
     <div className="tt-reveal flex flex-col gap-6">
       <header className="flex flex-wrap items-center justify-between gap-4">
@@ -339,9 +363,17 @@ export function HealthPage() {
         aria-labelledby="backup-actions-heading"
         className="rounded-lg border border-border bg-card p-5"
       >
-        <h2 id="backup-actions-heading" className="text-base font-medium text-foreground">
-          Backups and diagnostics
-        </h2>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 id="backup-actions-heading" className="text-base font-medium text-foreground">
+            Backups and diagnostics
+          </h2>
+          <CopyButton
+            value={statusCopySummary}
+            label="Copy status"
+            ariaLabel="Copy service health and backup status summary"
+            disabled={!healthQuery.data}
+          />
+        </div>
 
         <div className="mt-4 flex flex-wrap items-center gap-3">
           <Button

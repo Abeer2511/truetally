@@ -1,6 +1,7 @@
 import { Fragment, useMemo, useState, type ReactNode } from "react";
 import { BookMarked, Search } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { CopyButton } from "@/ui/copy-button";
 import { StatusBadge } from "@/ui/status-badge";
 import { loadKnowledgeBaseArticles, type KbArticle, type KbBlock } from "./kbParser";
 import { PdfUnlockHelper } from "./PdfUnlockHelper";
@@ -73,12 +74,25 @@ function renderBlock(block: KbBlock, idx: number) {
       );
     case "code":
       return (
-        <pre
+        <div
           key={idx}
-          className="overflow-x-auto rounded-md border border-border bg-surface-raised p-3 font-mono text-xs leading-relaxed text-foreground"
+          className="min-w-0 overflow-hidden rounded-md border border-border bg-surface-raised"
         >
-          <code data-language={block.language ?? undefined}>{block.text}</code>
-        </pre>
+          <div className="flex items-center justify-between gap-2 border-b border-border bg-card px-3 py-1">
+            <span className="font-mono text-xs text-muted-foreground">
+              {block.language ?? "text"}
+            </span>
+            <CopyButton
+              value={block.text}
+              label="Copy"
+              ariaLabel="Copy code snippet"
+              variant="ghost"
+            />
+          </div>
+          <pre className="overflow-x-auto p-3 font-mono text-xs leading-relaxed text-foreground">
+            <code data-language={block.language ?? undefined}>{block.text}</code>
+          </pre>
+        </div>
       );
     case "list":
       if (block.ordered) {
