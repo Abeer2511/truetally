@@ -36,6 +36,7 @@ public sealed class Stage1SchemaTests(LocalDbDatabaseFixture fixture)
             "extraction_reviews",
             "fixed_deposits",
             "import_sessions",
+            "instrument_cost_allocations",
             "instruments",
             "insurance_policies",
             "jobs",
