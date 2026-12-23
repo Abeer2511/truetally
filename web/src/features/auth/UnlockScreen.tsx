@@ -1,14 +1,16 @@
 import { useState, type FormEvent } from "react";
-import { AlertCircle, AlertTriangle, Eye, EyeOff, LockKeyhole } from "lucide-react";
+import { AlertCircle, AlertTriangle, ArrowRight, Eye, EyeOff, LockKeyhole, ShieldCheck } from "lucide-react";
 import { ApiError, type SessionState } from "@/api/client";
 import { formatTimestamp } from "@/lib/dates";
 import { Button } from "@/ui/button";
 import { IconCrossfade } from "@/ui/icon-crossfade";
+import { MascotIllustration } from "@/ui/mascot";
 import { MaskReveal } from "@/ui/mask-reveal";
 import { useUnlockMutation } from "./useSession";
 
 interface UnlockScreenProps {
   session: SessionState;
+  onUnlocked?: () => void;
 }
 
 function getErrorMessage(error: unknown, session: SessionState): string | null {
@@ -34,7 +36,7 @@ function getErrorMessage(error: unknown, session: SessionState): string | null {
   return "Could not reach TrueTally. Try again.";
 }
 
-export function UnlockScreen({ session }: UnlockScreenProps) {
+export function UnlockScreen({ session, onUnlocked }: UnlockScreenProps) {
   const [passphrase, setPassphrase] = useState("");
   const [showPassphrase, setShowPassphrase] = useState(false);
   const [validationError, setValidationError] = useState<string | null>(null);
@@ -60,115 +62,143 @@ export function UnlockScreen({ session }: UnlockScreenProps) {
     try {
       await unlockMutation.mutateAsync(passphrase);
       setPassphrase("");
+      onUnlocked?.();
     } catch {
       // Handled through unlockMutation.error state.
     }
   }
 
   return (
-    <main className="flex min-h-screen items-center justify-center bg-background p-6">
-      <MaskReveal className="w-full max-w-unlock">
+    <main className="tt-drafting-grid flex min-h-screen items-center justify-center bg-background p-6">
+      <MaskReveal className="w-full max-w-unlock-split">
         <section
           aria-labelledby="unlock-heading"
-          className="rounded-xl border border-border bg-card p-6"
+          className="grid grid-cols-1 overflow-hidden rounded-xl border border-border bg-card md:grid-cols-12"
         >
-        <div className="flex items-center gap-3">
-          <div className="flex size-10 shrink-0 items-center justify-center rounded-md bg-primary-soft text-primary">
-            <LockKeyhole className="size-icon-md" strokeWidth={1.5} aria-hidden="true" />
-          </div>
-          <div>
-            <p className="text-xs font-medium text-muted-foreground">TrueTally</p>
-            <h1 id="unlock-heading" className="text-title font-medium text-foreground">
-              Unlock ledger
-            </h1>
-          </div>
-        </div>
+          {/* Mascot & product identity panel */}
+          <div className="tt-drafting-grid flex flex-col items-center justify-between gap-6 border-b border-border bg-surface-raised p-8 text-center md:col-span-5 md:border-r md:border-b-0">
+            <div className="flex items-center gap-2 rounded-sm border border-border bg-card px-3 py-1 text-xs text-secondary-foreground">
+              <ShieldCheck className="size-icon-sm text-primary" strokeWidth={1.5} aria-hidden="true" />
+              <span>Local-only ledger</span>
+            </div>
 
-        <p className="mt-4 text-sm text-secondary-foreground">
-          Enter your passphrase to open this ledger. No figures load while locked.
-        </p>
-
-        {isLockedOut ? (
-          <div
-            role="status"
-            className="mt-4 flex items-start gap-2 rounded-md bg-warning-soft p-3 text-sm text-warning"
-          >
-            <AlertTriangle className="mt-1 size-icon-sm shrink-0" strokeWidth={1.5} aria-hidden="true" />
-            <span>
-              Unlocking is locked until{" "}
-              <span className="font-medium tabular-nums">
-                {formatTimestamp(session.lockedOutUntil)}
-              </span>
-              .
-            </span>
-          </div>
-        ) : null}
-
-        {displayError && !isLockedOut ? (
-          <div
-            role="alert"
-            className="mt-4 flex items-start gap-2 rounded-md bg-destructive-soft p-3 text-sm text-destructive"
-          >
-            <AlertCircle className="mt-1 size-icon-sm shrink-0" strokeWidth={1.5} aria-hidden="true" />
-            <span>{displayError}</span>
-          </div>
-        ) : null}
-
-        <form onSubmit={handleSubmit} className="mt-6 flex flex-col gap-4" noValidate>
-          <div className="flex flex-col gap-2">
-            <label htmlFor="unlock-passphrase" className="text-sm font-medium text-foreground">
-              Passphrase
-            </label>
-            <div className="relative flex items-center">
-              <input
-                id="unlock-passphrase"
-                name="passphrase"
-                type={showPassphrase ? "text" : "password"}
-                autoComplete="current-password"
-                autoFocus
-                maxLength={200}
-                value={passphrase}
-                onChange={(event) => {
-                  setPassphrase(event.target.value);
-                  if (validationError) {
-                    setValidationError(null);
-                  }
-                }}
-                disabled={unlockMutation.isPending}
-                aria-invalid={displayError !== null}
-                className="tt-transition-action h-10 w-full rounded-md border border-border bg-surface-raised pr-10 pl-3 text-sm text-foreground outline-none focus-visible:border-primary focus-visible:ring-2 focus-visible:ring-primary/30 disabled:opacity-50"
+            <div className="flex flex-col items-center gap-3">
+              <MascotIllustration
+                size="lg"
+                alt="TrueTally owl mascot beside a closed teal ledger notebook"
               />
-              <button
-                type="button"
-                onClick={() => setShowPassphrase((prev) => !prev)}
-                aria-label={showPassphrase ? "Hide passphrase" : "Show passphrase"}
-                className="tt-transition-action absolute right-1 flex size-8 items-center justify-center rounded-sm text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/30"
-              >
-                {showPassphrase ? (
-                  <IconCrossfade
-                    activeKey="hide"
-                    icon={<EyeOff className="size-icon-sm" strokeWidth={1.5} aria-hidden="true" />}
-                  />
-                ) : (
-                  <IconCrossfade
-                    activeKey="show"
-                    icon={<Eye className="size-icon-sm" strokeWidth={1.5} aria-hidden="true" />}
-                  />
-                )}
-              </button>
+            </div>
+
+            <div className="space-y-1">
+              <p className="text-xs font-medium text-foreground">Balanced statements. Clear net worth.</p>
+              <p className="text-xs text-muted-foreground">No data loads before unlock</p>
             </div>
           </div>
 
-          <Button
-            type="submit"
-            size="lg"
-            disabled={unlockMutation.isPending || isLockedOut}
-            className="w-full"
-          >
-            {unlockMutation.isPending ? "Opening..." : "Unlock"}
-          </Button>
-        </form>
-      </section>
+          {/* Primary brand wordmark + unlock form */}
+          <div className="flex flex-col justify-center p-8 md:col-span-7">
+            <div className="flex items-center justify-between gap-3">
+              <h1 id="unlock-heading" className="text-hero font-medium text-foreground">
+                TrueTally
+              </h1>
+              <span className="inline-flex items-center gap-2 rounded-sm bg-surface-raised px-3 py-1 text-xs font-medium text-secondary-foreground">
+                <LockKeyhole className="size-icon-sm text-primary" strokeWidth={1.5} aria-hidden="true" />
+                <span>Locked</span>
+              </span>
+            </div>
+
+            <p className="mt-2 text-sm text-secondary-foreground">
+              Personal finance ledger, cashflow cockpit, and statement archive.
+            </p>
+
+            {isLockedOut ? (
+              <div
+                role="status"
+                className="mt-5 flex items-start gap-2 rounded-md border border-warning bg-warning-soft p-3 text-sm text-warning"
+              >
+                <AlertTriangle className="mt-1 size-icon-sm shrink-0" strokeWidth={1.5} aria-hidden="true" />
+                <span>
+                  Unlocking is locked until{" "}
+                  <span className="font-medium tabular-nums">
+                    {formatTimestamp(session.lockedOutUntil)}
+                  </span>
+                  .
+                </span>
+              </div>
+            ) : null}
+
+            {displayError && !isLockedOut ? (
+              <div
+                role="alert"
+                className="mt-5 flex items-start gap-2 rounded-md border border-destructive bg-destructive-soft p-3 text-sm text-destructive"
+              >
+                <AlertCircle className="mt-1 size-icon-sm shrink-0" strokeWidth={1.5} aria-hidden="true" />
+                <span>{displayError}</span>
+              </div>
+            ) : null}
+
+            <form onSubmit={handleSubmit} className="mt-6 flex flex-col gap-4" noValidate>
+              <div className="flex flex-col gap-2">
+                <label htmlFor="unlock-passphrase" className="text-sm font-medium text-foreground">
+                  Passphrase
+                </label>
+                <div className="relative flex items-center">
+                  <input
+                    id="unlock-passphrase"
+                    name="passphrase"
+                    type={showPassphrase ? "text" : "password"}
+                    autoComplete="current-password"
+                    autoFocus
+                    maxLength={200}
+                    placeholder="Enter passphrase"
+                    value={passphrase}
+                    onChange={(event) => {
+                      setPassphrase(event.target.value);
+                      if (validationError) {
+                        setValidationError(null);
+                      }
+                    }}
+                    disabled={unlockMutation.isPending}
+                    aria-invalid={displayError !== null}
+                    className="tt-transition-action h-10 w-full rounded-md border border-border bg-surface-raised pr-10 pl-3 text-sm text-foreground placeholder:text-muted-foreground outline-none focus-visible:border-primary focus-visible:bg-card focus-visible:ring-2 focus-visible:ring-primary/30 disabled:opacity-50"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassphrase((prev) => !prev)}
+                    aria-label={showPassphrase ? "Hide passphrase" : "Show passphrase"}
+                    className="tt-transition-action absolute right-1 flex size-8 items-center justify-center rounded-sm text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/30"
+                  >
+                    {showPassphrase ? (
+                      <IconCrossfade
+                        activeKey="hide"
+                        icon={<EyeOff className="size-icon-sm" strokeWidth={1.5} aria-hidden="true" />}
+                      />
+                    ) : (
+                      <IconCrossfade
+                        activeKey="show"
+                        icon={<Eye className="size-icon-sm" strokeWidth={1.5} aria-hidden="true" />}
+                      />
+                    )}
+                  </button>
+                </div>
+              </div>
+
+              <Button
+                type="submit"
+                size="lg"
+                disabled={unlockMutation.isPending || isLockedOut}
+                className="w-full justify-between px-4"
+              >
+                <span>{unlockMutation.isPending ? "Opening ledger..." : "Unlock"}</span>
+                <ArrowRight className="size-icon-sm" strokeWidth={1.5} aria-hidden="true" />
+              </Button>
+            </form>
+
+            <p className="mt-5 text-xs text-muted-foreground">
+              Unlocks directly to your Dashboard for this browser session.
+            </p>
+          </div>
+        </section>
       </MaskReveal>
     </main>
   );

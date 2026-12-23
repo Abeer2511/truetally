@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MotionConfig } from "motion/react";
-import { BrowserRouter, Navigate, Route, Routes } from "react-router";
+import { BrowserRouter, Navigate, Route, Routes, useNavigate } from "react-router";
 import { AccountsPage } from "@/features/accounts/AccountsPage";
 import { UnlockScreen } from "@/features/auth/UnlockScreen";
 import { useSessionQuery } from "@/features/auth/useSession";
@@ -35,6 +35,7 @@ export function createAppQueryClient() {
 
 function SessionGate() {
   const sessionQuery = useSessionQuery();
+  const navigate = useNavigate();
 
   if (sessionQuery.isLoading) {
     return (
@@ -68,7 +69,14 @@ function SessionGate() {
   }
 
   if (!sessionQuery.data.unlocked) {
-    return <UnlockScreen session={sessionQuery.data} />;
+    return (
+      <UnlockScreen
+        session={sessionQuery.data}
+        onUnlocked={() => {
+          navigate("/", { replace: true });
+        }}
+      />
+    );
   }
 
   return (

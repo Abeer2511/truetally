@@ -1,7 +1,7 @@
 import { cn } from "@/lib/utils";
 
 interface MascotIllustrationProps {
-  size?: "sm" | "md";
+  size?: "sm" | "md" | "lg";
   alt?: string;
   className?: string;
 }
@@ -23,7 +23,11 @@ export function MascotIllustration({
       decoding="async"
       className={cn(
         "shrink-0 object-contain select-none mix-blend-multiply",
-        size === "sm" ? "size-mascot-sm" : "size-mascot-md",
+        size === "sm"
+          ? "size-mascot-sm"
+          : size === "lg"
+            ? "size-mascot-lg"
+            : "size-mascot-md",
         className,
       )}
     />

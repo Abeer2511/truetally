@@ -104,7 +104,7 @@ describe("Unlock flow and app shell", () => {
 
     render(<App queryClient={createAppQueryClient()} />);
 
-    expect(await screen.findByRole("heading", { name: "Unlock ledger" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "TrueTally" })).toBeInTheDocument();
     expect(screen.queryByRole("navigation", { name: "Primary" })).not.toBeInTheDocument();
     expect(screen.queryByText(/Last backup:/)).not.toBeInTheDocument();
 
@@ -123,7 +123,7 @@ describe("Unlock flow and app shell", () => {
     expect(screen.getByText("System")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Lock" }));
-    expect(await screen.findByRole("heading", { name: "Unlock ledger" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "TrueTally" })).toBeInTheDocument();
   });
 
   it("shows validation, wrong-passphrase, and lockout errors", async () => {
@@ -158,7 +158,7 @@ describe("Unlock flow and app shell", () => {
 
     render(<App queryClient={createAppQueryClient()} />);
 
-    await screen.findByRole("heading", { name: "Unlock ledger" });
+    await screen.findByRole("heading", { name: "TrueTally" });
 
     // Empty passphrase validation
     fireEvent.click(screen.getByRole("button", { name: "Unlock" }));
@@ -217,6 +217,77 @@ describe("Unlock flow and app shell", () => {
 
     render(<App queryClient={createAppQueryClient()} />);
 
-    expect(await screen.findByRole("heading", { name: "Unlock ledger" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "TrueTally" })).toBeInTheDocument();
+  });
+
+  it("always opens Dashboard (/) after unlocking even when locked on another route", async () => {
+    window.history.replaceState({}, "", "/accounts");
+    let unlocked = false;
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input instanceof Request ? input.url : String(input);
+      const method = (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase();
+
+      if (url.endsWith("/api/session") && method === "GET") {
+        return jsonResponse({
+          unlocked,
+          idleExpiresAt: unlocked ? "2026-12-23T09:00:00Z" : null,
+          lockedOutUntil: null,
+        });
+      }
+
+      if (url.endsWith("/api/session/unlock") && method === "POST") {
+        unlocked = true;
+        return new Response(null, { status: 204 });
+      }
+
+      if (url.endsWith("/api/health") && method === "GET") {
+        return jsonResponse({
+          components: [{ name: "database", status: "ok", message: "OK", fix: null }],
+          lastImportAt: null,
+          lastBackupAt: null,
+          lastExternalCopyAt: null,
+          lastRestoreVerifiedAt: null,
+          failedJobs: 0,
+          appVersion: "0.1.0",
+        });
+      }
+
+      if (url.includes("/api/analytics/spending/trend")) {
+        return jsonResponse([]);
+      }
+
+      if (url.includes("/api/analytics/spending")) {
+        return jsonResponse({
+          month: "2026-12",
+          monthState: "open",
+          isPartial: false,
+          asOf: "2026-12-23",
+          total: "0.00",
+          incomeBase: "0.00",
+          byBucket: { need: "0.00", want: "0.00", savings: "0.00", unclassified: "0.00" },
+          byCategory: [],
+          unlabelled: { amount: "0.00", share: 0, count: 0 },
+          cashShare: 0,
+        });
+      }
+
+      if (url.includes("/api/entries")) {
+        return jsonResponse({ items: [], nextCursor: null });
+      }
+
+      return jsonResponse([]);
+    });
+
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<App queryClient={createAppQueryClient()} />);
+
+    expect(await screen.findByRole("heading", { name: "TrueTally" })).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Passphrase"), { target: { value: "dev" } });
+    fireEvent.click(screen.getByRole("button", { name: "Unlock" }));
+
+    expect(await screen.findByRole("heading", { name: "Dashboard" })).toBeInTheDocument();
+    expect(window.location.pathname).toBe("/");
   });
 });

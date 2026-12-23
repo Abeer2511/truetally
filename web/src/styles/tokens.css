@@ -50,6 +50,7 @@
   --topbar-height: 56px;
   --content-max-width: 1440px;
   --unlock-panel-width: 400px;
+  --unlock-split-width: 760px;
   --nav-row-height: 36px;
   --table-row-height: 44px;
   --table-row-dense-height: 36px;
@@ -63,6 +64,7 @@
   --text-secondary: 14px;
   --text-body: 16px;
   --text-title: 28px;
+  --text-hero: 36px;
   --text-figure: 28px;
   --font-weight-regular: 400;
   --font-weight-medium: 500;
@@ -88,6 +90,10 @@
   --drawer-width: 440px;
   --mascot-size-sm: 72px;
   --mascot-size-md: 112px;
+  --mascot-size-lg: 208px;
   --scroll-panel-sm: 224px;
   --scroll-panel-md: 288px;
+  --chart-height-primary: 280px;
+  --bar-track-height: 6px;
+  --dot-grid-size: 16px;
 }

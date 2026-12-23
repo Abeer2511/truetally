@@ -66,12 +66,15 @@
   --spacing-icon-box: var(--icon-box);
   --spacing-mascot-sm: var(--mascot-size-sm);
   --spacing-mascot-md: var(--mascot-size-md);
+  --spacing-mascot-lg: var(--mascot-size-lg);
   --spacing-scroll-sm: var(--scroll-panel-sm);
   --spacing-scroll-md: var(--scroll-panel-md);
+  --spacing-bar-track: var(--bar-track-height);
 
   --container-*: initial;
   --container-page: var(--content-max-width);
   --container-unlock: var(--unlock-panel-width);
+  --container-unlock-split: var(--unlock-split-width);
   --container-dialog: var(--dialog-max-width);
   --container-drawer: var(--drawer-width);
 
@@ -89,6 +92,9 @@
   --text-base--line-height: 1.5;
   --text-title: var(--text-title);
   --text-title--line-height: 1.2;
+  --text-hero: var(--text-hero);
+  --text-hero--line-height: 1.08;
+  --text-hero--letter-spacing: -0.02em;
   --text-figure: var(--text-figure);
   --text-figure--line-height: 1.15;
 
@@ -206,6 +212,11 @@
 
 .tt-rubberband-scroll {
   overscroll-behavior: contain;
+}
+
+.tt-drafting-grid {
+  background-image: radial-gradient(var(--border) 1px, transparent 1px);
+  background-size: var(--dot-grid-size) var(--dot-grid-size);
 }
 
 @media (prefers-reduced-motion: reduce) {

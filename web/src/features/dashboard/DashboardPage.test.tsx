@@ -1,5 +1,5 @@
 import { QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { describe, expect, it, vi } from "vitest";
 import { createAppQueryClient } from "@/app/App";
@@ -15,7 +15,7 @@ function jsonResponse(body: unknown, status = 200): Response {
 }
 
 describe("DashboardPage", () => {
-  it("renders headline net cashflow, interactive visx chart, review queue, open loans, and recent entries", async () => {
+  it("renders instrument hero, dot matrix, interactive chart modes, metric breakdown drawers, and clickable recent entries", async () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       const url = typeof input === "string" ? input : input instanceof Request ? input.url : String(input);
 
@@ -35,7 +35,10 @@ describe("DashboardPage", () => {
           total: "20000.00",
           incomeBase: "65000.00",
           byBucket: { need: "12000.00", want: "8000.00", savings: "5000.00", unclassified: "2000.00" },
-          byCategory: [],
+          byCategory: [
+            { categoryId: 12, name: "Groceries", bucket: "need", amount: "12000.00", count: 4 },
+            { categoryId: 18, name: "Dining", bucket: "want", amount: "8000.00", count: 3 },
+          ],
           unlabelled: { amount: "2000.00", share: 0.1, count: 2 },
           cashShare: 0.05,
         });
@@ -43,6 +46,24 @@ describe("DashboardPage", () => {
 
       if (url.includes("/api/accounts")) {
         return jsonResponse([
+          {
+            id: 1,
+            name: "Primary SBI",
+            kind: "savings",
+            institution: "sbi",
+            maskedIdentifier: "5951",
+            currency: "INR",
+            openingDate: "2026-04-01",
+            openingBalance: "0.00",
+            balance: "50000.00",
+            loanGroup: null,
+            archived: false,
+            canDelete: false,
+            isSpendingAccount: true,
+            maturityDate: null,
+            matured: false,
+            readyToArchive: false,
+          },
           {
             id: 9,
             name: "Rohan",
@@ -64,6 +85,13 @@ describe("DashboardPage", () => {
         ]);
       }
 
+      if (url.endsWith("/api/categories")) {
+        return jsonResponse([
+          { id: 12, name: "Groceries", kind: "expense", defaultBucket: "need", isSystem: false },
+          { id: 20, name: "Salary", kind: "income", defaultBucket: "none", isSystem: false },
+        ]);
+      }
+
       if (url.includes("/api/transfers")) {
         return jsonResponse([{ id: 1 }]);
       }
@@ -77,6 +105,27 @@ describe("DashboardPage", () => {
       }
 
       if (url.includes("/api/entries")) {
+        if (url.includes("kind=income")) {
+          return jsonResponse({
+            items: [
+              {
+                id: 201,
+                entryDate: "2026-12-01",
+                kind: "income",
+                origin: "derived",
+                description: "Monthly salary",
+                source: { accountId: 1, lineKey: "k-sal" },
+                documentId: 3,
+                reversesEntryId: null,
+                postings: [
+                  { id: 1, accountId: 1, categoryId: null, amount: "65000.00", bucket: "none", memo: null, originalAmount: null, originalCurrency: null, fxRate: null },
+                  { id: 2, accountId: null, categoryId: 20, amount: "-65000.00", bucket: "none", memo: null, originalAmount: null, originalCurrency: null, fxRate: null },
+                ],
+              },
+            ],
+            nextCursor: null,
+          });
+        }
         return jsonResponse({
           items: [
             {
@@ -89,8 +138,8 @@ describe("DashboardPage", () => {
               documentId: 3,
               reversesEntryId: null,
               postings: [
-                { accountId: 1, categoryId: null, amount: "-1250.00", bucket: null },
-                { accountId: null, categoryId: 12, amount: "1250.00", bucket: "need" },
+                { id: 10, accountId: 1, categoryId: null, amount: "-1250.00", bucket: "none", memo: null, originalAmount: null, originalCurrency: null, fxRate: null },
+                { id: 11, accountId: null, categoryId: 12, amount: "1250.00", bucket: "need", memo: null, originalAmount: null, originalCurrency: null, fxRate: null },
               ],
             },
           ],
@@ -117,20 +166,42 @@ describe("DashboardPage", () => {
 
     // Net cashflow = 65000.00 - 20000.00 = ₹45,000.00 (loans strictly excluded)
     expect(await screen.findByText("₹45,000.00")).toBeInTheDocument();
+    expect(screen.getByText("Allocation grid")).toBeInTheDocument();
     expect(screen.getByText("Transfers and loans excluded")).toBeInTheDocument();
-    expect(screen.getByText(/Unlabelled ₹2,000\.00 \(10%\)/)).toBeInTheDocument();
     expect(screen.getByText("Rohan")).toBeInTheDocument();
-    expect(screen.getAllByText("₹4,500.00").length).toBeGreaterThanOrEqual(2);
     expect(screen.getByText("Grocery market")).toBeInTheDocument();
-    expect(screen.getByText("-₹1,250.00")).toBeInTheDocument();
-    expect(screen.getByText("Unlabelled outflows")).toBeInTheDocument();
-    expect(screen.getByText("Pending transfers")).toBeInTheDocument();
-    expect(screen.getByText("Extraction reviews")).toBeInTheDocument();
 
-    // Keyboard focus switches inspected month in the readout
-    const novBar = screen.getByRole("button", { name: /November 2026/ });
-    fireEvent.focus(novBar);
-    expect(screen.getByText("Need ₹20,000")).toBeInTheDocument();
+    // Switch chart studio modes
+    fireEvent.click(screen.getByRole("tab", { name: "Trend" }));
+    expect(screen.getByText("Spending outflow")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("tab", { name: "Compare" }));
+    expect(screen.getAllByText(/November 2026/).length).toBeGreaterThanOrEqual(1);
+
+    // Click Spending hero tile -> opens Spending breakdown drawer with ranked categories
+    fireEvent.click(screen.getByRole("button", { name: /Spending.*Click for categories/i }));
+    expect(await screen.findByRole("dialog", { name: /Spending breakdown/i })).toBeInTheDocument();
+    expect(screen.getByText("Groceries")).toBeInTheDocument();
+    expect(screen.getByText("Dining")).toBeInTheDocument();
+    fireEvent.keyDown(window, { key: "Escape" });
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog", { name: /Spending breakdown/i })).not.toBeInTheDocument();
+    });
+
+    // Click Income hero tile -> fetches income entries drawer
+    fireEvent.click(screen.getByRole("button", { name: /Income.*Click for entries/i }));
+    expect(await screen.findByRole("dialog", { name: /Income breakdown/i })).toBeInTheDocument();
+    expect(await screen.findByText("Monthly salary")).toBeInTheDocument();
+    fireEvent.keyDown(window, { key: "Escape" });
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog", { name: /Income breakdown/i })).not.toBeInTheDocument();
+    });
+
+    // Click Recent ledger entry -> opens Entry Detail Drawer with resolved names & sum check
+    fireEvent.click(screen.getByRole("button", { name: "Inspect Grocery market" }));
+    const entryDialog = await screen.findByRole("dialog", { name: "Grocery market" });
+    expect(entryDialog).toHaveTextContent("Primary SBI");
+    expect(entryDialog).toHaveTextContent("Groceries");
+    expect(entryDialog).toHaveTextContent("Postings sum check: ₹0.00");
   });
 
   it("shows the static mascot in the all-caught-up review queue state", async () => {
