@@ -15,8 +15,11 @@ import {
   isNegativeMoney,
   isZeroMoney,
 } from "@/lib/money";
+import { cn } from "@/lib/utils";
 import { Button } from "@/ui/button";
+import { MoneyFigure } from "@/ui/money-figure";
 import { StatusBadge, type StatusTone } from "@/ui/status-badge";
+import { VaultCard } from "@/ui/vault-card";
 
 const STALE_THRESHOLD_DAYS = 45;
 
@@ -249,7 +252,7 @@ export function NetWorthPage() {
                       <td className={`px-4 py-2 text-right tabular-nums ${gainClass(row.unrealisedGainInr)}`}>
                         {formatGain(row.unrealisedGainInr)}
                       </td>
-                      <td className={`px-4 py-2 text-right font-medium tabular-nums ${isLiabilitySection ? "text-destructive" : "text-foreground"}`}>
+                      <td className="px-4 py-2 text-right font-medium tabular-nums text-foreground">
                         {displayValue}
                       </td>
                     </tr>
@@ -411,57 +414,81 @@ export function NetWorthPage() {
         </section>
       ) : summary ? (
         <>
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-            <div className="tt-glass-card rounded-xl border border-primary/40 p-5">
-              <p className="text-xs font-medium text-muted-foreground">Net worth</p>
-              <p
-                className={`mt-1 text-hero font-medium tabular-nums ${
-                  isNegativeMoney(summary.netWorthInr)
-                    ? "text-destructive"
-                    : isZeroMoney(summary.netWorthInr)
-                      ? "text-foreground"
-                      : "text-positive"
-                }`}
-              >
-                {formatInr(summary.netWorthInr)}
-              </p>
-              <p className="mt-1 text-xs text-muted-foreground">
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+            <VaultCard
+              ariaLabel="Net worth summary"
+              serial={`TT · NW · ${summary.asOf.split("-").join(" · ")}`}
+              className="min-w-0 lg:col-span-7"
+            >
+              <p className="text-sm font-medium text-vault-muted">Net worth</p>
+              <MoneyFigure
+                size="vault"
+                value={formatInr(summary.netWorthInr)}
+                className={cn(
+                  "mt-3",
+                  isNegativeMoney(summary.netWorthInr) ? "text-vault-deficit" : "text-vault-foreground",
+                )}
+              />
+              <p className="mt-3 text-xs text-vault-muted tabular-nums">
                 As of {formatDateOnly(summary.asOf)}
               </p>
-            </div>
+            </VaultCard>
 
-            <div className="tt-glass-card rounded-xl border border-border p-5">
-              <p className="text-xs font-medium text-muted-foreground">Total assets</p>
-              <p className="mt-1 text-figure font-medium tabular-nums text-positive">
-                {formatInr(summary.totalAssetsInr)}
-              </p>
-              <p className="mt-1 text-xs text-muted-foreground">
-                {assetRows.length} {assetRows.length === 1 ? "account" : "accounts"}
-              </p>
-            </div>
+            <div className="tt-paper flex min-w-0 flex-col divide-y divide-rule rounded-xl border border-border lg:col-span-5">
+              <div className="flex flex-1 items-center justify-between gap-4 p-5">
+                <div className="min-w-0">
+                  <p className="flex items-center gap-2 text-xs font-medium text-secondary-foreground">
+                    <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-positive" />
+                    Total assets
+                  </p>
+                  <p className="mt-1 text-xs text-muted-foreground">
+                    {assetRows.length} {assetRows.length === 1 ? "account" : "accounts"}
+                  </p>
+                </div>
+                <MoneyFigure
+                  size="figure"
+                  value={formatInr(summary.totalAssetsInr)}
+                  className="shrink-0 text-right text-foreground"
+                />
+              </div>
 
-            <div className="tt-glass-card rounded-xl border border-border p-5">
-              <p className="text-xs font-medium text-muted-foreground">Total liabilities</p>
-              <p className="mt-1 text-figure font-medium tabular-nums text-destructive">
-                {formatInr(summary.totalLiabilitiesInr)}
-              </p>
-              <p className="mt-1 text-xs text-muted-foreground">
-                {liabilityRows.length} {liabilityRows.length === 1 ? "account" : "accounts"}
-              </p>
-            </div>
+              <div className="flex flex-1 items-center justify-between gap-4 p-5">
+                <div className="min-w-0">
+                  <p className="flex items-center gap-2 text-xs font-medium text-secondary-foreground">
+                    <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-destructive" />
+                    Total liabilities
+                  </p>
+                  <p className="mt-1 text-xs text-muted-foreground">
+                    {liabilityRows.length} {liabilityRows.length === 1 ? "account" : "accounts"}
+                  </p>
+                </div>
+                <MoneyFigure
+                  size="figure"
+                  value={formatInr(summary.totalLiabilitiesInr)}
+                  className="shrink-0 text-right text-foreground"
+                />
+              </div>
 
-            <div className="tt-glass-card rounded-xl border border-border p-5">
-              <p className="text-xs font-medium text-muted-foreground">Unrealised gain</p>
-              <p className={`mt-1 text-figure font-medium tabular-nums ${gainClass(summary.unrealisedGainInr)}`}>
-                {formatGain(summary.unrealisedGainInr)}
-              </p>
-              <p className="mt-1 text-xs text-muted-foreground">
-                Cost basis {formatInr(summary.totalCostInr)} · Not counted as income
-              </p>
+              <div className="flex flex-1 items-center justify-between gap-4 p-5">
+                <div className="min-w-0">
+                  <p className="flex items-center gap-2 text-xs font-medium text-secondary-foreground">
+                    <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-chart-savings" />
+                    Unrealised gain
+                  </p>
+                  <p className="mt-1 text-xs text-muted-foreground">
+                    Cost basis {formatInr(summary.totalCostInr)} · Not counted as income
+                  </p>
+                </div>
+                <MoneyFigure
+                  size="figure"
+                  value={formatGain(summary.unrealisedGainInr)}
+                  className={cn("shrink-0 text-right", gainClass(summary.unrealisedGainInr))}
+                />
+              </div>
             </div>
           </div>
 
-          <div className="tt-glass-card flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border px-4 py-3 text-sm">
+          <div className="tt-paper flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border px-4 py-3 text-sm">
             <div className="flex flex-wrap items-center gap-4 text-secondary-foreground">
               <span>
                 Deposits: <strong className="font-medium text-foreground">{summary.fixedDepositsCount}</strong>

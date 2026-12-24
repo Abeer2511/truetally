@@ -6,6 +6,7 @@ import { Group } from "@visx/group";
 import { scaleBand, scaleLinear } from "@visx/scale";
 import { Bar } from "@visx/shape";
 import { Clock, LockKeyhole, Play, Square } from "lucide-react";
+import { motion, useReducedMotion } from "motion/react";
 import { useSelectedMonth } from "@/app/MonthContext";
 import { MonthYearPicker } from "@/app/MonthYearPicker";
 import { useInsideShell } from "@/app/ShellContext";
@@ -25,6 +26,7 @@ import { toDisplayErrorMessage } from "@/lib/errors";
 import { formatInr, formatSharePercent } from "@/lib/money";
 import { Button } from "@/ui/button";
 import { StatusBadge, type StatusTone } from "@/ui/status-badge";
+import { TT_DURATION_REVEAL_S, TT_EASE } from "@/ui/motion-tokens";
 import { StatusToastBanner } from "@/ui/status-toast";
 
 const CHART_WIDTH = 640;
@@ -61,6 +63,7 @@ export function MonthsPage() {
   const [exemptReasons, setExemptReasons] = useState<Record<number, string>>({});
   const [feedback, setFeedback] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const reducedMotion = useReducedMotion();
 
   const coverageQuery = useQuery({
     queryKey: ["coverage"],
@@ -267,17 +270,28 @@ export function MonthsPage() {
       />
 
       {/* Closing checklist for selectedMonth */}
-      <section className="tt-glass-card rounded-xl border border-border p-5">
+      <section className="tt-paper rounded-xl border border-border p-5">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
             <div className="flex flex-wrap items-center gap-2">
               <h2 className="text-base font-medium text-foreground">
                 Close checklist: {formatYearMonthLabel(selectedMonth)}
               </h2>
-              <StatusBadge
-                tone={monthStateTone(selectedMonthState?.state ?? "open")}
-                label={selectedMonthState?.state ?? "open"}
-              />
+              {selectedMonthState?.state === "closed" ? (
+                <motion.span
+                  className="tt-stamp"
+                  initial={reducedMotion ? false : { opacity: 0, scale: 1.6, rotate: -3 }}
+                  animate={{ opacity: 1, scale: 1, rotate: -3 }}
+                  transition={{ duration: reducedMotion ? 0 : TT_DURATION_REVEAL_S, ease: TT_EASE }}
+                >
+                  closed
+                </motion.span>
+              ) : (
+                <StatusBadge
+                  tone={monthStateTone(selectedMonthState?.state ?? "open")}
+                  label={selectedMonthState?.state ?? "open"}
+                />
+              )}
             </div>
             {checklist ? (
               <p className="mt-1 text-xs text-muted-foreground tabular-nums">
@@ -367,7 +381,7 @@ export function MonthsPage() {
                                 [acc.accountId]: e.target.value,
                               }))
                             }
-                            className="w-32 rounded-md border border-border bg-input-bg px-2 py-1 text-xs text-foreground"
+                            className="w-32 rounded-md border border-input bg-input-bg px-2 py-1 text-xs text-foreground"
                           />
                           <Button
                             type="button"
@@ -396,7 +410,7 @@ export function MonthsPage() {
 
       <div className="grid gap-6 lg:grid-cols-2">
         {/* Account Coverage */}
-        <section className="tt-glass-card rounded-xl border border-border p-5">
+        <section className="tt-paper rounded-xl border border-border p-5">
           <h2 className="text-base font-medium text-foreground">Account coverage</h2>
           <div className="mt-3 overflow-x-auto">
             <table className="w-full border-collapse text-left text-sm">
@@ -432,7 +446,7 @@ export function MonthsPage() {
         </section>
 
         {/* Months history */}
-        <section className="tt-glass-card rounded-xl border border-border p-5">
+        <section className="tt-paper rounded-xl border border-border p-5">
           <h2 className="text-base font-medium text-foreground">Tracked months</h2>
           <div className="mt-3 flex flex-col gap-2">
             {months.map((m) => (
@@ -487,7 +501,7 @@ export function MonthsPage() {
                 <GridRows
                   scale={yScale}
                   width={innerWidth}
-                  stroke="var(--border)"
+                  stroke="var(--chart-grid)"
                   strokeDasharray="2 2"
                 />
                 {completedSessions.map((sess) => {

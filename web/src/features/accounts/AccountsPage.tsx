@@ -1505,7 +1505,7 @@ export function AccountsPage() {
                                 role="menu"
                                 aria-label={`Account menu for ${account.name}`}
                                 onClick={(event) => event.stopPropagation()}
-                                className="tt-glass-strong absolute right-0 top-full z-20 mt-1 min-w-36 rounded-md border border-border p-1 text-left"
+                                className="tt-popover absolute right-0 top-full z-20 mt-1 min-w-36 rounded-md border border-border p-1 text-left"
                               >
                                 <button
                                   type="button"
@@ -1694,7 +1694,7 @@ export function AccountsPage() {
                                   role="menu"
                                   aria-label={`Account menu for ${account.name}`}
                                   onClick={(event) => event.stopPropagation()}
-                                  className="tt-glass-strong absolute right-0 top-full z-20 mt-1 min-w-36 rounded-md border border-border p-1 text-left"
+                                  className="tt-popover absolute right-0 top-full z-20 mt-1 min-w-36 rounded-md border border-border p-1 text-left"
                                 >
                                   {!account.archived ? (
                                     <button

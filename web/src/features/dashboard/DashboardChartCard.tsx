@@ -44,7 +44,7 @@ const SERIES_META = [
   { key: "need", label: "Need", colorToken: "var(--chart-need)" },
   { key: "want", label: "Want", colorToken: "var(--chart-want)" },
   { key: "savings", label: "Savings", colorToken: "var(--chart-savings)" },
-  { key: "unclassified", label: "Unclassified", colorToken: "var(--chart-unclassified)" },
+  { key: "unclassified", label: "Unlabelled", colorToken: "var(--chart-unclassified)" },
 ] as const;
 
 function pointTotalString(point: SpendingTrendPoint): string {
@@ -362,7 +362,7 @@ export function DashboardChartCard({
                     </span>
                     {!isZeroMoney(activeTrendPoint.unclassified) ? (
                       <span className="text-warning">
-                        Unclassified {formatInr(activeTrendPoint.unclassified)}
+                        Unlabelled {formatInr(activeTrendPoint.unclassified)}
                       </span>
                     ) : null}
                   </>
@@ -511,35 +511,12 @@ export function DashboardChartCard({
               aria-label="Six month spending trend chart"
               onMouseLeave={() => setFocusedMonth(null)}
             >
-              <defs>
-                <pattern
-                  id="tt-bar-want-hatch"
-                  width="6"
-                  height="6"
-                  patternUnits="userSpaceOnUse"
-                  patternTransform="rotate(45)"
-                >
-                  <rect width="6" height="6" fill="var(--chart-want)" />
-                  <line x1="0" y1="0" x2="0" y2="6" stroke="var(--card)" strokeWidth="1.5" opacity="0.28" />
-                </pattern>
-                <pattern
-                  id="tt-bar-savings-hatch"
-                  width="6"
-                  height="6"
-                  patternUnits="userSpaceOnUse"
-                  patternTransform="rotate(-45)"
-                >
-                  <rect width="6" height="6" fill="var(--chart-savings)" />
-                  <line x1="0" y1="0" x2="0" y2="6" stroke="var(--card)" strokeWidth="1.5" opacity="0.26" />
-                </pattern>
-              </defs>
-
               <Group left={TREND_MARGIN.left} top={TREND_MARGIN.top}>
                 <GridRows
                   scale={yScale}
                   width={innerWidth}
                   tickValues={[0, 25, 50, 75, 100]}
-                  stroke="var(--border)"
+                  stroke="var(--chart-grid)"
                   strokeDasharray="2 4"
                 />
 
@@ -588,7 +565,7 @@ export function DashboardChartCard({
                           key={point.month}
                           role="button"
                           tabIndex={0}
-                          aria-label={`${formatYearMonthLabel(point.month)}: Need ${formatInr(point.need)}, Want ${formatInr(point.want)}, Savings ${formatInr(point.savings)}, Unclassified ${formatInr(point.unclassified)}${point.isPartial ? ", partial month" : ""}`}
+                          aria-label={`${formatYearMonthLabel(point.month)}: Need ${formatInr(point.need)}, Want ${formatInr(point.want)}, Savings ${formatInr(point.savings)}, Unlabelled ${formatInr(point.unclassified)}${point.isPartial ? ", partial month" : ""}`}
                           className={cn(
                             "tt-transition-action cursor-pointer outline-none",
                             isDimmed && "tt-focus-dim",
@@ -632,12 +609,7 @@ export function DashboardChartCard({
                                 const isTop = segIndex === rawSegments.length - 1;
                                 const isBottom = segIndex === 0;
                                 const gapAdjustedHeight = Math.max(2, seg.height - (isTop ? 0 : 2));
-                                const fillValue =
-                                  seg.key === "want"
-                                    ? "url(#tt-bar-want-hatch)"
-                                    : seg.key === "savings"
-                                      ? "url(#tt-bar-savings-hatch)"
-                                      : seg.colorToken;
+                                const fillValue = seg.colorToken;
                                 return (
                                   <BarRounded
                                     key={seg.key}
@@ -810,7 +782,7 @@ export function DashboardChartCard({
                   <DataTableHeaderCell align="right">Need</DataTableHeaderCell>
                   <DataTableHeaderCell align="right">Want</DataTableHeaderCell>
                   <DataTableHeaderCell align="right">Savings</DataTableHeaderCell>
-                  <DataTableHeaderCell align="right">Unclassified</DataTableHeaderCell>
+                  <DataTableHeaderCell align="right">Unlabelled</DataTableHeaderCell>
                 </tr>
               </DataTableHead>
               <DataTableBody>

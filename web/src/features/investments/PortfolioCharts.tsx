@@ -18,7 +18,9 @@ import {
 } from "@/lib/money";
 import { cn } from "@/lib/utils";
 import { TT_DURATION_ACTION_S, TT_EASE } from "@/ui/motion-tokens";
+import { MoneyFigure } from "@/ui/money-figure";
 import { SegmentedTabs } from "@/ui/segmented-tabs";
+import { VaultEngraving } from "@/ui/vault-card";
 
 type PerformanceRange = "3m" | "6m" | "1y" | "all";
 type PerformanceSeries = "all" | "mf" | "stock" | "us";
@@ -364,27 +366,32 @@ export function PortfolioPerformanceCard({
   return (
     <section
       aria-label="Portfolio performance over time"
-      className="tt-ink-card flex flex-col justify-between gap-4 rounded-xl border border-ink-card-border p-5 xl:col-span-7"
+      className="tt-vault flex flex-col justify-between gap-4 rounded-xl border border-vault-border p-6 xl:col-span-7"
     >
+      <VaultEngraving showBand={false} />
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div className="min-w-0">
-          <div className="flex flex-wrap items-center gap-2 text-xs text-ink-card-muted">
+          <div className="flex flex-wrap items-center gap-2 text-xs text-vault-muted">
             <span>Portfolio value</span>
             {latestAsOf ? <span className="tabular-nums">· As of {formatDateOnly(latestAsOf)}</span> : null}
           </div>
           <div className="mt-1 flex flex-wrap items-baseline gap-3">
-            <p className="text-title font-medium tabular-nums text-ink-card-foreground sm:text-hero">
-              {activePoint && inspectedIndex !== null
-                ? formatInr(getSeriesPointValue(activePoint, series))
-                : formatInr(totalValueInr)}
-            </p>
+            <MoneyFigure
+              size="hero"
+              value={
+                activePoint && inspectedIndex !== null
+                  ? formatInr(getSeriesPointValue(activePoint, series))
+                  : formatInr(totalValueInr)
+              }
+              className="text-vault-foreground"
+            />
             {totalGainInr !== null && inspectedIndex === null ? (
               <span
                 className={cn(
                   "inline-flex items-center rounded-sm px-2 py-1 text-xs font-medium tabular-nums",
                   isNegativeMoney(totalGainInr)
-                    ? "bg-destructive-soft text-destructive"
-                    : "bg-ink-card-raised text-ink-accent",
+                    ? "bg-vault-raised text-vault-deficit"
+                    : "bg-vault-raised text-vault-accent",
                 )}
               >
                 {formatSignedInr(totalGainInr)}
@@ -392,7 +399,7 @@ export function PortfolioPerformanceCard({
               </span>
             ) : null}
           </div>
-          <p className="mt-1 text-xs text-ink-card-muted">
+          <p className="mt-1 text-xs text-vault-muted">
             {inspectedIndex !== null && activePoint
               ? `${formatDateOnly(activePoint.asOf)} snapshot · ${activePoint.holdingsCount} holdings${
                   pointDelta ? ` · Period change ${formatSignedInr(pointDelta)}` : ""
@@ -450,13 +457,13 @@ export function PortfolioPerformanceCard({
             className={cn(
               "tt-transition-action inline-flex items-center gap-2 rounded-md border px-2 py-1 text-xs",
               showCostLine
-                ? "border-ink-card-border bg-ink-card-raised text-ink-card-foreground"
-                : "border-ink-card-border text-ink-card-muted",
+                ? "border-vault-border bg-vault-raised text-vault-foreground"
+                : "border-vault-border text-vault-muted",
             )}
           >
             <span
               aria-hidden="true"
-              className="inline-block h-1 w-3 rounded-sm border border-dashed border-ink-card-muted"
+              className="inline-block h-1 w-3 rounded-sm border border-dashed border-vault-muted"
             />
             Cost basis
           </button>
@@ -480,8 +487,8 @@ export function PortfolioPerformanceCard({
           >
             <defs>
               <linearGradient id={areaGradientId} x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stopColor="var(--ink-accent)" stopOpacity={0.28} />
-                <stop offset="100%" stopColor="var(--ink-accent)" stopOpacity={0.0} />
+                <stop offset="0%" stopColor="var(--vault-accent)" stopOpacity={0.28} />
+                <stop offset="100%" stopColor="var(--vault-accent)" stopOpacity={0.0} />
               </linearGradient>
             </defs>
 
@@ -490,7 +497,7 @@ export function PortfolioPerformanceCard({
                 scale={chartModel.yScale}
                 width={innerWidth}
                 tickValues={chartModel.yTickValues}
-                stroke="var(--ink-card-border)"
+                stroke="var(--vault-border)"
                 strokeOpacity={0.7}
                 strokeDasharray="2 4"
               />
@@ -502,7 +509,7 @@ export function PortfolioPerformanceCard({
                 hideAxisLine
                 hideTicks
                 tickLabelProps={{
-                  fill: "var(--ink-card-muted)",
+                  fill: "var(--vault-muted)",
                   fontSize: 11,
                   textAnchor: "end",
                   dy: "0.35em",
@@ -529,7 +536,7 @@ export function PortfolioPerformanceCard({
                   return "";
                 }}
                 tickLabelProps={{
-                  fill: "var(--ink-card-muted)",
+                  fill: "var(--vault-muted)",
                   fontSize: 11,
                   textAnchor: "middle",
                   dy: "0.75em",
@@ -549,7 +556,7 @@ export function PortfolioPerformanceCard({
                   data={chartModel.mapped.filter((m) => m.costY !== null)}
                   x={(d) => d.x}
                   y={(d) => d.costY ?? 0}
-                  stroke="var(--ink-card-muted)"
+                  stroke="var(--vault-muted)"
                   strokeWidth={1.5}
                   strokeDasharray="4 4"
                 />
@@ -558,7 +565,7 @@ export function PortfolioPerformanceCard({
               <path
                 d={chartModel.valuePath}
                 fill="none"
-                stroke="var(--ink-accent)"
+                stroke="var(--vault-accent)"
                 strokeWidth={2.5}
                 strokeLinecap="round"
               />
@@ -570,7 +577,7 @@ export function PortfolioPerformanceCard({
                     x2={activeCoords.x}
                     y1={0}
                     y2={innerHeight}
-                    stroke="var(--ink-card-muted)"
+                    stroke="var(--vault-muted)"
                     strokeWidth={1}
                     strokeDasharray="3 3"
                   />
@@ -603,8 +610,8 @@ export function PortfolioPerformanceCard({
                       cx={pt.x}
                       cy={pt.y}
                       r={isActive ? 5 : 3}
-                      fill={isActive ? "var(--ink-accent)" : "var(--ink-card)"}
-                      stroke="var(--ink-accent)"
+                      fill={isActive ? "var(--vault-accent)" : "var(--vault)"}
+                      stroke="var(--vault-accent)"
                       strokeWidth={2}
                     />
                     <circle
@@ -637,7 +644,7 @@ export function PortfolioPerformanceCard({
           </svg>
         </motion.div>
       ) : (
-        <div className="rounded-lg border border-ink-card-border bg-ink-card-raised p-4 text-xs text-ink-card-muted">
+        <div className="rounded-lg border border-vault-border bg-vault-raised p-4 text-xs text-vault-muted">
           {filteredPoints.length === 1
             ? `One snapshot recorded on ${formatDateOnly(filteredPoints[0].asOf)}. Import a second CAS statement date to track portfolio growth over time.`
             : "Import a CDSL CAS PDF or holdings sheet to view portfolio valuation history over time."}
@@ -777,7 +784,7 @@ export function PortfolioAllocationCard({
   return (
     <section
       aria-label="Market and sector allocation"
-      className="tt-glass-card flex flex-col justify-between gap-4 rounded-xl border border-border p-5 xl:col-span-5"
+      className="tt-paper flex flex-col justify-between gap-4 rounded-xl border border-border p-5 xl:col-span-5"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>

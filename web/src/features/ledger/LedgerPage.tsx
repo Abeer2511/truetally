@@ -810,7 +810,7 @@ export function LedgerPage() {
       {showCreateForm ? (
         <form
           onSubmit={handleSubmit}
-          className="tt-glass-card flex flex-col gap-4 rounded-xl border border-border p-5"
+          className="tt-paper flex flex-col gap-4 rounded-xl border border-border p-5"
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
@@ -1050,7 +1050,7 @@ export function LedgerPage() {
                           prev.map((r) => (r.key === row.key ? { ...r, memo: e.target.value } : r)),
                         )
                       }
-                      className="mt-1 h-8 w-full rounded-md border border-border bg-input-bg px-2 text-xs text-foreground"
+                      className="mt-1 h-8 w-full rounded-md border border-input bg-input-bg px-2 text-xs text-foreground"
                     />
                   </div>
 
@@ -1107,7 +1107,7 @@ export function LedgerPage() {
 
       {/* Ledger summary audit strip */}
       <section aria-label="Ledger summary" className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-        <article className="tt-glass-card rounded-xl border border-border p-4">
+        <article className="tt-paper rounded-xl border border-border p-4">
           <p className="text-xs text-muted-foreground">Matching entries</p>
           <p className="mt-1 text-figure font-medium text-foreground tabular-nums">{totalCount}</p>
           <p className="mt-1 text-xs text-muted-foreground tabular-nums">
@@ -1115,7 +1115,7 @@ export function LedgerPage() {
           </p>
         </article>
 
-        <article className="tt-glass-card rounded-xl border border-border p-4">
+        <article className="tt-paper rounded-xl border border-border p-4">
           {selectedFilterAccount ? (
             <>
               <p className="text-xs text-muted-foreground">
@@ -1163,7 +1163,7 @@ export function LedgerPage() {
           )}
         </article>
 
-        <article className="tt-glass-card flex items-start justify-between gap-3 rounded-xl border border-border p-4">
+        <article className="tt-paper flex items-start justify-between gap-3 rounded-xl border border-border p-4">
           <div>
             <p className="text-xs text-muted-foreground">Double-entry invariant</p>
             <p
@@ -1185,7 +1185,7 @@ export function LedgerPage() {
       </section>
 
       {/* Filters */}
-      <section className="tt-glass-card flex flex-col gap-3 rounded-xl border border-border p-4">
+      <section className="tt-paper flex flex-col gap-3 rounded-xl border border-border p-4">
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-7">
           <div className="lg:col-span-2">
             <label htmlFor="ledger-search" className="block text-xs font-medium text-secondary-foreground">
@@ -1348,7 +1348,7 @@ export function LedgerPage() {
       </section>
 
       {/* Fixed-height sortable & paginated Ledger table */}
-      <section className="tt-glass-card flex flex-col overflow-hidden rounded-xl border border-border">
+      <section className="tt-paper flex flex-col overflow-hidden rounded-xl border border-border">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-surface-raised px-4 py-2 text-xs">
           <span className="font-medium text-secondary-foreground tabular-nums">
             {entriesQuery.isLoading

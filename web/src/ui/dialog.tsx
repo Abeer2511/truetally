@@ -117,7 +117,7 @@ export function Dialog({
             }
             transition={{ duration: reducedMotion ? 0 : TT_DURATION_DISCLOSURE_S, ease: TT_EASE }}
             className={cn(
-              "tt-glass-strong relative z-10 flex max-h-full w-full flex-col overflow-hidden rounded-xl border border-border",
+              "tt-popover relative z-10 flex max-h-full w-full flex-col overflow-hidden rounded-xl border border-border",
               size === "wide" ? "max-w-page" : "max-w-dialog",
               className,
             )}
@@ -222,7 +222,7 @@ export function Drawer({
             }
             transition={{ duration: reducedMotion ? 0 : TT_DURATION_DISCLOSURE_S, ease: TT_EASE }}
             className={cn(
-              "tt-glass-strong relative z-10 flex h-full w-full max-w-drawer flex-col",
+              "tt-popover relative z-10 flex h-full w-full max-w-drawer flex-col",
               side === "right" ? "border-l border-border" : "border-r border-border",
               className,
             )}

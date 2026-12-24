@@ -210,7 +210,7 @@ export function MonthYearPicker(props: MonthYearPickerProps) {
 
       <DisclosurePanel
         open={open}
-        className="tt-glass-strong absolute top-full right-0 z-30 mt-2 w-sidebar rounded-lg border border-border p-4 sm:right-auto sm:left-0"
+        className="tt-popover absolute top-full right-0 z-30 mt-2 w-sidebar rounded-lg border border-border p-4 sm:right-auto sm:left-0"
       >
         <div role="dialog" aria-label="Choose month and year">
           {isMulti ? (

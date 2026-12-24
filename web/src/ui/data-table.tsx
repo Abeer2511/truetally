@@ -52,7 +52,7 @@ export function DataTableHeaderCell({
   return (
     <th
       className={cn(
-        "h-table-row-dense border-b border-border pr-4 text-xs font-medium text-muted-foreground whitespace-nowrap last:pr-0",
+        "h-table-row-dense border-b border-border-strong pr-4 text-xs font-medium text-muted-foreground whitespace-nowrap last:pr-0",
         align === "right" ? "text-right" : "text-left",
         className,
       )}
@@ -70,7 +70,7 @@ export function DataTableBody({
   className?: string;
   children: ReactNode;
 }) {
-  return <tbody className={cn("divide-y divide-border", className)}>{children}</tbody>;
+  return <tbody className={cn("divide-y divide-rule", className)}>{children}</tbody>;
 }
 
 interface DataTableRowProps extends HTMLAttributes<HTMLTableRowElement> {

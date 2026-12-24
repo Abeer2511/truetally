@@ -3,9 +3,9 @@
 @import "@fontsource-variable/geist";
 
 /*
- * Tailwind v4 theme locked strictly to tokens.css (D-110, D-111, D-112).
- * Light frosted-glass surfaces over a cool slate-sage backdrop with strict 4px grid spacing.
- */
+* Tailwind v4 theme locked strictly to tokens.css (D-110, D-112, D-116).
+* "The Mint": ledger-paper surfaces, one engraved vault note per page, strict 4px grid spacing.
+*/
 @theme inline {
   --color-*: initial;
   --color-transparent: transparent;
@@ -25,6 +25,22 @@
   --color-ink-card-foreground: var(--ink-card-foreground);
   --color-ink-card-muted: var(--ink-card-muted);
   --color-ink-accent: var(--ink-accent);
+  --color-surface-sunken: var(--surface-sunken);
+  --color-border-strong: var(--border-strong);
+  --color-rule: var(--rule);
+  --color-sidebar: var(--sidebar);
+  --color-vault: var(--vault);
+  --color-vault-raised: var(--vault-raised);
+  --color-vault-border: var(--vault-border);
+  --color-vault-foreground: var(--vault-foreground);
+  --color-vault-muted: var(--vault-muted);
+  --color-vault-accent: var(--vault-accent);
+  --color-vault-foil: var(--vault-foil);
+  --color-vault-deficit: var(--vault-deficit);
+  --color-chart-need: var(--chart-need);
+  --color-chart-want: var(--chart-want);
+  --color-chart-savings: var(--chart-savings);
+  --color-chart-unclassified: var(--chart-unclassified);
   --color-primary: var(--primary);
   --color-primary-hover: var(--primary-hover);
   --color-primary-foreground: var(--primary-foreground);
@@ -46,7 +62,7 @@
   --color-accent-foreground: var(--foreground);
   --color-popover: var(--card);
   --color-popover-foreground: var(--foreground);
-  --color-input: var(--border);
+  --color-input: var(--border-strong);
   --color-ring: var(--primary);
 
   /* Spacing restricted to exact 4px-grid tokens & named layout widths */
@@ -114,6 +130,9 @@
   --text-hero--letter-spacing: -0.02em;
   --text-figure: var(--text-figure);
   --text-figure--line-height: 1.15;
+  --text-banknote: var(--text-banknote);
+  --text-banknote--line-height: 1;
+  --text-banknote--letter-spacing: var(--money-tracking);
 
   --font-weight-*: initial;
   --font-weight-normal: var(--font-weight-regular);
@@ -123,6 +142,7 @@
   /* Radii */
   --radius-*: initial;
   --radius-none: 0px;
+  --radius-xs: var(--radius-note);
   --radius-sm: var(--radius-sm);
   --radius-md: var(--radius-control);
   --radius-lg: var(--radius-widget);
@@ -152,10 +172,6 @@
   body {
     margin: 0;
     background-color: var(--background);
-    background-image:
-      radial-gradient(circle at 12% 10%, var(--background-wash-a), transparent 46%),
-      radial-gradient(circle at 88% 82%, var(--background-wash-b), transparent 48%);
-    background-attachment: fixed;
     color: var(--foreground);
     font-size: var(--text-secondary);
     font-weight: var(--font-weight-regular);
@@ -163,33 +179,140 @@
   }
 }
 
-.tt-glass-card {
-  background-color: var(--glass-card);
-  backdrop-filter: blur(14px) saturate(1.15);
-  box-shadow: var(--shadow-glass);
-}
+/*
+* Surfaces live in the components layer so Tailwind utilities (bg-*, rounded-*, border-*)
+* can still override them. The tt-glass-* and tt-ink-card names are legacy aliases.
+*/
+@layer components {
+  .tt-paper,
+  .tt-glass-card {
+    background-color: var(--card);
+    box-shadow: var(--shadow-paper);
+  }
 
-.tt-glass-panel {
-  background-color: var(--glass-sidebar);
-  backdrop-filter: blur(18px) saturate(1.2);
-}
+  .tt-popover,
+  .tt-glass-strong {
+    background-color: var(--card);
+    box-shadow: var(--shadow-lifted);
+  }
 
-.tt-glass-bar {
-  background-color: var(--glass-topbar);
-  backdrop-filter: blur(16px) saturate(1.18);
-  box-shadow: var(--shadow-glass-sm);
-}
+  .tt-sidebar-surface,
+  .tt-glass-panel {
+    background-color: var(--sidebar);
+  }
 
-.tt-glass-strong {
-  background-color: var(--glass-card-strong);
-  backdrop-filter: blur(20px) saturate(1.2);
-  box-shadow: var(--shadow-glass);
-}
+  .tt-topbar-surface,
+  .tt-glass-bar {
+    background-color: var(--background);
+  }
 
-.tt-ink-card {
-  background-color: var(--ink-card);
-  color: var(--ink-card-foreground);
-  box-shadow: var(--shadow-ink-card);
+  /* The vault: dark engraved note. Radius and border come from utilities on the element. */
+  .tt-vault,
+  .tt-ink-card {
+    position: relative;
+    isolation: isolate;
+    background-color: var(--vault);
+    color: var(--vault-foreground);
+    box-shadow: var(--shadow-vault);
+  }
+
+  /* Sits behind the vault's content (z-index -1 inside the isolated vault). */
+  .tt-vault-engraving {
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    overflow: hidden;
+    border-radius: inherit;
+    pointer-events: none;
+    color: var(--vault-accent);
+  }
+
+  .tt-vault-rosette {
+    position: absolute;
+    top: var(--rosette-offset);
+    right: var(--rosette-offset);
+    width: var(--rosette-size);
+    height: var(--rosette-size);
+    opacity: var(--engrave-rosette-opacity);
+  }
+
+  .tt-vault-band {
+    position: absolute;
+    left: 0;
+    bottom: 0;
+    width: 100%;
+    height: var(--band-height);
+    color: var(--vault-foil);
+    opacity: var(--engrave-band-opacity);
+  }
+
+  .tt-vault-serial {
+    position: absolute;
+    right: var(--space-6);
+    bottom: var(--space-3);
+    margin: 0;
+    font-size: var(--text-meta);
+    letter-spacing: 0.14em;
+    font-variant-numeric: tabular-nums;
+    color: var(--vault-foil);
+    opacity: 0.8;
+    pointer-events: none;
+  }
+
+  /* Banknote money figure: small raised ₹, quieter paise. */
+  .tt-money {
+    --tt-money-currency-scale: var(--money-currency-scale);
+    --tt-money-currency-raise: var(--money-currency-raise);
+    --tt-money-paise-scale: var(--money-paise-scale);
+    font-variant-numeric: tabular-nums;
+    letter-spacing: var(--money-tracking);
+    white-space: nowrap;
+  }
+
+  .tt-money[data-size="figure"] {
+    --tt-money-currency-scale: 0.64em;
+    --tt-money-currency-raise: 0.4em;
+    --tt-money-paise-scale: 0.6em;
+  }
+
+  .tt-money-sign {
+    margin-right: 0.04em;
+  }
+
+  .tt-money-currency {
+    font-size: var(--tt-money-currency-scale);
+    font-weight: var(--font-weight-regular);
+    vertical-align: var(--tt-money-currency-raise);
+    margin-right: 0.08em;
+  }
+
+  .tt-money-paise {
+    font-size: var(--tt-money-paise-scale);
+    opacity: var(--money-minor-opacity);
+  }
+
+  /* Static loading placeholder (no shimmer, D-113). */
+  .tt-skeleton-bar {
+    display: block;
+    height: var(--space-2);
+    border-radius: var(--radius-sm);
+    background-color: var(--surface-sunken);
+  }
+
+  /* Rubber ink stamp for finished states such as a closed month. */
+  .tt-stamp {
+    display: inline-flex;
+    align-items: center;
+    padding: var(--space-1) var(--space-2);
+    border: 2px solid currentColor;
+    border-radius: var(--radius-note);
+    color: var(--primary);
+    font-size: var(--text-meta);
+    font-weight: var(--font-weight-semibold);
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    transform: rotate(-3deg);
+  }
 }
 
 @keyframes tt-reveal {

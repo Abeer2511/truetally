@@ -287,7 +287,7 @@ export function KbChatDrawer({
                 : { x: "100%", opacity: 0.85 }
             }
             transition={{ duration: reducedMotion ? 0 : TT_DURATION_DISCLOSURE_S, ease: TT_EASE }}
-            className="tt-glass-strong relative z-10 flex h-full w-full max-w-drawer flex-col border-l border-border"
+            className="tt-popover relative z-10 flex h-full w-full max-w-drawer flex-col border-l border-border"
           >
         <header className="flex min-h-topbar items-center justify-between gap-2 border-b border-border px-4 py-2">
           <div className="flex items-center gap-2 min-w-0">

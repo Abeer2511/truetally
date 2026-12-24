@@ -168,7 +168,7 @@ export function ExtractionReviewPanel({
   return (
     <section
       id="extraction-review-section"
-      className="tt-glass-card min-w-0 max-w-full overflow-hidden rounded-xl border border-warning p-5"
+      className="tt-paper min-w-0 max-w-full overflow-hidden rounded-xl border border-warning p-5"
     >
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="min-w-0">

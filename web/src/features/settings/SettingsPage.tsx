@@ -197,7 +197,7 @@ export function SettingsPage() {
         <form onSubmit={handleSubmit} noValidate className="space-y-6">
           <section
             aria-labelledby="ai-importers-heading"
-            className="tt-glass-card rounded-xl border border-border p-5 space-y-4"
+            className="tt-paper rounded-xl border border-border p-5 space-y-4"
           >
             <div>
               <h2 id="ai-importers-heading" className="text-base font-medium text-foreground">
@@ -300,7 +300,7 @@ export function SettingsPage() {
 
           <section
             aria-labelledby="ledger-security-heading"
-            className="tt-glass-card rounded-xl border border-border p-5 space-y-4"
+            className="tt-paper rounded-xl border border-border p-5 space-y-4"
           >
             <div>
               <h2 id="ledger-security-heading" className="text-base font-medium text-foreground">

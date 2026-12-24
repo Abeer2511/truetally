@@ -214,7 +214,7 @@ export function LineFilterBar({
     <section
       aria-label={ariaLabel}
       className={cn(
-        "tt-glass-card flex flex-col gap-3 rounded-xl border border-border p-4",
+        "tt-paper flex flex-col gap-3 rounded-xl border border-border p-4",
         isSidebar && "w-full shrink-0 xl:sticky xl:top-20 xl:w-filter-rail",
       )}
     >
@@ -256,7 +256,7 @@ export function LineFilterBar({
             <div
               role="dialog"
               aria-label="Select accounts"
-              className="tt-glass-strong absolute top-full left-0 z-30 mt-1 w-64 max-w-full rounded-lg border border-border p-3"
+              className="tt-popover absolute top-full left-0 z-30 mt-1 w-64 max-w-full rounded-lg border border-border p-3"
             >
               <div className="mb-2 flex items-center justify-between border-b border-border pb-2 text-xs">
                 <span className="font-medium text-secondary-foreground">Accounts</span>

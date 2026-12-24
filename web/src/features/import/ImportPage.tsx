@@ -606,7 +606,7 @@ export function ImportPage() {
       {llmUsageQuery.data && llmUsageSummary ? (
         <section
           aria-label="OpenAI key and monthly usage"
-          className="tt-glass-card flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border px-4 py-3 text-xs"
+          className="tt-paper flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border px-4 py-3 text-xs"
         >
           <div className="flex flex-wrap items-center gap-2">
             <StatusBadge tone={llmUsageSummary.tone} label={llmUsageSummary.badgeLabel} />
@@ -1551,7 +1551,7 @@ export function ImportPage() {
         }}
       />
 
-      <section className="tt-glass-card rounded-xl border border-border p-5">
+      <section className="tt-paper rounded-xl border border-border p-5">
         <h2 className="text-base font-medium text-foreground">Uploaded documents</h2>
         {documentsQuery.isLoading ? (
           <p className="mt-3 text-sm text-muted-foreground">Loading documents...</p>

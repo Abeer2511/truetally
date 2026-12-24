@@ -39,7 +39,7 @@ export function WidgetCard({
       aria-label={ariaLabel}
       aria-labelledby={ariaLabelledBy}
       className={cn(
-        "tt-transition-action tt-glass-card rounded-lg border border-border",
+        "tt-transition-action tt-paper rounded-lg border border-border",
         dimmed && "tt-focus-dim",
         className,
       )}

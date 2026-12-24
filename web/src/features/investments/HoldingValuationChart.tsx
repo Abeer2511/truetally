@@ -253,7 +253,7 @@ export function HoldingValuationChart({
             scale={chartModel.yScale}
             width={innerWidth}
             tickValues={chartModel.yTickValues}
-            stroke="var(--border)"
+            stroke="var(--chart-grid)"
             strokeOpacity={0.5}
             strokeDasharray="2 4"
           />

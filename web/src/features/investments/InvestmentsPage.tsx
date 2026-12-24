@@ -806,7 +806,7 @@ export function InvestmentsPage() {
 
         <section
           aria-label="Active SIP commitment"
-          className="tt-glass-card flex flex-col justify-between gap-4 rounded-xl border border-border p-5 lg:col-span-4"
+          className="tt-paper flex flex-col justify-between gap-4 rounded-xl border border-border p-5 lg:col-span-4"
         >
           <div>
             <p className="text-xs text-muted-foreground">Active SIPs</p>
@@ -854,7 +854,7 @@ export function InvestmentsPage() {
                   "tt-transition-action tt-card-lift relative inline-flex items-center gap-2 rounded-lg border px-3 py-2 text-xs whitespace-nowrap outline-none focus-visible:ring-2 focus-visible:ring-primary/30",
                   isSelected
                     ? "border-primary text-foreground font-medium"
-                    : "tt-glass-card border-border text-secondary-foreground hover:bg-surface-raised hover:text-foreground",
+                    : "tt-paper border-border text-secondary-foreground hover:bg-surface-raised hover:text-foreground",
                 )}
               >
                 {isSelected ? (
@@ -907,7 +907,7 @@ export function InvestmentsPage() {
         <div className="grid grid-cols-1 gap-6 xl:grid-cols-12 xl:items-start">
           {/* Holdings list */}
           <aside
-            className="tt-glass-card flex flex-col overflow-hidden rounded-xl border border-border xl:col-span-5"
+            className="tt-paper flex flex-col overflow-hidden rounded-xl border border-border xl:col-span-5"
             aria-label="Holdings list"
           >
             <div ref={listHeaderRef} className="flex flex-col gap-3 border-b border-border p-4">
@@ -1098,7 +1098,7 @@ export function InvestmentsPage() {
           {/* Holding detail */}
           <section
             ref={detailSectionRef}
-            className="tt-glass-card flex flex-col gap-5 rounded-xl border border-border p-5 xl:col-span-7"
+            className="tt-paper flex flex-col gap-5 rounded-xl border border-border p-5 xl:col-span-7"
           >
             {detailQuery.isLoading || !detailQuery.data ? (
               <LoadingState label="Loading holding details..." />

@@ -121,9 +121,17 @@ export function LoadingState({ label, className }: LoadingStateProps) {
       data-slot="loading-state"
       role="status"
       aria-live="polite"
-      className={cn("rounded-lg border border-border bg-card p-5 text-sm text-muted-foreground", className)}
+      className={cn(
+        "tt-paper flex flex-col gap-3 rounded-lg border border-border p-5 text-sm text-muted-foreground",
+        className,
+      )}
     >
-      {label}
+      <span>{label}</span>
+      <span className="flex flex-col gap-2" aria-hidden="true">
+        <span className="tt-skeleton-bar w-full" />
+        <span className="tt-skeleton-bar w-2/3" />
+        <span className="tt-skeleton-bar w-1/3" />
+      </span>
     </div>
   );
 }

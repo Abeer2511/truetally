@@ -430,7 +430,7 @@ export function TransfersPanel({ embedded = false }: { embedded?: boolean }) {
       ) : null}
 
       {/* Open Loans / Counterparty Balances (dev-branch carry-over) */}
-      <section className="tt-glass-card rounded-xl border border-border p-5">
+      <section className="tt-paper rounded-xl border border-border p-5">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
             <h2 className="text-base font-medium text-foreground">
@@ -550,7 +550,7 @@ export function TransfersPanel({ embedded = false }: { embedded?: boolean }) {
       </section>
 
       {/* Transfer queue controls + Pair by hand */}
-      <section className="tt-glass-card rounded-xl border border-border p-5">
+      <section className="tt-paper rounded-xl border border-border p-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div
             role="tablist"
@@ -632,7 +632,7 @@ export function TransfersPanel({ embedded = false }: { embedded?: boolean }) {
                 placeholder="Search debit narration or VPA..."
                 value={outflowSearch}
                 onChange={(e) => setOutflowSearch(e.target.value)}
-                className="mt-1 w-full rounded-md border border-border bg-input-bg px-3 py-1 text-xs text-foreground"
+                className="mt-1 w-full rounded-md border border-input bg-input-bg px-3 py-1 text-xs text-foreground"
               />
               <select
                 id="pair-from"
@@ -663,7 +663,7 @@ export function TransfersPanel({ embedded = false }: { embedded?: boolean }) {
                 placeholder="Search credit narration or VPA..."
                 value={inflowSearch}
                 onChange={(e) => setInflowSearch(e.target.value)}
-                className="mt-1 w-full rounded-md border border-border bg-input-bg px-3 py-1 text-xs text-foreground"
+                className="mt-1 w-full rounded-md border border-input bg-input-bg px-3 py-1 text-xs text-foreground"
               />
               <select
                 id="pair-to"

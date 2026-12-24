@@ -5,6 +5,7 @@ import { formatTimestamp } from "@/lib/dates";
 import { Button } from "@/ui/button";
 import { IconCrossfade } from "@/ui/icon-crossfade";
 import { MascotIllustration } from "@/ui/mascot";
+import { VaultEngraving } from "@/ui/vault-card";
 import { useUnlockMutation } from "./useSession";
 
 interface UnlockScreenProps {
@@ -68,20 +69,21 @@ export function UnlockScreen({ session, onUnlocked }: UnlockScreenProps) {
   }
 
   return (
-    <main className="tt-drafting-grid flex min-h-screen items-center justify-center p-4 sm:p-6">
+    <main className="flex min-h-screen items-center justify-center bg-background p-4 sm:p-6">
       <div className="tt-reveal w-full max-w-unlock-split">
         <section
           aria-labelledby="unlock-heading"
-          className="tt-glass-strong grid grid-cols-1 overflow-hidden rounded-xl border border-border md:grid-cols-12"
+          className="tt-popover grid grid-cols-1 overflow-hidden rounded-xl border border-border md:grid-cols-12"
         >
-          {/* Mascot showcase pane: compact strip on narrow mobile, calm focal half on desktop */}
-          <div className="flex flex-row items-center justify-between gap-4 border-b border-border bg-surface-raised p-4 md:col-span-5 md:flex-col md:justify-between md:border-r md:border-b-0 md:p-8 md:text-center">
-            <div className="inline-flex items-center gap-2 rounded-sm border border-border bg-card px-3 py-1 text-xs font-medium text-secondary-foreground">
-              <ShieldCheck className="size-icon-sm text-primary" strokeWidth={1.5} aria-hidden="true" />
+          {/* Vault pane: engraved banknote panel, compact strip on narrow screens */}
+          <div className="tt-vault flex flex-row items-center justify-between gap-4 p-4 md:col-span-5 md:flex-col md:justify-between md:p-8 md:text-center">
+            <VaultEngraving />
+            <div className="inline-flex items-center gap-2 rounded-sm border border-vault-border px-3 py-1 text-xs font-medium text-vault-muted">
+              <ShieldCheck className="size-icon-sm text-vault-accent" strokeWidth={1.5} aria-hidden="true" />
               <span>Local-only ledger</span>
             </div>
 
-            <div className="flex shrink-0 items-center justify-center rounded-xl border border-border bg-card p-3 md:p-5">
+            <div className="flex shrink-0 items-center justify-center rounded-xl bg-card p-3 md:p-5">
               <MascotIllustration
                 size="lg"
                 alt="TrueTally owl mascot beside a closed teal ledger notebook"
@@ -90,8 +92,8 @@ export function UnlockScreen({ session, onUnlocked }: UnlockScreenProps) {
             </div>
 
             <div className="hidden space-y-1 md:block">
-              <p className="text-xs font-medium text-foreground">Balanced statements. Clear net worth.</p>
-              <p className="text-xs text-muted-foreground">Private data stays locked on disk</p>
+              <p className="text-xs font-medium text-vault-foreground">Balanced statements. Clear net worth.</p>
+              <p className="text-xs text-vault-muted">Private data stays locked on disk</p>
             </div>
           </div>
 
@@ -160,7 +162,7 @@ export function UnlockScreen({ session, onUnlocked }: UnlockScreenProps) {
                     }}
                     disabled={unlockMutation.isPending}
                     aria-invalid={displayError !== null}
-                    className="tt-transition-action h-10 w-full rounded-md border border-border bg-input-bg pr-10 pl-3 text-sm text-foreground placeholder:text-muted-foreground outline-none focus-visible:border-primary focus-visible:bg-card focus-visible:ring-2 focus-visible:ring-primary/30 disabled:opacity-50"
+                    className="tt-transition-action h-10 w-full rounded-md border border-input bg-input-bg pr-10 pl-3 text-sm text-foreground placeholder:text-muted-foreground outline-none focus-visible:border-primary focus-visible:bg-card focus-visible:ring-2 focus-visible:ring-primary/30 disabled:opacity-50"
                   />
                   <button
                     type="button"

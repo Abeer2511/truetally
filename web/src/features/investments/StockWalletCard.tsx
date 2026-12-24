@@ -316,7 +316,7 @@ export function StockWalletCard({
   return (
     <section
       aria-label="Broker wallet and stock cost allocation"
-      className="tt-glass-card flex flex-col justify-between gap-4 rounded-xl border border-border p-5 lg:col-span-8"
+      className="tt-paper flex flex-col justify-between gap-4 rounded-xl border border-border p-5 lg:col-span-8"
     >
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">

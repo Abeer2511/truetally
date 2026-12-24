@@ -39,7 +39,7 @@ const SERIES_META = [
   { key: "need", label: "Need", colorToken: "var(--chart-need)" },
   { key: "want", label: "Want", colorToken: "var(--chart-want)" },
   { key: "savings", label: "Savings", colorToken: "var(--chart-savings)" },
-  { key: "unclassified", label: "Unclassified", colorToken: "var(--chart-unclassified)" },
+  { key: "unclassified", label: "Unlabelled", colorToken: "var(--chart-unclassified)" },
 ] as const;
 
 function pointTotalString(point: SpendingTrendPoint): string {
@@ -204,7 +204,7 @@ export function SpendingPage() {
         <div>
           <h1 className="text-title font-medium text-foreground">Spending</h1>
           <p className="mt-1 text-sm text-secondary-foreground">
-            {periodLabel} · Need, want, savings, and unclassified breakdown.
+            {periodLabel} · Need, want, savings, and unlabelled breakdown.
           </p>
         </div>
 
@@ -260,7 +260,7 @@ export function SpendingPage() {
       ) : spending ? (
         <>
           <section className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-5">
-            <article className="tt-glass-card rounded-xl border border-border p-4">
+            <article className="tt-paper rounded-xl border border-border p-4">
               <p className="text-xs text-muted-foreground">Total spend</p>
               <p className="mt-1 text-figure font-medium text-foreground tabular-nums">
                 {formatInr(spending.total)}
@@ -274,7 +274,7 @@ export function SpendingPage() {
               </p>
             </article>
 
-            <article className="tt-glass-card rounded-xl border border-border p-4">
+            <article className="tt-paper rounded-xl border border-border p-4">
               <p className="text-xs text-muted-foreground">Income base</p>
               <p className="mt-1 text-figure font-medium text-positive tabular-nums">
                 {formatInr(spending.incomeBase)}
@@ -284,7 +284,7 @@ export function SpendingPage() {
               </p>
             </article>
 
-            <article className="tt-glass-card rounded-xl border border-border p-4">
+            <article className="tt-paper rounded-xl border border-border p-4">
               <p className="text-xs text-muted-foreground">Need · Want</p>
               <p className="mt-1 text-base font-medium text-foreground tabular-nums">
                 {formatInr(spending.byBucket.need)} · {formatInr(spending.byBucket.want)}
@@ -294,7 +294,7 @@ export function SpendingPage() {
               </p>
             </article>
 
-            <article className="tt-glass-card rounded-xl border border-border p-4">
+            <article className="tt-paper rounded-xl border border-border p-4">
               <p className="text-xs text-muted-foreground">Savings &amp; investments</p>
               <p className="mt-1 text-figure font-medium text-foreground tabular-nums">
                 {formatInr(spending.byBucket.savings)}
@@ -326,7 +326,7 @@ export function SpendingPage() {
             </article>
           </section>
 
-          <section className="tt-glass-card rounded-xl border border-border p-5">
+          <section className="tt-paper rounded-xl border border-border p-5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="text-base font-medium text-foreground">
                 Bucket distribution ({periodLabel})
@@ -424,7 +424,7 @@ export function SpendingPage() {
             </div>
           </section>
 
-          <section className="tt-glass-card rounded-xl border border-border p-5">
+          <section className="tt-paper rounded-xl border border-border p-5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h2 className="text-base font-medium text-foreground">
@@ -454,7 +454,7 @@ export function SpendingPage() {
                       scale={yScale}
                       width={innerWidth}
                       tickValues={[0, 25, 50, 75, 100]}
-                      stroke="var(--border)"
+                      stroke="var(--chart-grid)"
                     />
 
                     {trend.map((point) => {
@@ -548,7 +548,7 @@ export function SpendingPage() {
                         <th className="pr-4 text-right font-medium">Need</th>
                         <th className="pr-4 text-right font-medium">Want</th>
                         <th className="pr-4 text-right font-medium">Savings</th>
-                        <th className="text-right font-medium">Unclassified</th>
+                        <th className="text-right font-medium">Unlabelled</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-border">

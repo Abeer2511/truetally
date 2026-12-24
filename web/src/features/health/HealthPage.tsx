@@ -511,7 +511,7 @@ export function HealthPage() {
               return (
                 <li
                   key={component.name}
-                  className="tt-glass-card flex h-full flex-col justify-between gap-2 rounded-xl border border-border p-4"
+                  className="tt-paper flex h-full flex-col justify-between gap-2 rounded-xl border border-border p-4"
                 >
                   <div className="flex flex-col gap-2">
                     <div className="flex items-start justify-between gap-2">
@@ -812,7 +812,7 @@ export function HealthPage() {
       </section>
 
       {/* Reset imports */}
-      <section aria-labelledby="reset-imports-heading" className="tt-glass-card rounded-xl border border-destructive/45 p-5">
+      <section aria-labelledby="reset-imports-heading" className="tt-paper rounded-xl border border-destructive/45 p-5">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="max-w-page">
             <h2 id="reset-imports-heading" className="text-base font-medium text-foreground">
@@ -919,7 +919,7 @@ export function HealthPage() {
                 disabled={resetImportsMutation.isPending}
                 placeholder="Enter your unlock passphrase"
                 aria-invalid={resetError !== null}
-                className="tt-transition-action h-10 w-full rounded-md border border-border bg-card px-3 text-sm text-foreground outline-none focus-visible:border-primary focus-visible:ring-2 focus-visible:ring-primary/30 disabled:opacity-50"
+                className="tt-transition-action h-10 w-full rounded-md border border-input bg-card px-3 text-sm text-foreground outline-none focus-visible:border-primary focus-visible:ring-2 focus-visible:ring-primary/30 disabled:opacity-50"
               />
             </div>
 

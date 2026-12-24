@@ -1,63 +1,103 @@
 /*
- * TrueTally design tokens.
- * Source of truth: docs/design-system.md (D-110, D-111, D-112).
- * Light frosted-glass palette over a cool slate-sage canvas with high-contrast text.
- */
+* TrueTally design tokens: "The Mint" (D-116).
+* Source of truth: docs/design-system.md (D-110, D-112, D-116).
+* Ledger-paper surfaces, one dark engraved "vault" note per page, banknote money figures.
+* Legacy names (glass-*, ink-*) stay as aliases so older classes keep working.
+*/
 :root {
   color-scheme: light;
 
-  /* Atmospheric light canvas & frosted glass surfaces */
-  --background: #E2EAE7;
-  --background-wash-a: rgb(15 110 93 / 0.10);
-  --background-wash-b: rgb(37 99 235 / 0.07);
+  /* Paper surfaces */
+  --background: #E9EEEA;
   --card: #FFFFFF;
-  --glass-card: rgb(255 255 255 / 0.80);
-  --glass-card-strong: rgb(255 255 255 / 0.90);
-  --glass-sidebar: rgb(255 255 255 / 0.74);
-  --glass-topbar: rgb(255 255 255 / 0.78);
-  --glass-highlight: rgb(255 255 255 / 0.90);
-  --surface-raised: #ECF1EF;
-  --input-bg: #F3F7F5;
-  --foreground: #111B17;
-  --secondary-foreground: #374640;
-  --muted-foreground: #52635D;
-  --border: #B8C6C0;
-  --ink-card: #111B17;
-  --ink-card-raised: #1B2A24;
-  --ink-card-border: #2B3E36;
-  --ink-card-foreground: #F4F7F5;
-  --ink-card-muted: #9DB0A8;
-  --ink-accent: #2DD4BF;
-  --shadow-glass: 0 8px 24px rgb(17 27 23 / 0.06), inset 0 1px 0 var(--glass-highlight);
-  --shadow-glass-sm: 0 2px 8px rgb(17 27 23 / 0.04), inset 0 1px 0 var(--glass-highlight);
-  --shadow-ink-card: 0 10px 28px rgb(17 27 23 / 0.14), inset 0 1px 0 rgb(255 255 255 / 0.08);
+  --surface-raised: #F2F5F2;
+  --surface-sunken: #E1E8E3;
+  --input-bg: #F7F9F7;
+  --sidebar: #F6F8F6;
 
-  /* Primary accent */
-  --primary: #0F6E5D;
-  --primary-hover: #0B5649;
+  /* Ink on paper */
+  --foreground: #0E1A16;
+  --secondary-foreground: #3A4A43;
+  --muted-foreground: #5A6B64;
+
+  /* Rules and borders */
+  --border: #C9D4CE;
+  --border-strong: #7E918A;
+  --rule: #DFE6E1;
+
+  /* Vault: the dark engraved note (one per page) */
+  --vault: #0B1F19;
+  --vault-raised: #143128;
+  --vault-border: #23463A;
+  --vault-foreground: #EEF5F1;
+  --vault-muted: #9FB8AD;
+  --vault-accent: #5EE6A8;
+  --vault-foil: #E2C275;
+  --vault-deficit: #FFA38F;
+  --vault-chart-need: #5EE6A8;
+  --vault-chart-want: #2E8B68;
+  --vault-chart-savings: #E2C275;
+  --vault-chart-unclassified: #8FA89D;
+  --vault-chart-empty: var(--vault-raised);
+  --vault-chart-empty-ring: #3D5249;
+
+  /* Vault engraving (guilloche rosette and foil band) */
+  --engrave-rosette-opacity: 0.22;
+  --engrave-band-opacity: 0.14;
+  --rosette-size: 360px;
+  --rosette-offset: -96px;
+  --band-height: 56px;
+
+  /* Shadows */
+  --shadow-paper: 0 1px 2px rgb(14 26 22 / 0.05);
+  --shadow-lifted: 0 1px 2px rgb(14 26 22 / 0.05), 0 8px 24px rgb(14 26 22 / 0.08);
+  --shadow-vault: 0 1px 2px rgb(11 31 25 / 0.2), 0 12px 32px rgb(11 31 25 / 0.18), inset 0 1px 0 rgb(255 255 255 / 0.06);
+
+  /* Legacy aliases: do not use these names in new code */
+  --background-wash-a: transparent;
+  --background-wash-b: transparent;
+  --glass-card: var(--card);
+  --glass-card-strong: var(--card);
+  --glass-sidebar: var(--sidebar);
+  --glass-topbar: var(--background);
+  --glass-highlight: transparent;
+  --ink-card: var(--vault);
+  --ink-card-raised: var(--vault-raised);
+  --ink-card-border: var(--vault-border);
+  --ink-card-foreground: var(--vault-foreground);
+  --ink-card-muted: var(--vault-muted);
+  --ink-accent: var(--vault-accent);
+  --shadow-glass: var(--shadow-lifted);
+  --shadow-glass-sm: var(--shadow-paper);
+  --shadow-ink-card: var(--shadow-vault);
+
+  /* Primary accent: note green */
+  --primary: #0B6B4F;
+  --primary-hover: #08553F;
   --primary-foreground: #FFFFFF;
-  --primary-soft: #DCEEE9;
+  --primary-soft: #DCEFE5;
 
-  /* Distinct categorical chart series (no Need/Savings green collision) */
-  --chart-need: #0F6E5D;
-  --chart-want: #2563EB;
-  --chart-savings: #16A34A;
-  --chart-unclassified: #B45309;
-  --chart-empty: #D2DDD8;
-  --chart-empty-ring: #96A8A0;
+  /* Chart series on paper */
+  --chart-need: #0B6B4F;
+  --chart-want: #5E9E82;
+  --chart-savings: #B08A2E;
+  --chart-unclassified: #A3B0AA;
+  --chart-empty: #DCE4DF;
+  --chart-empty-ring: #9AABA4;
+  --chart-grid: #E3E9E5;
 
   /* Semantic states */
-  --positive: #16794B;
-  --positive-soft: #E3F4EA;
-  --warning: #9A5B06;
-  --warning-soft: #FDF2DC;
-  --destructive: #B42323;
-  --destructive-soft: #FCE8E8;
-  --info: #1E5CA8;
-  --info-soft: #E6F0FC;
+  --positive: #137A4B;
+  --positive-soft: #E2F3E9;
+  --warning: #8F5A00;
+  --warning-soft: #FBF0D9;
+  --destructive: #B3261E;
+  --destructive-soft: #FBE9E7;
+  --info: #1F5FA8;
+  --info-soft: #E5EEF9;
 
   /* Overlay backdrop for modal/drawer */
-  --backdrop: rgb(17 27 23 / 0.34);
+  --backdrop: rgb(11 31 25 / 0.40);
 
   /* Spacing scale (4px base grid) */
   --space-1: 4px;
@@ -72,10 +112,10 @@
   --space-16: 64px;
 
   /* Layout & component dimensions (docs/design-system.md) */
-  --sidebar-width: 256px;
+  --sidebar-width: 240px;
   --filter-rail-width: 264px;
   --topbar-height: 56px;
-  --content-max-width: 1440px;
+  --content-max-width: 1360px;
   --unlock-panel-width: 400px;
   --unlock-split-width: 780px;
   --nav-row-height: 36px;
@@ -92,18 +132,27 @@
   --text-meta: 12px;
   --text-secondary: 14px;
   --text-body: 16px;
-  --text-title: 28px;
-  --text-hero: 36px;
+  --text-title: 24px;
+  --text-hero: 40px;
   --text-figure: 28px;
+  --text-banknote: 56px;
   --font-weight-regular: 400;
   --font-weight-medium: 500;
   --font-weight-semibold: 600;
 
+  /* Banknote money figures */
+  --money-tracking: -0.03em;
+  --money-currency-scale: 0.5em;
+  --money-currency-raise: 0.7em;
+  --money-paise-scale: 0.42em;
+  --money-minor-opacity: 0.62;
+
   /* Radii */
+  --radius-note: 3px;
   --radius-sm: 6px;
   --radius-control: 8px;
-  --radius-widget: 14px;
-  --radius-panel: 18px;
+  --radius-widget: 12px;
+  --radius-panel: 16px;
 
   /* Motion */
   --ease-standard: cubic-bezier(0.22, 1, 0.36, 1);
@@ -122,7 +171,7 @@
   --mascot-size-lg: 176px;
   --scroll-panel-sm: 224px;
   --scroll-panel-md: 288px;
-  --chart-height-primary: 280px;
+  --chart-height-primary: 300px;
   --bar-track-height: 8px;
   --dot-grid-size: 16px;
 }

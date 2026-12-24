@@ -35,7 +35,7 @@ export function SegmentedTabs<T extends string>({
 
   const containerClasses =
     variant === "ink"
-      ? "border-ink-card-border bg-ink-card-raised"
+      ? "border-vault-border bg-vault-raised"
       : "border-border bg-surface-raised";
 
   return (
@@ -57,7 +57,7 @@ export function SegmentedTabs<T extends string>({
               : "text-foreground";
           const inactiveColor =
             variant === "ink"
-              ? "text-ink-card-muted hover:text-ink-card-foreground"
+              ? "text-vault-muted hover:text-vault-foreground"
               : "text-secondary-foreground hover:text-foreground";
 
           return (

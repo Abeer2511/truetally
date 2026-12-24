@@ -14,7 +14,6 @@ import {
   Menu,
   MessageSquareText,
   Settings,
-  ShieldCheck,
   TrendingUp,
   Upload,
   Users,
@@ -27,6 +26,7 @@ import { formatTimestamp } from "@/lib/dates";
 import { cn } from "@/lib/utils";
 import { Button } from "@/ui/button";
 import { Drawer } from "@/ui/dialog";
+import { Guilloche } from "@/ui/guilloche";
 import { TT_DURATION_ACTION_S, TT_DURATION_REVEAL_S, TT_EASE } from "@/ui/motion-tokens";
 import { useSelectedMonth } from "./MonthContext";
 import { MonthYearPicker } from "./MonthYearPicker";
@@ -108,7 +108,7 @@ export function AppShell() {
                       cn(
                         "tt-transition-action relative flex h-nav-row items-center gap-2 rounded-md px-3 text-sm outline-none focus-visible:ring-2 focus-visible:ring-primary/30",
                         isActive
-                          ? "font-medium text-primary"
+                          ? "font-medium text-vault-foreground"
                           : "text-secondary-foreground hover:bg-surface-raised hover:text-foreground",
                       )
                     }
@@ -124,7 +124,7 @@ export function AppShell() {
                                 ? { duration: 0 }
                                 : { duration: TT_DURATION_ACTION_S, ease: TT_EASE }
                             }
-                            className="absolute inset-0 rounded-md bg-primary-soft"
+                            className="absolute inset-0 rounded-md bg-vault"
                           />
                         ) : null}
                         <span className="relative z-10 flex size-icon-box shrink-0 items-center justify-center">
@@ -135,6 +135,12 @@ export function AppShell() {
                           <span className="relative z-10 rounded-sm bg-warning-soft px-2 py-0 text-xs font-medium text-warning">
                             Attention
                           </span>
+                        ) : null}
+                        {isActive ? (
+                          <span
+                            aria-hidden="true"
+                            className="relative z-10 size-2 shrink-0 rounded-full bg-vault-accent"
+                          />
                         ) : null}
                       </>
                     )}
@@ -151,15 +157,15 @@ export function AppShell() {
   return (
     <ShellProvider>
       <div className="flex min-h-screen text-foreground">
-        {/* Desktop frosted sidebar */}
-        <aside className="tt-glass-panel hidden w-sidebar shrink-0 flex-col border-r border-border lg:flex">
+        {/* Desktop sidebar */}
+        <aside className="tt-sidebar-surface sticky top-0 hidden h-screen w-sidebar shrink-0 flex-col border-r border-border lg:flex">
         <div className="flex h-topbar items-center border-b border-border px-4">
           <Link
             to="/"
             className="flex items-center gap-2 text-base font-semibold text-foreground outline-none focus-visible:ring-2 focus-visible:ring-primary/30"
           >
-            <span className="flex size-icon-box items-center justify-center rounded-sm bg-primary-soft text-primary">
-              <ShieldCheck className="size-icon-sm" strokeWidth={1.5} aria-hidden="true" />
+            <span className="flex size-8 items-center justify-center rounded-md bg-vault text-vault-accent">
+              <Guilloche variant="mark" className="size-6" />
             </span>
             <span>TrueTally</span>
           </Link>
@@ -183,8 +189,8 @@ export function AppShell() {
       </Drawer>
 
       <div className="flex min-w-0 flex-1 flex-col">
-        {/* Sticky frosted top bar */}
-        <header className="tt-glass-bar sticky top-0 z-30 flex min-h-topbar flex-wrap items-center justify-between gap-3 border-b border-border px-4 py-2 lg:px-6">
+        {/* Sticky top bar */}
+        <header className="tt-topbar-surface sticky top-0 z-30 flex min-h-topbar flex-wrap items-center justify-between gap-3 border-b border-border px-4 py-2 lg:px-6">
           <div className="flex flex-wrap items-center gap-3">
             <Button
               ref={menuButtonRef}

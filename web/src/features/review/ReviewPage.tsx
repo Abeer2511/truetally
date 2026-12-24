@@ -806,7 +806,7 @@ export function ReviewPage({ initialTab = "unknown" }: { initialTab?: ReviewTab 
                   value={newCpName}
                   onChange={(e) => setNewCpName(e.target.value)}
                   placeholder="e.g. Netflix"
-                  className="mt-1 h-nav-row w-full rounded-md border border-border bg-card px-3 text-sm text-foreground"
+                  className="mt-1 h-nav-row w-full rounded-md border border-input bg-card px-3 text-sm text-foreground"
                 />
               </div>
               <div>
@@ -949,7 +949,7 @@ export function ReviewPage({ initialTab = "unknown" }: { initialTab?: ReviewTab 
                 type="text"
                 value={rulePattern}
                 onChange={(e) => setRulePattern(e.target.value)}
-                className="mt-1 h-nav-row w-full rounded-md border border-border bg-card px-3 text-sm text-foreground"
+                className="mt-1 h-nav-row w-full rounded-md border border-input bg-card px-3 text-sm text-foreground"
               />
             </div>
             <div>
@@ -1461,7 +1461,7 @@ export function ReviewPage({ initialTab = "unknown" }: { initialTab?: ReviewTab 
             editingGroupKey !== STANDALONE_RULE_KEY &&
             editingGroupSnapshot !== null &&
             !unknownGroups.some((g) => g.groupKey === editingGroupKey) ? (
-              <article className="tt-glass-card rounded-xl border border-border p-5">
+              <article className="tt-paper rounded-xl border border-border p-5">
                 <div className="flex flex-wrap items-start justify-between gap-4">
                   <div>
                     <div className="flex flex-wrap items-center gap-2">
@@ -1481,11 +1481,11 @@ export function ReviewPage({ initialTab = "unknown" }: { initialTab?: ReviewTab 
             ) : null}
 
             {unknownQuery.isLoading ? (
-              <div className="tt-glass-card rounded-xl border border-border p-6 text-sm text-muted-foreground">
+              <div className="tt-paper rounded-xl border border-border p-6 text-sm text-muted-foreground">
                 Grouping unlabelled payees...
               </div>
             ) : unknownGroups.length === 0 ? (
-              <div className="tt-glass-card flex flex-col gap-4 rounded-xl border border-border p-6 text-sm text-secondary-foreground">
+              <div className="tt-paper flex flex-col gap-4 rounded-xl border border-border p-6 text-sm text-secondary-foreground">
                 <div className="flex flex-wrap items-center justify-between gap-4">
                   <div className="flex items-center gap-4">
                     <MascotIllustration size="sm" />
@@ -1505,7 +1505,7 @@ export function ReviewPage({ initialTab = "unknown" }: { initialTab?: ReviewTab 
             ) : (
               <section
                 aria-label="Unknown payee groups"
-                className="tt-glass-card overflow-hidden rounded-xl border border-border"
+                className="tt-paper overflow-hidden rounded-xl border border-border"
               >
                 <div className="hidden grid-cols-12 gap-3 border-b border-border bg-surface-raised px-4 py-2 text-xs font-medium text-muted-foreground lg:grid">
                   <span className="col-span-3">Payee &amp; match rule</span>
@@ -1635,7 +1635,7 @@ export function ReviewPage({ initialTab = "unknown" }: { initialTab?: ReviewTab 
 
       {activeTab === "rules" ? (
         <section className="flex flex-col gap-6">
-          <div className="tt-glass-card rounded-xl border border-border p-5">
+          <div className="tt-paper rounded-xl border border-border p-5">
             <div className="flex flex-wrap items-start justify-between gap-4">
               <div>
                 <h2 className="text-base font-medium text-foreground">Counterparty rules</h2>
@@ -1778,7 +1778,7 @@ export function ReviewPage({ initialTab = "unknown" }: { initialTab?: ReviewTab 
           </div>
 
           {retiredRules.length > 0 ? (
-            <div className="tt-glass-card rounded-xl border border-border p-5">
+            <div className="tt-paper rounded-xl border border-border p-5">
               <button
                 type="button"
                 aria-expanded={showRetiredRules}
@@ -1840,7 +1840,7 @@ export function ReviewPage({ initialTab = "unknown" }: { initialTab?: ReviewTab 
             </div>
           ) : null}
 
-          <div className="tt-glass-card rounded-xl border border-border p-5">
+          <div className="tt-paper rounded-xl border border-border p-5">
             <h2 className="text-base font-medium text-foreground">Counterparties ({activeCounterparties.length})</h2>
             <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
               {activeCounterparties.map((cp) => (

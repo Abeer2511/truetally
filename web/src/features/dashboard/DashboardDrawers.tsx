@@ -341,7 +341,7 @@ export function MetricBreakdownDrawer({
               >
                 <div className="flex items-center justify-between gap-2 text-sm">
                   <span className="font-medium text-warning">
-                    Unclassified ({spending.unlabelled.count} row
+                    Unlabelled ({spending.unlabelled.count} row
                     {spending.unlabelled.count === 1 ? "" : "s"})
                   </span>
                   <span className="font-medium text-warning tabular-nums">

@@ -96,7 +96,7 @@ export function StatusToastBanner({
               }
             }}
             className={cn(
-              "pointer-events-auto tt-glass-strong flex w-full max-w-2xl flex-col overflow-hidden rounded-xl border text-sm",
+              "pointer-events-auto tt-popover flex w-full max-w-2xl flex-col overflow-hidden rounded-xl border text-sm",
               toneClasses,
               className,
             )}

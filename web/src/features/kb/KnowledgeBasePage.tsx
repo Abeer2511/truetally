@@ -170,7 +170,7 @@ export function KnowledgeBasePage({
         </div>
       </header>
 
-      <section className="tt-glass-card flex flex-col gap-3 rounded-xl border border-border p-4">
+      <section className="tt-paper flex flex-col gap-3 rounded-xl border border-border p-4">
         <div className="relative">
           <Search
             className="pointer-events-none absolute left-3 top-1/2 size-icon-sm -translate-y-1/2 text-muted-foreground"
@@ -228,7 +228,7 @@ export function KnowledgeBasePage({
                     "tt-transition-action flex flex-col items-start gap-2 rounded-xl border p-4 text-left",
                     isActive
                       ? "border-primary bg-primary-soft"
-                      : "tt-glass-card border-border hover:bg-surface-raised",
+                      : "tt-paper border-border hover:bg-surface-raised",
                   )}
                 >
                   <StatusBadge tone={isActive ? "info" : "neutral"} label={article.category} />
@@ -239,7 +239,7 @@ export function KnowledgeBasePage({
           </aside>
 
           {activeArticle ? (
-            <article className="tt-glass-card flex flex-col gap-4 rounded-xl border border-border p-6 lg:col-span-2">
+            <article className="tt-paper flex flex-col gap-4 rounded-xl border border-border p-6 lg:col-span-2">
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-4">
                 <div>
                   <StatusBadge tone="info" label={activeArticle.category} />

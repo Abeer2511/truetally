@@ -773,7 +773,7 @@ export function LoanPartiesPage() {
         </div>
 
         <div className="flex shrink-0 flex-wrap items-center gap-3">
-          <div className="tt-glass-card rounded-lg border border-border px-4 py-2 text-right">
+          <div className="tt-paper rounded-lg border border-border px-4 py-2 text-right">
             <div className="text-xs text-muted-foreground">Total owed to you</div>
             <div className="text-base font-medium text-foreground tabular-nums">
               {formatInr(totalOwed)}
@@ -1329,7 +1329,7 @@ export function LoanPartiesPage() {
                                         role="menu"
                                         aria-label={`Menu for ${person.name}`}
                                         onClick={(event) => event.stopPropagation()}
-                                        className="tt-glass-strong absolute right-0 top-full z-20 mt-1 min-w-36 rounded-md border border-border p-1 text-left"
+                                        className="tt-popover absolute right-0 top-full z-20 mt-1 min-w-36 rounded-md border border-border p-1 text-left"
                                       >
                                         <button
                                           type="button"

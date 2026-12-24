@@ -1473,7 +1473,7 @@ export function LinesPage({
         aria-label="Bulk label selected lines"
         className={cn(
           "flex flex-col gap-3 rounded-xl border border-border p-4",
-          isExternal ? "tt-glass-card" : "tt-glass-strong",
+          isExternal ? "tt-paper" : "tt-popover",
         )}
       >
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-2">
@@ -1846,7 +1846,7 @@ export function LinesPage({
         className={
           isExternal
             ? "flex flex-col gap-3"
-            : "tt-glass-card flex flex-col overflow-hidden rounded-xl border border-border"
+            : "tt-paper flex flex-col overflow-hidden rounded-xl border border-border"
         }
       >
         {!isExternal ? (
