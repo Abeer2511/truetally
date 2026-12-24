@@ -84,7 +84,7 @@ flowchart TB
 
 | Layer | Technology | Responsibility |
 |---|---|---|
-| Host | C# / ASP.NET Core / .NET 10 | API, static files, Windows service, task commands |
+| Host | C# / ASP.NET Core / .NET 11 | API, static files, Windows service, task commands |
 | UI | React, TypeScript, Vite, React Router | App shell, screens, navigation |
 | Server state | TanStack Query, openapi-fetch | Typed requests, caching, refetching |
 | Design | Tailwind CSS, shadcn/ui, Radix, Geist | App-owned components and shared visual tokens |

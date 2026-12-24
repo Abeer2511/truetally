@@ -93,7 +93,7 @@ public static class AccountLedgerOperations
         }
 
         await db.Database
-            .ExecuteSqlInterpolatedAsync(
+            .ExecuteSqlAsync(
                 $"EXEC sys.sp_set_session_context @key = N'tt.cleanup_account_opening', @value = {accountId};",
                 cancellationToken)
             .ConfigureAwait(false);

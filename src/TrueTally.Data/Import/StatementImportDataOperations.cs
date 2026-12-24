@@ -167,7 +167,7 @@ public static class StatementImportDataOperations
         ArgumentNullException.ThrowIfNull(entry);
 
         await db.Database
-            .ExecuteSqlInterpolatedAsync(
+            .ExecuteSqlAsync(
                 $"EXEC sys.sp_set_session_context @key = N'tt.replace_derived', @value = {entry.Id};",
                 cancellationToken)
             .ConfigureAwait(false);

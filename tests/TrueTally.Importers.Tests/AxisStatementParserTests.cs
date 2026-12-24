@@ -7,18 +7,18 @@ namespace TrueTally.Importers.Tests;
 public sealed class AxisStatementParserTests
 {
     [Theory]
-    [InlineData("axis-01.words.json", 2, "4762", "2026-11-01", "2026-11-30", 114312.99, 244632.47, 27)]
-    [InlineData("axis-02.words.json", 3, "0128", "2026-10-01", "2026-10-31", 161737.90, 172830.35, 39)]
-    [InlineData("axis-03.words.json", 3, "7321", "2026-09-01", "2026-09-30", 59249.62, 90420.40, 48)]
-    [InlineData("axis-04.words.json", 8, "2320", "2026-04-01", "2026-08-31", 129032.45, 68429.14, 205)]
+    [InlineData("axis-01.words.json", 2, "4762", "2026-11-01", "2026-11-30", "114312.99", "244632.47", 27)]
+    [InlineData("axis-02.words.json", 3, "0128", "2026-10-01", "2026-10-31", "161737.90", "172830.35", 39)]
+    [InlineData("axis-03.words.json", 3, "7321", "2026-09-01", "2026-09-30", "59249.62", "90420.40", 48)]
+    [InlineData("axis-04.words.json", 8, "2320", "2026-04-01", "2026-08-31", "129032.45", "68429.14", 205)]
     public void Parses_all_scrubbed_axis_fixtures_with_exact_counts_and_balances(
         string fileName,
         int expectedPages,
         string expectedLast4,
         string expectedStart,
         string expectedEnd,
-        double expectedOpening,
-        double expectedClosing,
+        string expectedOpening,
+        string expectedClosing,
         int expectedLines)
     {
         var doc = WordDocumentJson.ReadFromFile(LocateFixturePath(fileName));
@@ -42,8 +42,8 @@ public sealed class AxisStatementParserTests
         section.MaskedAccountNumber.ShouldStartWith("X");
         section.PeriodStart.ShouldBe(DateOnly.Parse(expectedStart));
         section.PeriodEnd.ShouldBe(DateOnly.Parse(expectedEnd));
-        section.OpeningBalance.ShouldBe(Money.FromDecimal((decimal)expectedOpening));
-        section.ClosingBalance.ShouldBe(Money.FromDecimal((decimal)expectedClosing));
+        section.OpeningBalance.ShouldBe(Money.Parse(expectedOpening));
+        section.ClosingBalance.ShouldBe(Money.Parse(expectedClosing));
         section.Lines.Count.ShouldBe(expectedLines);
 
         // The OPENING BALANCE row must never become a transaction line; all descriptions must be populated.

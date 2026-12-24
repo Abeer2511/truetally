@@ -30,7 +30,7 @@ To change a decision, edit its row, add the date and the reason, and note which 
 | ID | Decision | Status | Source |
 |---|---|---|---|
 | D-010 | Built with Google Antigravity (Gemini). Planning and design are done separately with stronger models; this repo's `docs/` carries the result. | Decided | RFC decision 6 |
-| D-011 | Backend: ASP.NET Core on **.NET 10 (LTS)**, C#. One process that also serves the built React bundle. | Decided (.NET), Proposed (version) | RFC decision 6, Major H |
+| D-011 | Backend: ASP.NET Core on **.NET 11 (STS)**, C#. One process that also serves the built React bundle. *Updated 2026-12-24:* upgraded from .NET 10 (LTS) to .NET 11 (STS) per owner approval (follow: `global.json`, `Directory.Build.props`, `Directory.Packages.props`, `dotnet-tools.json`, `Readme.md`). | Decided (updated 2026-12-24) | RFC decision 6, Major H; owner 2026-12-24 |
 | D-012 | Frontend: **React + TypeScript + Vite**, with Tailwind CSS and shadcn/ui components, TanStack Query for server state, React Router. | Decided (React), Proposed (rest) | RFC decision 6, alternatives |
 | D-013 | Animation: **Motion** only. No GSAP, no Rive or Lottie. | Decided | RFC decision 7, Major I |
 | D-014 | Database: **SQL Server Express** (2025, or the current major version at install) as a Windows service for real data. **LocalDB** of the same major version for development and tests. No Docker anywhere. | Decided | RFC decision 10 |

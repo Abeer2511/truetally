@@ -528,7 +528,7 @@ public sealed class LedgerTriggerTests(LocalDbDatabaseFixture fixture)
         await using (var db = CreateDbContext())
         await using (var tx = await db.Database.BeginTransactionAsync())
         {
-            await db.Database.ExecuteSqlInterpolatedAsync(
+            await db.Database.ExecuteSqlAsync(
                 $"EXEC sys.sp_set_session_context @key = N'tt.cleanup_account_opening', @value = {unusedAccountId};");
             var posting = await db.Postings.FirstAsync(p => p.EntryId == unusedEntryId);
             db.Postings.Remove(posting);
@@ -568,7 +568,7 @@ public sealed class LedgerTriggerTests(LocalDbDatabaseFixture fixture)
         await using (var db = CreateDbContext())
         await using (var tx = await db.Database.BeginTransactionAsync())
         {
-            await db.Database.ExecuteSqlInterpolatedAsync(
+            await db.Database.ExecuteSqlAsync(
                 $"EXEC sys.sp_set_session_context @key = N'tt.cleanup_account_opening', @value = {usedAccountId};");
             var entry = await db.Entries.SingleAsync(e => e.Id == usedOpeningEntryId);
             db.Entries.Remove(entry);
@@ -751,7 +751,7 @@ public sealed class LedgerTriggerTests(LocalDbDatabaseFixture fixture)
             await using (var tx = await db.Database.BeginTransactionAsync())
             {
                 var derived = await db.Entries.SingleAsync(e => e.Id == derivedEntryId);
-                await db.Database.ExecuteSqlInterpolatedAsync(
+                await db.Database.ExecuteSqlAsync(
                     $"EXEC sys.sp_set_session_context @key = N'tt.replace_derived', @value = {derivedEntryId};");
                 try
                 {
